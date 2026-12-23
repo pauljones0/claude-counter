@@ -68,3 +68,141 @@ test('crossedThresholds fires once per crossing', () => {
 	assert.deepEqual(shared.crossedThresholds(usage(85, 96), usage(90, 97)), []);
 	assert.deepEqual(shared.crossedThresholds(null, usage(50, 50)), []);
 });
+
+const H = 3600_000;
+const iso = (ms) => new Date(ms).toISOString();
+
+test('formatDurationMs renders compact durations', () => {
+	assert.equal(shared.formatDurationMs(30_000), '30s');
+	assert.equal(shared.formatDurationMs(45 * 60_000), '45m');
+	assert.equal(shared.formatDurationMs(3 * H + 20 * 60_000), '3h 20m');
+	assert.equal(shared.formatDurationMs(29 * H), '1d 5h');
+	assert.equal(shared.formatDurationMs(-2 * H), '-2h');
+	assert.equal(shared.formatDurationMs(null), '');
+});
+
+test('parseUsageEndpoint handles percent shape, aliases, free-plan nulls', () => {
+	const now = Date.now();
+	const parsed = shared.parseUsageEndpoint({
+		five_hour: { utilization: 73.4, resets_at: iso(now + H) },
+		seven_day: { utilization: 41.2, resets_at: (now + 72 * H) / 1000 }
+	});
+	assert.equal(parsed.five_hour.utilization, 73.4);
+	assert.equal(parsed.five_hour.window_hours, 5);
+	assert.equal(parsed.seven_day.window_hours, 168);
+	assert.equal(shared.classifyUsage({}, parsed), 'ok');
+	// Free plan: windows present but null -> no-limits, never fake zeros.
+	const free = { five_hour: null, seven_day: null };
+	assert.equal(shared.parseUsageEndpoint(free), null);
+	assert.equal(shared.classifyUsage(free, null), 'no-limits');
+	assert.equal(shared.classifyUsage(null, null), 'unknown');
+	assert.equal(shared.classifyUsage({ unrelated: 1 }, null), 'unknown');
+	// Clamps and junk.
+	assert.equal(shared.parseUsageEndpoint({ five_hour: { utilization: 140 } }).five_hour.utilization, 100);
+	assert.equal(shared.parseUsageEndpoint({ five_hour: { utilization: 'x' } }), null);
+});
+
+test('parseMessageLimit scales fractions and second timestamps', () => {
+	const now = Date.now();
+	const parsed = shared.parseMessageLimit({
+		windows: {
+			'5h': { utilization: 0.734, resets_at: (now + H) / 1000 },
+			'7d': { utilization: 0.412, resets_at: now + 72 * H }
+		}
+	});
+	assert.ok(Math.abs(parsed.five_hour.utilization - 73.4) < 1e-9);
+	assert.ok(Math.abs(parsed.seven_day.utilization - 41.2) < 1e-9);
+	assert.equal(shared.parseMessageLimit({ windows: { '5h': null, '7d': null } }), null);
+	assert.equal(shared.classifyUsage({ windows: {} }, null), 'no-limits');
+});
+
+test('paceForWindow: over pace, projection, ETA, time-over', () => {
+	const now = 1_700_000_000_000;
+	// Weekly window half elapsed (84h of 168h), 80% used: 30pt over.
+	const pace = shared.paceForWindow(
+		{ utilization: 80, resets_at: iso(now + 84 * H), window_hours: 168 }, now);
+	assert.equal(pace.status, 'over');
+	assert.ok(Math.abs(pace.expectedPct - 50) < 1e-9);
+	assert.ok(Math.abs(pace.deltaPct - 30) < 1e-9);
+	assert.equal(shared.formatDurationMs(pace.timeOverMs), '2d 2h');
+	assert.ok(pace.projectedPct > 100);
+	assert.equal(pace.willHitLimit, true);
+	assert.ok(pace.etaToLimitMs < pace.resetMs);
+	// Under pace.
+	const under = shared.paceForWindow(
+		{ utilization: 20, resets_at: iso(now + 84 * H), window_hours: 168 }, now);
+	assert.equal(under.status, 'under');
+	assert.equal(under.willHitLimit, false);
+	assert.match(shared.paceText(under), /under pace/);
+	// No reset time -> unknown, no crash. At limit -> limit reached.
+	assert.equal(shared.paceForWindow({ utilization: 50, resets_at: null }, now).status, 'unknown');
+	assert.equal(shared.paceText(shared.paceForWindow(
+		{ utilization: 100, resets_at: iso(now + H), window_hours: 5 }, now)), 'limit reached');
+	assert.equal(shared.paceForWindow(null, now), null);
+});
+
+test('history append throttles, caps, and exports CSV/JSON', () => {
+	const t0 = 1_700_000_000_000;
+	let h = shared.appendHistory([], usage(10, 5), t0);
+	assert.equal(h.length, 1);
+	// 1 min later, no movement: skipped.
+	h = shared.appendHistory(h, usage(10.1, 5), t0 + 60_000);
+	assert.equal(h.length, 1);
+	// 1 min later, big jump: recorded.
+	h = shared.appendHistory(h, usage(25, 8), t0 + 120_000);
+	assert.equal(h.length, 2);
+	// 10 min later, small move: recorded (interval elapsed).
+	h = shared.appendHistory(h, usage(26, 8), t0 + 12 * 60_000);
+	assert.equal(h.length, 3);
+	// Null usage records nothing; junk history normalizes away.
+	assert.equal(shared.appendHistory(h, usage(null, null), t0 + H).length, 3);
+	assert.deepEqual(shared.normalizeHistory([{ t: 'x' }, null, { t: 1 }]), []);
+	const csv = shared.historyToCsv(h);
+	assert.match(csv, /^timestamp_iso,session_pct,weekly_pct\n/);
+	assert.match(csv, /25\.00,8\.00/);
+	const json = JSON.parse(shared.historyToJson(h));
+	assert.equal(json.points.length, 3);
+	assert.equal(json.points[1].session_pct, 25);
+	const trend = shared.trendSummary(h, t0 + 25 * H);
+	assert.equal(trend.points, 3);
+	assert.equal(trend.session.length, 3);
+});
+
+test('estimateMessagesLeft uses median jump, refuses to guess', () => {
+	const t0 = 1_700_000_000_000;
+	const h = [0, 10, 20, 30, 40].map((session, i) => ({ t: t0 + i * H, session, weekly: session / 2 }));
+	assert.equal(shared.estimateMessagesLeft(h, usage(40, 20)), 6);
+	assert.equal(shared.estimateMessagesLeft(h.slice(0, 2), usage(40, 20)), null);
+	assert.equal(shared.estimateMessagesLeft(h, usage(100, 20)), 0);
+	assert.equal(shared.estimateMessagesLeft([], usage(40, 20)), null);
+});
+
+test('conversationToMarkdown exports current branch, omits thinking', () => {
+	const conv = {
+		name: 'My Chat!',
+		current_leaf_message_uuid: 'b',
+		chat_messages: [
+			{ uuid: 'a', parent_message_uuid: null, sender: 'human', content: [{ type: 'text', text: 'Hello' }] },
+			{ uuid: 'x', parent_message_uuid: 'a', sender: 'assistant', content: [{ type: 'text', text: 'Old branch' }] },
+			{ uuid: 'b', parent_message_uuid: 'a', sender: 'assistant', content: [
+				{ type: 'thinking', text: 'secret reasoning' },
+				{ type: 'text', text: 'Hi there' },
+				{ type: 'tool_use', name: 'search', input: { q: 'x' } }
+			], attachments: [{ file_name: 'notes.pdf' }] }
+		]
+	};
+	const md = shared.conversationToMarkdown(conv, { exportedAt: new Date(0) });
+	assert.match(md, /^# My Chat!/);
+	assert.match(md, /## Human\n\nHello/);
+	assert.match(md, /Hi there/);
+	assert.doesNotMatch(md, /secret reasoning|Old branch/);
+	assert.match(md, /notes\.pdf/);
+	assert.equal(shared.exportFilename('My Chat!', 'md'), 'my-chat.md');
+	assert.equal(shared.exportFilename('', 'csv'), 'claude-conversation.csv');
+});
+
+test('i18n scaffold falls back to English then key', () => {
+	assert.equal(shared.t('session'), 'Session (5h)');
+	assert.equal(shared.t('session', 'fr'), 'Session (5h)');
+	assert.equal(shared.t('nope'), 'nope');
+});

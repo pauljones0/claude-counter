@@ -8,10 +8,15 @@ claude.ai itself (the site you are already using).
 - **Requests:** only to `claude.ai` — its own `/usage` endpoint and the
   conversation data your browser already loads. No third-party servers,
   no analytics, no tracking pixels, no remote code or config.
-- **Storage:** `storage.local` holds your settings and the last usage
-  snapshot (session/weekly percentages and reset times) so the popup and
-  badge can show them outside claude.ai. It never leaves your browser
-  and is removed when you uninstall.
+- **Storage:** `storage.local` holds your settings, the last usage
+  snapshot (session/weekly percentages and reset times), and a local
+  usage history (timestamped percentages, capped at 30 days) so the
+  popup, badge, pace forecast, and trend can work outside claude.ai.
+  It never leaves your browser, can be cleared or disabled in the
+  popup, and is removed when you uninstall.
+- **Exports:** history CSV/JSON and conversation Markdown files are
+  generated locally when you click export. Conversation content is
+  kept in memory only for that button; it is never stored.
 - **Cookie read:** only `lastActiveOrg`, to query Claude's own usage
   endpoint for the right organization.
 - **Sponsored line:** if a sponsored line is ever enabled, it is

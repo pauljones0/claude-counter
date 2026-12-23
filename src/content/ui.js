@@ -155,6 +155,10 @@
 			this.sponsoredLine = null;
 			this.lastUsage = null;
 			this.onSponsoredDismiss = null;
+			this.onExportConversation = null;
+			this.paceSpan = null;
+			this.exportButton = null;
+			this.hasConversation = false;
 
 			this.domObserver = null;
 		}
@@ -205,6 +209,17 @@
 			this.lengthGroup.appendChild(this.lengthDisplay);
 			this.headerDisplay.appendChild(this.lengthGroup);
 
+			this.exportButton = document.createElement('button');
+			this.exportButton.type = 'button';
+			this.exportButton.className = 'cc-exportButton cc-hidden';
+			this.exportButton.textContent = 'Export MD';
+			this.exportButton.title = 'Download this conversation as Markdown (generated locally)';
+			this.exportButton.setAttribute('aria-label', 'Export conversation as Markdown');
+			this.exportButton.addEventListener('click', (e) => {
+				e.stopPropagation();
+				if (this.onExportConversation) this.onExportConversation();
+			});
+
 			// Usage line (session + weekly)
 			this._initUsageLine();
 
@@ -230,7 +245,7 @@
 
 				if (usageMissing && !usageReattachPending) {
 					usageReattachPending = true;
-					CC.waitForElement(CC.DOM.MODEL_SELECTOR_DROPDOWN, 60000).then((el) => {
+					CC.waitForAnyElement(CC.DOM.USAGE_ANCHORS, 60000).then((el) => {
 						usageReattachPending = false;
 						if (el) this.attachUsageLine();
 					});
@@ -238,7 +253,7 @@
 
 				if (headerMissing && !headerReattachPending) {
 					headerReattachPending = true;
-					CC.waitForElement(CC.DOM.CHAT_MENU_TRIGGER, 60000).then((el) => {
+					CC.waitForAnyElement(CC.DOM.HEADER_ANCHORS, 60000).then((el) => {
 						headerReattachPending = false;
 						if (el) this.attachHeader();
 					});
@@ -288,6 +303,9 @@
 			this.weeklyGroup.appendChild(this.weeklyBar);
 			this.weeklyGroup.appendChild(this.weeklyUsageSpan);
 
+			this.paceSpan = document.createElement('span');
+			this.paceSpan.className = 'cc-usageText cc-pace cc-hidden';
+
 			this.staleSpan = document.createElement('span');
 			this.staleSpan.className = 'cc-usageText cc-stale cc-hidden';
 
@@ -296,6 +314,7 @@
 
 			this.usageLine.appendChild(this.sessionGroup);
 			this.usageLine.appendChild(this.weeklyGroup);
+			this.usageLine.appendChild(this.paceSpan);
 			this.usageLine.appendChild(this.staleSpan);
 			this.usageLine.appendChild(this.sponsoredLine);
 
@@ -386,6 +405,21 @@
 			this.sponsoredLine.appendChild(dismiss);
 		}
 
+		_renderPace() {
+			if (!this.paceSpan || !CC.shared) return;
+			const show = this.lastUsage && (!this.settings || this.settings.showPace !== false);
+			if (!show) { this.paceSpan.classList.add('cc-hidden'); return; }
+			const pace = CC.shared.paceForecast(this.lastUsage);
+			// Show the binding window's pace: whichever is closer to cap.
+			const binding = CC.shared.bindingUsage(this.lastUsage);
+			const chosen = binding ? pace[binding.key] : null;
+			const text = chosen ? CC.shared.paceText(chosen) : '';
+			this.paceSpan.textContent = text ? `pace: ${text}` : '';
+			this.paceSpan.classList.toggle('cc-hidden', !text);
+			this.paceSpan.classList.toggle('cc-pace--over', chosen?.status === 'over');
+			this.paceSpan.classList.toggle('cc-pace--under', chosen?.status === 'under');
+		}
+
 		_renderStale() {
 			if (!this.staleSpan || !CC.shared) return;
 			const stale = this.lastUsage && CC.shared.isStale(this.usageUpdatedAtMs);
@@ -402,9 +436,9 @@
 		}
 
 		attachHeader() {
-			const chatMenu = document.querySelector(CC.DOM.CHAT_MENU_TRIGGER);
+			const chatMenu = CC.queryFirst(CC.DOM.HEADER_ANCHORS);
 			if (!chatMenu) return;
-			const anchor = chatMenu.closest(CC.DOM.CHAT_PROJECT_WRAPPER) || chatMenu.parentElement;
+			const anchor = chatMenu.closest(CC.DOM.CHAT_PROJECT_WRAPPER) || chatMenu.parentElement || chatMenu;
 			if (!anchor) return;
 			if (anchor.nextElementSibling !== this.headerContainer) {
 				anchor.after(this.headerContainer);
@@ -415,7 +449,7 @@
 
 		attachUsageLine() {
 			if (!this.usageLine) return;
-			const modelSelector = document.querySelector(CC.DOM.MODEL_SELECTOR_DROPDOWN);
+			const modelSelector = CC.queryFirst(CC.DOM.USAGE_ANCHORS);
 			if (!modelSelector) return;
 			const gridContainer = modelSelector.closest('[data-testid="chat-input-grid-container"]');
 			const gridArea = modelSelector.closest('[data-testid="chat-input-grid-area"]');
@@ -462,6 +496,7 @@
 			this.pendingCache = false;
 
 			if (typeof totalTokens !== 'number') {
+				this.hasConversation = false;
 				this.lengthDisplay.textContent = '';
 				this.cachedDisplay.textContent = '';
 				this.lastCachedUntilMs = null;
@@ -469,6 +504,7 @@
 				return;
 			}
 
+			this.hasConversation = true;
 			const pct = Math.max(0, Math.min(100, (totalTokens / CC.CONST.CONTEXT_LIMIT_TOKENS) * 100));
 			this.lengthDisplay.textContent = `~${totalTokens.toLocaleString()} tokens`;
 
@@ -528,10 +564,17 @@
 			const showCache = !this.settings || this.settings.showCacheTimer;
 			const hasTokens = showTokens && !!this.lengthDisplay.textContent;
 			const hasCache = showCache && !!this.cachedDisplay.textContent;
+			const showExport = this.hasConversation && (!this.settings || this.settings.showExport !== false);
+			this.exportButton?.classList.toggle('cc-hidden', !showExport);
 
-			if (!hasTokens && !hasCache) return;
+			if (!hasTokens && !hasCache && !showExport) return;
+			if (!hasTokens && !hasCache) {
+				this.headerDisplay.replaceChildren(this.exportButton);
+				this.headerContainer.appendChild(this.headerDisplay);
+				return;
+			}
 			if (!hasTokens) {
-				this.headerDisplay.replaceChildren(this.cachedDisplay);
+				this.headerDisplay.replaceChildren(this.cachedDisplay, ...(showExport ? [document.createTextNode('\u00A0\u00A0'), this.exportButton] : []));
 				this.headerContainer.appendChild(this.headerDisplay);
 				return;
 			}
@@ -541,7 +584,8 @@
 				this.headerDisplay.replaceChildren(
 					this.lengthGroup,
 					document.createTextNode(gap),
-					this.cachedDisplay
+					this.cachedDisplay,
+					...(showExport ? [document.createTextNode('\u00A0\u00A0'), this.exportButton] : [])
 				);
 			} else {
 				this.headerDisplay.replaceChildren(this.lengthGroup);
@@ -608,6 +652,7 @@
 			}
 
 			this._updateMarkers();
+			this._renderPace();
 			this._renderStale();
 			this._renderSponsored();
 		}
@@ -672,6 +717,7 @@
 			}
 
 			this._updateMarkers();
+			this._renderPace();
 			this._renderStale();
 		}
 	}

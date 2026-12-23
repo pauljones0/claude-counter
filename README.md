@@ -34,6 +34,21 @@ Click it for a popup with both windows, reset countdowns, and settings:
 toggle the token counter, cache timer, usage bars, and badge, or opt in
 to notifications when you cross 80% / 95% of a limit.
 
+### Pace Forecast, History, and Export
+- **Pace:** each bar's marker is even pace. The popup and composer say
+  e.g. "1d 5h over pace" and, at your current burn rate, when you would
+  hit the limit. "~N typical messages left" is estimated from your own
+  recorded usage jumps, never from a server.
+- **Local history:** usage points are recorded in your browser only
+  (throttled, capped at 30 days), shown as a trend sparkline in the
+  popup, and exportable as CSV/JSON. Clear or disable it in settings.
+- **Conversation export:** "Export MD" by the token count downloads the
+  current branch as Markdown, generated locally (thinking omitted).
+- **Free plan:** if your account reports no limits, the popup says so
+  instead of showing fake zeros; token counting and export still work.
+- Layout-resilient anchors: if claude.ai renames its composer elements,
+  the UI falls back to nearby anchors instead of disappearing.
+
 ## Why This Matters
 
 Claude subscriptions use an internal credit system. Your plan has both a 5-hour session limit and a 7-day weekly limit — and the actual economics are surprising:
@@ -91,8 +106,9 @@ The extension intercepts Claude's own API traffic (read-only) to extract the dat
 ```
 src/
   shared/
-    usage.js          # Pure helpers: badge, staleness, settings, alerts (tested)
-  popup/              # Toolbar popup: snapshot + settings
+    usage.js          # Pure helpers: badge, pace, history, export, i18n (tested)
+  popup/              # Toolbar popup: usage, pace, history, settings
+  welcome/            # First-install guide page
   background.js       # Toolbar badge + optional 80%/95% notifications
   content/
     constants.js      # DOM selectors, timing constants, color tokens
@@ -119,7 +135,7 @@ src/
 
 | Permission | Why |
 |---|---|
-| `storage` | Your settings and the last usage snapshot, for the popup/badge |
+| `storage` | Your settings, last usage snapshot, and local history, for the popup/badge |
 | Content script on `https://claude.ai/*` | Draw the counter/bars and read Claude's own usage data |
 | `notifications` (optional) | Only requested if you turn on 80%/95% alerts in the popup |
 

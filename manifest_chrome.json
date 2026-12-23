@@ -59,5 +59,6 @@
         "https://claude.ai/*"
       ]
     }
-  ]
+  ],
+  "default_locale": "en"
 }

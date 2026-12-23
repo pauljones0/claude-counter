@@ -59,6 +59,11 @@ ext.storage.onChanged.addListener((changes, area) => {
 	}
 });
 
-ext.runtime.onInstalled.addListener(refreshBadge);
+ext.runtime.onInstalled.addListener((details) => {
+	refreshBadge();
+	if (details?.reason === 'install') {
+		ext.tabs?.create({ url: ext.runtime.getURL('src/welcome/welcome.html') }).catch?.(() => {});
+	}
+});
 ext.runtime.onStartup?.addListener(refreshBadge);
 refreshBadge();

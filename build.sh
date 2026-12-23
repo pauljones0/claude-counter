@@ -48,6 +48,10 @@ COMMON_FILES=(
   src/popup/popup.html
   src/popup/popup.js
   src/shared/usage.js
+  src/welcome/welcome.css
+  src/welcome/welcome.html
+  src/welcome/welcome.js
+  _locales/en/messages.json
   src/styles.css
   src/vendor/o200k_base.js
   LICENSE

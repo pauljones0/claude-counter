@@ -71,6 +71,28 @@
 
 	CC.waitForElement = waitForElement;
 
+	/** Wait for the first of several selectors (layout-change resilience). */
+	function waitForAnyElement(selectors, timeoutMs) {
+		const existing = CC.queryFirst ? CC.queryFirst(selectors) : null;
+		if (existing) return Promise.resolve(existing);
+		return new Promise((resolve) => {
+			let timeoutId;
+			const observer = new MutationObserver(() => {
+				const el = CC.queryFirst ? CC.queryFirst(selectors) : null;
+				if (el) {
+					if (timeoutId) clearTimeout(timeoutId);
+					observer.disconnect();
+					resolve(el);
+				}
+			});
+			observer.observe(document.body, { childList: true, subtree: true });
+			if (timeoutMs) {
+				timeoutId = setTimeout(() => { observer.disconnect(); resolve(null); }, timeoutMs);
+			}
+		});
+	}
+	CC.waitForAnyElement = waitForAnyElement;
+
 	function observeUrlChanges(callback) {
 		let lastPath = window.location.pathname;
 
@@ -93,48 +115,18 @@
 		};
 	}
 
-	function parseUsageFromUsageEndpoint(raw) {
-		if (!raw || typeof raw !== 'object') return null;
-
-		const normalizeWindow = (w, hours) => {
-			if (!w || typeof w !== 'object') return null;
-			if (typeof w.utilization !== 'number' || !Number.isFinite(w.utilization)) return null;
-			const utilization = Math.max(0, Math.min(100, w.utilization));
-			const resets_at = typeof w.resets_at === 'string' ? w.resets_at : null;
-			return { utilization, resets_at, window_hours: hours };
-		};
-
-		const fiveHour = normalizeWindow(raw.five_hour, 5);
-		const sevenDay = normalizeWindow(raw.seven_day, 24 * 7);
-
-		if (!fiveHour && !sevenDay) return null;
-		return { five_hour: fiveHour, seven_day: sevenDay };
-	}
-
-	function parseUsageFromMessageLimit(raw) {
-		if (!raw?.windows || typeof raw.windows !== 'object') return null;
-
-		const normalizeWindow = (w, hours) => {
-			if (!w || typeof w !== 'object') return null;
-			if (typeof w.utilization !== 'number' || !Number.isFinite(w.utilization)) return null;
-			const utilization = Math.max(0, Math.min(100, w.utilization * 100));
-			const resets_at = typeof w.resets_at === 'number' && Number.isFinite(w.resets_at)
-				? new Date(w.resets_at * 1000).toISOString()
-				: null;
-			return { utilization, resets_at, window_hours: hours };
-		};
-
-		const fiveHour = normalizeWindow(raw.windows['5h'], 5);
-		const sevenDay = normalizeWindow(raw.windows['7d'], 24 * 7);
-
-		if (!fiveHour && !sevenDay) return null;
-		return { five_hour: fiveHour, seven_day: sevenDay };
-	}
+	// Parsing lives in shared/usage.js (tested): endpoint percentages are
+	// 0-100, SSE fractions are 0-1, reset times may be ISO/seconds/ms,
+	// and free-plan null windows classify as 'no-limits', not zeros.
+	const parseUsageFromUsageEndpoint = (raw) => CC.shared?.parseUsageEndpoint(raw) ?? null;
+	const parseUsageFromMessageLimit = (raw) => CC.shared?.parseMessageLimit(raw) ?? null;
 
 	let currentConversationId = null;
 	let currentOrgId = null;
 
 	let usageState = null; // last snapshot
+	let historyState = [];
+	let lastConversationData = null; // memory only, for Markdown export
 	let usageResetMs = { five_hour: null, seven_day: null }; // cached parsed timestamps
 	let lastUsageSseMs = 0;
 	let usageFetchInFlight = false;
@@ -153,11 +145,12 @@
 	const ext = globalThis.browser || globalThis.chrome;
 	let currentSettings = CC.shared ? CC.shared.normalizeSettings(null) : null;
 	if (ext?.storage?.local && CC.shared) {
-		ext.storage.local.get(['ccSettings', 'ccSnapshot']).then((stored) => {
+		ext.storage.local.get(['ccSettings', 'ccSnapshot', 'ccHistory']).then((stored) => {
 			currentSettings = CC.shared.normalizeSettings(stored.ccSettings);
 			ui.applySettings(currentSettings);
 			// Show last known usage immediately, marked stale if old,
 			// instead of blank bars until the first fetch lands.
+			historyState = CC.shared.normalizeHistory(stored.ccHistory);
 			if (stored.ccSnapshot?.usage && !usageState) {
 				usageState = stored.ccSnapshot.usage;
 				lastUsageUpdateMs = stored.ccSnapshot.updatedAt || 0;
@@ -180,8 +173,17 @@
 	// Bridge must be ready before we can make requests
 	const bridgeReady = CC.injectBridgeOnce();
 
-	function applyUsageUpdate(normalized, source) {
-		if (!normalized) return;
+	function applyUsageUpdate(normalized, source, rawForClassify) {
+		if (!normalized) {
+			// Free plan / no limits: record the state so the popup can
+			// explain instead of showing zeros or a stale snapshot.
+			if (CC.shared?.classifyUsage(rawForClassify, null) === 'no-limits' && ext?.storage?.local) {
+				ext.storage.local
+					.set({ ccSnapshot: { usage: null, state: 'no-limits', updatedAt: Date.now(), source } })
+					.catch(() => {});
+			}
+			return;
+		}
 		const now = Date.now();
 		usageState = normalized;
 		lastUsageUpdateMs = now;
@@ -191,9 +193,18 @@
 		usageResetMs.seven_day = normalized.seven_day?.resets_at ? Date.parse(normalized.seven_day.resets_at) : null;
 		ui.setUsage(normalized, now);
 		if (ext?.storage?.local) {
-			ext.storage.local
-				.set({ ccSnapshot: { usage: normalized, updatedAt: now, source } })
-				.catch(() => {});
+			const write = { ccSnapshot: { usage: normalized, state: 'ok', updatedAt: now, source } };
+			if (!currentSettings || currentSettings.recordHistory !== false) {
+				const nextHistory = CC.shared.appendHistory(historyState, normalized, now);
+				if (nextHistory !== historyState && nextHistory.length !== historyState.length) {
+					historyState = nextHistory;
+					write.ccHistory = historyState;
+				} else if (nextHistory.length && nextHistory[nextHistory.length - 1]?.t === now) {
+					historyState = nextHistory;
+					write.ccHistory = historyState;
+				}
+			}
+			ext.storage.local.set(write).catch(() => {});
 		}
 	}
 
@@ -221,7 +232,7 @@
 		}
 
 		const parsed = parseUsageFromUsageEndpoint(raw);
-		applyUsageUpdate(parsed, 'usage');
+		applyUsageUpdate(parsed, 'usage', raw);
 	}
 
 	async function refreshConversation() {
@@ -252,14 +263,26 @@
 		updateOrgIdIfNeeded(orgId);
 		if (!data) return;
 
+		lastConversationData = data;
 		const metrics = await CC.tokens.computeConversationMetrics(data);
 		ui.setConversationMetrics({ totalTokens: metrics.totalTokens, cachedUntil: metrics.cachedUntil });
 	}
 
 	function handleMessageLimit(messageLimit) {
 		const parsed = parseUsageFromMessageLimit(messageLimit);
-		applyUsageUpdate(parsed, 'sse');
+		applyUsageUpdate(parsed, 'sse', messageLimit);
 	}
+
+	ui.onExportConversation = () => {
+		if (!lastConversationData || !CC.shared) return;
+		const markdown = CC.shared.conversationToMarkdown(lastConversationData);
+		const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown' }));
+		const a = document.createElement('a');
+		a.href = url;
+		a.download = CC.shared.exportFilename(lastConversationData.name, 'md');
+		a.click();
+		setTimeout(() => URL.revokeObjectURL(url), 5000);
+	};
 
 	CC.bridge.on('cc:generation_start', handleGenerationStart);
 	CC.bridge.on('cc:conversation', handleConversationPayload);
@@ -270,10 +293,10 @@
 
 		// Attach usage line and header independently - they have different anchor elements
 		// and CHAT_MENU_TRIGGER doesn't exist on home/new pages
-		waitForElement(CC.DOM.MODEL_SELECTOR_DROPDOWN, 60000).then((el) => {
+		waitForAnyElement(CC.DOM.USAGE_ANCHORS, 60000).then((el) => {
 			if (el) ui.attachUsageLine();
 		});
-		waitForElement(CC.DOM.CHAT_MENU_TRIGGER, 60000).then((el) => {
+		waitForAnyElement(CC.DOM.HEADER_ANCHORS, 60000).then((el) => {
 			if (el) ui.attachHeader();
 		});
 

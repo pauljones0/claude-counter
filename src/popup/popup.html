@@ -13,15 +13,37 @@
 		<span id="version" class="muted"></span>
 	</header>
 
+	<section id="welcome" hidden aria-labelledby="welcome-title">
+		<h2 id="welcome-title" data-i18n="welcomeTitle">Welcome to Claude Counter</h2>
+		<p data-i18n="welcomeBody">Usage bars and pace live in the composer on claude.ai; this popup shows the same numbers anywhere. Everything is local: no tracking, no external servers.</p>
+		<button id="welcome-dismiss" type="button" data-i18n="welcomeDismiss">Got it</button>
+	</section>
+
 	<section id="usage" aria-live="polite">
-		<div class="row"><span>Session (5h)</span><strong id="session-pct">—</strong></div>
-		<div class="bar"><div id="session-fill" class="fill"></div></div>
-		<div class="row muted small"><span id="session-reset"></span></div>
-		<div class="row"><span>Weekly (7d)</span><strong id="weekly-pct">—</strong></div>
-		<div class="bar"><div id="weekly-fill" class="fill"></div></div>
-		<div class="row muted small"><span id="weekly-reset"></span></div>
+		<div class="row"><span data-i18n="session">Session (5h)</span><strong id="session-pct">—</strong></div>
+		<div class="bar" role="progressbar" id="session-bar" aria-label="Session usage" aria-valuemin="0" aria-valuemax="100"><div id="session-fill" class="fill"></div><div id="session-marker" class="marker" hidden></div></div>
+		<div class="row muted small"><span id="session-reset"></span><span id="session-pace"></span></div>
+		<div class="row"><span data-i18n="weekly">Weekly (7d)</span><strong id="weekly-pct">—</strong></div>
+		<div class="bar" role="progressbar" id="weekly-bar" aria-label="Weekly usage" aria-valuemin="0" aria-valuemax="100"><div id="weekly-fill" class="fill"></div><div id="weekly-marker" class="marker" hidden></div></div>
+		<div class="row muted small"><span id="weekly-reset"></span><span id="weekly-pace"></span></div>
+		<p id="messages-left" class="small" hidden></p>
 		<p id="freshness" class="muted small"></p>
 		<p id="empty" class="muted" hidden>No usage yet. Open <a href="https://claude.ai" target="_blank" rel="noreferrer">claude.ai</a> and it will load here.</p>
+		<p id="no-limits" class="muted" hidden></p>
+	</section>
+
+	<section id="history" aria-labelledby="history-title">
+		<div class="row"><h2 id="history-title" data-i18n="history">History (local only)</h2><span id="history-delta" class="muted small"></span></div>
+		<svg id="sparkline" viewBox="0 0 272 48" role="img" aria-label="Usage history trend" preserveAspectRatio="none" hidden>
+			<polyline id="spark-weekly" fill="none" stroke-width="1.5"></polyline>
+			<polyline id="spark-session" fill="none" stroke-width="1.5"></polyline>
+		</svg>
+		<p id="history-empty" class="muted small">No history yet. Points are recorded locally while you use claude.ai.</p>
+		<div class="button-row">
+			<button id="export-csv" type="button" data-i18n="exportCsv">Export CSV</button>
+			<button id="export-json" type="button" data-i18n="exportJson">Export JSON</button>
+			<button id="clear-history" type="button">Clear</button>
+		</div>
 	</section>
 
 	<section id="sponsored" hidden>
@@ -31,19 +53,23 @@
 	</section>
 
 	<section id="settings">
-		<h2>Settings</h2>
+		<h2 data-i18n="settings">Settings</h2>
 		<label><input type="checkbox" data-setting="showTokens"> Token counter</label>
 		<label><input type="checkbox" data-setting="showCacheTimer"> Cache timer</label>
 		<label><input type="checkbox" data-setting="showUsageBars"> Usage bars on claude.ai</label>
+		<label><input type="checkbox" data-setting="showPace"> Pace forecast</label>
+		<label><input type="checkbox" data-setting="showExport"> Conversation export button</label>
 		<label><input type="checkbox" data-setting="showBadge"> Toolbar badge</label>
+		<label><input type="checkbox" data-setting="recordHistory"> Record local history</label>
 		<label><input type="checkbox" data-setting="alerts"> Alerts at 80% / 95%</label>
 		<label><input type="checkbox" data-setting="showSponsored"> Sponsored line at limit</label>
 		<button id="sponsored-reset" type="button" hidden>Show sponsored lines again</button>
 	</section>
 
 	<footer class="muted small">
-		Local only. No tracking, no external servers.
+		<span data-i18n="localOnly">Local only. No tracking, no external servers.</span>
 		<a href="https://github.com/pauljones0/claude-counter" target="_blank" rel="noreferrer">Source</a>
+		· <a href="../welcome/welcome.html" target="_blank" rel="noreferrer">Guide</a>
 	</footer>
 </main>
 <script src="../shared/usage.js"></script>

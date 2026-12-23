@@ -143,3 +143,8 @@
 	border: 0; background: transparent; color: inherit;
 	cursor: pointer; font: inherit; padding: 0 2px;
 }
+
+.cc-pace--over { color: #ce2029; }
+.cc-pace--under { color: #15803d; }
+.cc-exportButton { font: inherit; cursor: pointer; background: transparent; border: 1px solid currentColor; border-radius: 6px; padding: 0 6px; opacity: .75; }
+.cc-exportButton:hover, .cc-exportButton:focus-visible { opacity: 1; }
