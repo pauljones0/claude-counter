@@ -11,6 +11,15 @@
     "128": "icons/icon128.png",
     "256": "icons/icon256.png"
   },
+  "permissions": [
+    "storage"
+  ],
+  "optional_permissions": [
+    "notifications"
+  ],
+  "background": {
+    "service_worker": "src/background.js"
+  },
   "action": {
     "default_title": "Claude Counter",
     "default_icon": {
@@ -19,13 +28,19 @@
       "48": "icons/icon48.png",
       "96": "icons/icon96.png",
       "128": "icons/icon128.png"
-    }
+    },
+    "default_popup": "src/popup/popup.html"
   },
   "content_scripts": [
     {
-      "matches": ["https://claude.ai/*"],
-      "css": ["src/styles.css"],
+      "matches": [
+        "https://claude.ai/*"
+      ],
+      "css": [
+        "src/styles.css"
+      ],
       "js": [
+        "src/shared/usage.js",
         "src/content/constants.js",
         "src/content/bridge-client.js",
         "src/vendor/o200k_base.js",
@@ -37,8 +52,12 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["src/injected/bridge.js"],
-      "matches": ["https://claude.ai/*"]
+      "resources": [
+        "src/injected/bridge.js"
+      ],
+      "matches": [
+        "https://claude.ai/*"
+      ]
     }
   ]
 }

@@ -148,6 +148,35 @@
 	});
 	ui.initialize();
 
+	// Settings + snapshot sharing with popup/background via storage.local.
+	// Guarded: userscript builds have no extension APIs and skip this.
+	const ext = globalThis.browser || globalThis.chrome;
+	let currentSettings = CC.shared ? CC.shared.normalizeSettings(null) : null;
+	if (ext?.storage?.local && CC.shared) {
+		ext.storage.local.get(['ccSettings', 'ccSnapshot']).then((stored) => {
+			currentSettings = CC.shared.normalizeSettings(stored.ccSettings);
+			ui.applySettings(currentSettings);
+			// Show last known usage immediately, marked stale if old,
+			// instead of blank bars until the first fetch lands.
+			if (stored.ccSnapshot?.usage && !usageState) {
+				usageState = stored.ccSnapshot.usage;
+				lastUsageUpdateMs = stored.ccSnapshot.updatedAt || 0;
+				ui.setUsage(usageState, lastUsageUpdateMs);
+			}
+		}).catch(() => {});
+		ext.storage.onChanged.addListener((changes, area) => {
+			if (area === 'local' && changes.ccSettings) {
+				currentSettings = CC.shared.normalizeSettings(changes.ccSettings.newValue);
+				ui.applySettings(currentSettings);
+			}
+		});
+		ui.onSponsoredDismiss = () => {
+			currentSettings = { ...currentSettings, sponsoredDismissed: true };
+			ui.applySettings(currentSettings);
+			ext.storage.local.set({ ccSettings: currentSettings }).catch(() => {});
+		};
+	}
+
 	// Bridge must be ready before we can make requests
 	const bridgeReady = CC.injectBridgeOnce();
 
@@ -160,7 +189,12 @@
 		// Cache parsed timestamps to avoid Date.parse() every tick
 		usageResetMs.five_hour = normalized.five_hour?.resets_at ? Date.parse(normalized.five_hour.resets_at) : null;
 		usageResetMs.seven_day = normalized.seven_day?.resets_at ? Date.parse(normalized.seven_day.resets_at) : null;
-		ui.setUsage(normalized);
+		ui.setUsage(normalized, now);
+		if (ext?.storage?.local) {
+			ext.storage.local
+				.set({ ccSnapshot: { usage: normalized, updatedAt: now, source } })
+				.catch(() => {});
+		}
 	}
 
 	function updateOrgIdIfNeeded(newOrgId) {

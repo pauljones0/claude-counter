@@ -42,7 +42,12 @@ COMMON_FILES=(
   src/content/main.js
   src/content/tokens.js
   src/content/ui.js
+  src/background.js
   src/injected/bridge.js
+  src/popup/popup.css
+  src/popup/popup.html
+  src/popup/popup.js
+  src/shared/usage.js
   src/styles.css
   src/vendor/o200k_base.js
   LICENSE

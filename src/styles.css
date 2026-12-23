@@ -136,3 +136,10 @@
 .cc-hidden {
 	display: none !important;
 }
+
+.cc-stale { color: #ce2029; }
+.cc-sponsored { display: inline-flex; align-items: center; gap: 4px; }
+.cc-sponsoredDismiss {
+	border: 0; background: transparent; color: inherit;
+	cursor: pointer; font: inherit; padding: 0 2px;
+}

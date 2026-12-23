@@ -149,6 +149,12 @@
 			this.sessionWindowStartMs = null;
 			this.weeklyWindowStartMs = null;
 			this.refreshingUsage = false;
+			this.settings = CC.shared ? CC.shared.normalizeSettings(null) : null;
+			this.usageUpdatedAtMs = null;
+			this.staleSpan = null;
+			this.sponsoredLine = null;
+			this.lastUsage = null;
+			this.onSponsoredDismiss = null;
 
 			this.domObserver = null;
 		}
@@ -282,8 +288,16 @@
 			this.weeklyGroup.appendChild(this.weeklyBar);
 			this.weeklyGroup.appendChild(this.weeklyUsageSpan);
 
+			this.staleSpan = document.createElement('span');
+			this.staleSpan.className = 'cc-usageText cc-stale cc-hidden';
+
+			this.sponsoredLine = document.createElement('span');
+			this.sponsoredLine.className = 'cc-usageText cc-sponsored cc-hidden';
+
 			this.usageLine.appendChild(this.sessionGroup);
 			this.usageLine.appendChild(this.weeklyGroup);
+			this.usageLine.appendChild(this.staleSpan);
+			this.usageLine.appendChild(this.sponsoredLine);
 
 			this.refreshProgressChrome();
 
@@ -327,6 +341,58 @@
 				makeTooltip("7-day usage window.\nThe bar shows your usage.\nThe line marks where you are in the window."),
 				{ topOffset: 8 }
 			);
+		}
+
+		applySettings(settings) {
+			if (CC.shared) this.settings = CC.shared.normalizeSettings(settings);
+			this._renderHeader();
+			this._renderSponsored();
+			if (this.usageLine && this.settings && !this.settings.showUsageBars) {
+				this.usageLine.classList.add('cc-hidden');
+			} else if (this.lastUsage) {
+				this.setUsage(this.lastUsage, this.usageUpdatedAtMs);
+			}
+		}
+
+		_renderSponsored() {
+			if (!this.sponsoredLine || !CC.shared) return;
+			const show = CC.shared.shouldShowSponsored(this.lastUsage, this.settings);
+			this.sponsoredLine.classList.toggle('cc-hidden', !show);
+			if (!show) return;
+			this.sponsoredLine.replaceChildren();
+			const label = document.createElement('span');
+			label.textContent = 'Sponsored \u00b7 Claude Counter: ';
+			this.sponsoredLine.appendChild(label);
+			if (CC.shared.SPONSORED.url) {
+				const link = document.createElement('a');
+				link.href = CC.shared.SPONSORED.url;
+				link.target = '_blank';
+				link.rel = 'noreferrer sponsored';
+				link.textContent = CC.shared.SPONSORED.text;
+				link.addEventListener('click', (e) => e.stopPropagation());
+				this.sponsoredLine.appendChild(link);
+			} else {
+				this.sponsoredLine.appendChild(document.createTextNode(CC.shared.SPONSORED.text));
+			}
+			const dismiss = document.createElement('button');
+			dismiss.type = 'button';
+			dismiss.className = 'cc-sponsoredDismiss';
+			dismiss.textContent = '\u00d7';
+			dismiss.title = 'Hide sponsored lines';
+			dismiss.addEventListener('click', (e) => {
+				e.stopPropagation();
+				if (this.onSponsoredDismiss) this.onSponsoredDismiss();
+			});
+			this.sponsoredLine.appendChild(dismiss);
+		}
+
+		_renderStale() {
+			if (!this.staleSpan || !CC.shared) return;
+			const stale = this.lastUsage && CC.shared.isStale(this.usageUpdatedAtMs);
+			this.staleSpan.classList.toggle('cc-hidden', !stale);
+			if (stale) {
+				this.staleSpan.textContent = `stale \u00b7 updated ${CC.shared.formatAge(this.usageUpdatedAtMs)}`;
+			}
 		}
 
 		attach() {
@@ -458,10 +524,17 @@
 		_renderHeader() {
 			this.headerContainer.replaceChildren();
 
-			const hasTokens = !!this.lengthDisplay.textContent;
-			const hasCache = !!this.cachedDisplay.textContent;
+			const showTokens = !this.settings || this.settings.showTokens;
+			const showCache = !this.settings || this.settings.showCacheTimer;
+			const hasTokens = showTokens && !!this.lengthDisplay.textContent;
+			const hasCache = showCache && !!this.cachedDisplay.textContent;
 
-			if (!hasTokens) return;
+			if (!hasTokens && !hasCache) return;
+			if (!hasTokens) {
+				this.headerDisplay.replaceChildren(this.cachedDisplay);
+				this.headerContainer.appendChild(this.headerDisplay);
+				return;
+			}
 
 			if (hasCache) {
 				const gap = this.lengthBar ? '\u00A0\u00A0' : '\u00A0';
@@ -477,13 +550,15 @@
 			this.headerContainer.appendChild(this.headerDisplay);
 		}
 
-		setUsage(usage) {
+		setUsage(usage, updatedAtMs) {
+			this.lastUsage = usage || null;
+			if (typeof updatedAtMs === 'number') this.usageUpdatedAtMs = updatedAtMs;
 			this.refreshProgressChrome();
 			const session = usage?.five_hour || null;
 			const weekly = usage?.seven_day || null;
 			const hasAnyUsage =
 				!!(session && typeof session.utilization === 'number') || !!(weekly && typeof weekly.utilization === 'number');
-			this.usageLine?.classList.toggle('cc-hidden', !hasAnyUsage);
+			this.usageLine?.classList.toggle('cc-hidden', !hasAnyUsage || (this.settings && !this.settings.showUsageBars));
 
 			if (session && typeof session.utilization === 'number') {
 				const rawPct = session.utilization;
@@ -533,6 +608,8 @@
 			}
 
 			this._updateMarkers();
+			this._renderStale();
+			this._renderSponsored();
 		}
 
 		_updateMarkers() {
@@ -595,6 +672,7 @@
 			}
 
 			this._updateMarkers();
+			this._renderStale();
 		}
 	}
 

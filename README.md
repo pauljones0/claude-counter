@@ -1,5 +1,10 @@
 # Claude Counter
 
+[![Firefox Add-ons](https://img.shields.io/amo/users/claude-counter?label=Firefox%20users)](https://addons.mozilla.org/en-CA/firefox/addon/claude-counter/)
+[![Latest release](https://img.shields.io/github/v/release/pauljones0/claude-counter)](https://github.com/pauljones0/claude-counter/releases/latest)
+[![Tests](https://github.com/pauljones0/claude-counter/actions/workflows/test.yml/badge.svg)](https://github.com/pauljones0/claude-counter/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+
 **Stop guessing how much Claude you have left.**
 
 A minimal browser extension that adds real-time token counting, cache timing, and full-precision usage bars directly into [claude.ai](https://claude.ai). No extra tabs, no guesswork — everything lives right in the composer.
@@ -20,6 +25,14 @@ Session (5-hour) and weekly (7-day) usage bars with percentage and reset countdo
 - Bars turn red at 90% utilization as a warning
 - A vertical marker shows your current position in the time window
 - Click to manually refresh usage data
+- Stale data is labelled with its age instead of silently showing old numbers
+
+### Toolbar Badge, Popup, and Settings
+The toolbar icon shows the binding limit at a glance (`73`, or `W95` when
+the weekly cap is the binding one) and turns orange at 80%, red at 95%.
+Click it for a popup with both windows, reset countdowns, and settings:
+toggle the token counter, cache timer, usage bars, and badge, or opt in
+to notifications when you cross 80% / 95% of a limit.
 
 ## Why This Matters
 
@@ -59,8 +72,8 @@ Install from [Firefox Add-ons (AMO)](https://addons.mozilla.org/en-CA/firefox/ad
 ./build.sh
 
 # Or individually
-./build.sh chrome    # -> dist/claude-counter-0.4.2-chrome.zip
-./build.sh firefox   # -> dist/claude-counter-0.4.2-firefox.xpi
+./build.sh chrome    # -> dist/claude-counter-<version>-chrome.zip
+./build.sh firefox   # -> dist/claude-counter-<version>-firefox.xpi
 ```
 
 ## How It Works
@@ -77,6 +90,10 @@ The extension intercepts Claude's own API traffic (read-only) to extract the dat
 
 ```
 src/
+  shared/
+    usage.js          # Pure helpers: badge, staleness, settings, alerts (tested)
+  popup/              # Toolbar popup: snapshot + settings
+  background.js       # Toolbar badge + optional 80%/95% notifications
   content/
     constants.js      # DOM selectors, timing constants, color tokens
     bridge-client.js   # Content-script RPC client (postMessage)
@@ -96,7 +113,25 @@ src/
 - Reads only the `lastActiveOrg` cookie to query Claude's own `/usage` endpoint
 - Makes requests only to `claude.ai` — never to any third-party server
 - No data collection whatsoever
-- Open source — inspect every line
+- Open source, unminified — inspect every line. See [PRIVACY.md](./PRIVACY.md)
+
+### Permissions
+
+| Permission | Why |
+|---|---|
+| `storage` | Your settings and the last usage snapshot, for the popup/badge |
+| Content script on `https://claude.ai/*` | Draw the counter/bars and read Claude's own usage data |
+| `notifications` (optional) | Only requested if you turn on 80%/95% alerts in the popup |
+
+### Sponsored line
+
+No sponsor is active. The extension contains a disabled, hardcoded
+sponsored slot that would show one clearly labelled line
+("Sponsored · Claude Counter") only when a limit is reached, with a
+dismiss-forever control in the popup. Nothing would be loaded from a
+sponsor and no user data would be shared. If that ever changes, it will
+be disclosed here, in the store listing, and in the changelog before
+that build ships.
 
 ## Credits
 

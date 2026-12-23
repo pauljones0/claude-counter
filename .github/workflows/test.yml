@@ -1,0 +1,43 @@
+name: Test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Unit tests
+        run: node --test "test/*.test.mjs"
+      - name: Syntax check
+        run: |
+          for f in src/shared/usage.js src/background.js src/popup/popup.js src/content/*.js src/injected/bridge.js; do
+            node --check "$f"
+          done
+      - name: Manifests are valid JSON with existing files
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          for name in ["manifest.json", "manifest_firefox.json", "manifest_chrome.json"]:
+              m = json.load(open(name))
+              paths = list(m.get("icons", {}).values())
+              paths.append(m["action"]["default_popup"])
+              bg = m.get("background", {})
+              paths += bg.get("scripts", []) + ([bg["service_worker"]] if "service_worker" in bg else [])
+              for cs in m["content_scripts"]:
+                  paths += cs.get("js", []) + cs.get("css", [])
+              missing = [p for p in paths if not os.path.exists(p)]
+              if missing:
+                  sys.exit(f"{name}: missing {missing}")
+              print(name, "ok")
+          PY
+      - name: Build packages
+        run: bash build.sh

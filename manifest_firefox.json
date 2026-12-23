@@ -6,7 +6,11 @@
     "gecko": {
       "id": "{cf7799c8-d878-41ff-8005-167bee7ab3d6}",
       "strict_min_version": "142.0",
-      "data_collection_permissions": { "required": ["none"] }
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
     }
   },
   "description": "Shows ~token count, cache timer, and native session/weekly usage bars on claude.ai.",
@@ -18,6 +22,18 @@
     "128": "icons/icon128.png",
     "256": "icons/icon256.png"
   },
+  "permissions": [
+    "storage"
+  ],
+  "optional_permissions": [
+    "notifications"
+  ],
+  "background": {
+    "scripts": [
+      "src/shared/usage.js",
+      "src/background.js"
+    ]
+  },
   "action": {
     "default_title": "Claude Counter",
     "default_icon": {
@@ -26,13 +42,19 @@
       "48": "icons/icon48.png",
       "96": "icons/icon96.png",
       "128": "icons/icon128.png"
-    }
+    },
+    "default_popup": "src/popup/popup.html"
   },
   "content_scripts": [
     {
-      "matches": ["https://claude.ai/*"],
-      "css": ["src/styles.css"],
+      "matches": [
+        "https://claude.ai/*"
+      ],
+      "css": [
+        "src/styles.css"
+      ],
       "js": [
+        "src/shared/usage.js",
         "src/content/constants.js",
         "src/content/bridge-client.js",
         "src/vendor/o200k_base.js",
@@ -44,8 +66,12 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["src/injected/bridge.js"],
-      "matches": ["https://claude.ai/*"]
+      "resources": [
+        "src/injected/bridge.js"
+      ],
+      "matches": [
+        "https://claude.ai/*"
+      ]
     }
   ]
 }
