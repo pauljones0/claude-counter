@@ -130,6 +130,9 @@
 	let usageResetMs = { five_hour: null, seven_day: null }; // cached parsed timestamps
 	let lastUsageSseMs = 0;
 	let usageFetchInFlight = false;
+	let usageFailures = 0;
+	let lastUsageFetchMs = 0;
+	let lastContextMeta = {};
 	let lastUsageUpdateMs = 0;
 	const rolloverHandledForResetMs = { five_hour: null, seven_day: null };
 
@@ -195,7 +198,7 @@
 		if (ext?.storage?.local) {
 			const write = { ccSnapshot: { usage: normalized, state: 'ok', updatedAt: now, source } };
 			if (!currentSettings || currentSettings.recordHistory !== false) {
-				const nextHistory = CC.shared.appendHistory(historyState, normalized, now);
+				const nextHistory = CC.shared.appendHistory(historyState, normalized, now, lastContextMeta);
 				if (nextHistory !== historyState && nextHistory.length !== historyState.length) {
 					historyState = nextHistory;
 					write.ccHistory = historyState;
@@ -210,6 +213,16 @@
 
 	function updateOrgIdIfNeeded(newOrgId) {
 		if (newOrgId && typeof newOrgId === 'string' && newOrgId !== currentOrgId) {
+			// Account/org switch: never show the previous account's numbers.
+			if (CC.shared?.shouldClearOnAccountChange(currentOrgId, newOrgId)) {
+				usageState = null;
+				historyState = [];
+				lastConversationData = null;
+				ui.setUsage(null);
+				if (ext?.storage?.local) {
+					ext.storage.local.set({ ccSnapshot: null, ccHistory: [], ccContext: null }).catch(() => {});
+				}
+			}
 			currentOrgId = newOrgId;
 		}
 	}
@@ -221,16 +234,25 @@
 		updateOrgIdIfNeeded(orgId);
 
 		if (usageFetchInFlight) return;
+		// Tiered polling + exponential backoff after 429/5xx failures.
+		if (CC.shared && !CC.shared.shouldPoll('usage', lastUsageFetchMs, Date.now(), usageFailures) && usageState) return;
 		usageFetchInFlight = true;
+		lastUsageFetchMs = Date.now();
 		let raw;
 		try {
 			raw = await CC.bridge.requestUsage(orgId);
 		} catch {
+			usageFailures++;
 			return;
 		} finally {
 			usageFetchInFlight = false;
 		}
-
+		// Bridge returns {status, body} so 429s can back off (older shape tolerated).
+		if (raw && typeof raw === 'object' && 'status' in raw && 'body' in raw) {
+			if (raw.status === 429 || raw.status >= 500) { usageFailures++; return; }
+			raw = raw.body;
+		}
+		usageFailures = 0;
 		const parsed = parseUsageFromUsageEndpoint(raw);
 		applyUsageUpdate(parsed, 'usage', raw);
 	}
@@ -265,7 +287,16 @@
 
 		lastConversationData = data;
 		const metrics = await CC.tokens.computeConversationMetrics(data);
-		ui.setConversationMetrics({ totalTokens: metrics.totalTokens, cachedUntil: metrics.cachedUntil });
+		lastContextMeta = { model: metrics.model || undefined, contextTokens: metrics.planningTokens };
+		ui.setConversationMetrics(metrics);
+		if (ext?.storage?.local) {
+			ext.storage.local.set({ ccContext: {
+				planningTokens: metrics.planningTokens, calibrated: metrics.calibrated,
+				composition: metrics.composition, turnsToFull: metrics.turnsToFull,
+				compaction: metrics.compaction, cache: metrics.cache, model: metrics.model,
+				contextLimit: metrics.contextLimit, updatedAt: Date.now()
+			} }).catch(() => {});
+		}
 	}
 
 	function handleMessageLimit(messageLimit) {

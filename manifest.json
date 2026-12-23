@@ -31,6 +31,7 @@
   "background": {
     "scripts": [
       "src/shared/usage.js",
+      "src/shared/analytics.js",
       "src/background.js"
     ]
   },
@@ -55,6 +56,7 @@
       ],
       "js": [
         "src/shared/usage.js",
+        "src/shared/analytics.js",
         "src/content/constants.js",
         "src/content/bridge-client.js",
         "src/vendor/o200k_base.js",

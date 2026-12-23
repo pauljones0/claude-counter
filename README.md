@@ -49,6 +49,39 @@ to notifications when you cross 80% / 95% of a limit.
 - Layout-resilient anchors: if claude.ai renames its composer elements,
   the UI falls back to nearby anchors instead of disappearing.
 
+### Buckets, Calibration, Context, Cache, Forecasting, Advisor
+
+- **Extra buckets when present**: per-model weekly caps, credits/overage,
+  routine runs, plan, and org are parsed defensively from the usage/SSE
+  payloads already received and shown only when present (never as fake
+  zeros). No undocumented endpoints are fetched for them. The badge and
+  headline follow the binding cap (e.g. `O95` for Opus). Polling backs
+  off exponentially after 429/5xx; switching org/account clears cached
+  snapshot and history.
+- **Token tiers**: measured server `input_tokens` when present, otherwise
+  a calibrated range (generic tokenizer counts are scaled per model
+  family and labelled ≈), otherwise a rough chars/token fallback.
+- **Context composition**: history/tools/files/project stacked bar,
+  turns-to-full range, compaction-summary detection, 200k vs 1M tier
+  inferred from observed context.
+- **Cache economics**: warm vs cold-return cost and the cold penalty in
+  API-equivalent dollars (scenario math, not billed on a subscription).
+- **Split forecasting**: EWMA session slope with projected finish and
+  range; weekly proportional pace, activity-shaped exhaustion after
+  ~3 weeks of local history (straight-line before that), required
+  points/day, and pause-until advice.
+- **Waste and plan fit**: projected unused quota, converted to money
+  only with a plan price/currency you enter; downgrade/upgrade hints
+  from local history.
+- **Messages left v2**: per-model jump distributions, this-chat vs
+  fresh-chat estimates. **Credits burn-down**, **drain anomaly**
+  (burning ~3x your normal rate), and **advisor tips** whose savings
+  are applied sequentially so they do not double-count.
+- **Badge modes** (binding/session/weekly/rotating), custom alert
+  thresholds, reset alerts, weekday/hour heatmap, API-equivalent cost
+  with a versioned pricing table, and history JSON export/import for
+  manual device moves (no cloud sync, by design).
+
 ## Why This Matters
 
 Claude subscriptions use an internal credit system. Your plan has both a 5-hour session limit and a 7-day weekly limit — and the actual economics are surprising:

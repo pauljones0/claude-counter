@@ -17,9 +17,9 @@ test('normalizeSettings fills defaults and ignores junk', () => {
 });
 
 test('bindingUsage picks the window closest to its cap', () => {
-	assert.deepEqual(shared.bindingUsage(usage(40, 90)), { key: 'seven_day', pct: 90 });
-	assert.deepEqual(shared.bindingUsage(usage(90, 40)), { key: 'five_hour', pct: 90 });
-	assert.deepEqual(shared.bindingUsage(usage(50, null)), { key: 'five_hour', pct: 50 });
+	assert.deepEqual(shared.bindingUsage(usage(40, 90)), { key: 'seven_day', pct: 90, label: 'weekly' });
+	assert.deepEqual(shared.bindingUsage(usage(90, 40)), { key: 'five_hour', pct: 90, label: 'session' });
+	assert.deepEqual(shared.bindingUsage(usage(50, null)), { key: 'five_hour', pct: 50, label: 'session' });
 	assert.equal(shared.bindingUsage(null), null);
 	assert.equal(shared.bindingUsage(usage(null, null)), null);
 });

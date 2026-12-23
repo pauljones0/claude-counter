@@ -27,6 +27,10 @@
 		<div class="bar" role="progressbar" id="weekly-bar" aria-label="Weekly usage" aria-valuemin="0" aria-valuemax="100"><div id="weekly-fill" class="fill"></div><div id="weekly-marker" class="marker" hidden></div></div>
 		<div class="row muted small"><span id="weekly-reset"></span><span id="weekly-pace"></span></div>
 		<p id="messages-left" class="small" hidden></p>
+		<div id="buckets" class="small" hidden></div>
+		<p id="forecast" class="small" hidden></p>
+		<p id="waste" class="small muted" hidden></p>
+		<p id="drain" class="small warn-text" hidden></p>
 		<p id="freshness" class="muted small"></p>
 		<p id="empty" class="muted" hidden>No usage yet. Open <a href="https://claude.ai" target="_blank" rel="noreferrer">claude.ai</a> and it will load here.</p>
 		<p id="no-limits" class="muted" hidden></p>
@@ -43,7 +47,21 @@
 			<button id="export-csv" type="button" data-i18n="exportCsv">Export CSV</button>
 			<button id="export-json" type="button" data-i18n="exportJson">Export JSON</button>
 			<button id="clear-history" type="button">Clear</button>
+			<label class="import-label">Import JSON<input id="import-history" type="file" accept="application/json,.json" hidden></label>
 		</div>
+	</section>
+
+	<section id="context" hidden aria-labelledby="context-title">
+		<h2 id="context-title">Context (this chat)</h2>
+		<div id="composition" class="stack" role="img" aria-label="Context composition"></div>
+		<p id="context-detail" class="small muted"></p>
+		<p id="advisor" class="small" hidden></p>
+	</section>
+
+	<section id="heatmap-section" hidden aria-labelledby="heatmap-title">
+		<h2 id="heatmap-title">When you burn weekly quota</h2>
+		<div id="heatmap" class="heatmap" role="img" aria-label="Usage heatmap by weekday and hour"></div>
+		<p class="muted small">Rows Sun–Sat, columns hour of day. Local history only.</p>
 	</section>
 
 	<section id="sponsored" hidden>
@@ -63,6 +81,24 @@
 		<label><input type="checkbox" data-setting="recordHistory"> Record local history</label>
 		<label><input type="checkbox" data-setting="alerts"> Alerts at 80% / 95%</label>
 		<label><input type="checkbox" data-setting="showSponsored"> Sponsored line at limit</label>
+		<label><input type="checkbox" data-setting="showAdvisor"> Advisor tips</label>
+		<label><input type="checkbox" data-setting="showHeatmap"> Usage heatmap</label>
+		<label><input type="checkbox" data-setting="resetAlerts"> Alert when a limit resets</label>
+		<label class="block-label">Badge shows
+			<select id="badge-mode">
+				<option value="binding">Binding cap</option>
+				<option value="session">Session</option>
+				<option value="weekly">Weekly</option>
+				<option value="rotating">Rotating</option>
+			</select>
+		</label>
+		<label class="block-label">Plan price / month (waste math)
+			<span class="price-row"><input id="plan-price" type="number" min="0" step="0.01" placeholder="e.g. 100">
+			<input id="plan-currency" type="text" maxlength="3" size="4" aria-label="Currency code"></span>
+		</label>
+		<label class="block-label">Alert thresholds % (comma separated)
+			<input id="alert-thresholds" type="text" placeholder="80, 95">
+		</label>
 		<button id="sponsored-reset" type="button" hidden>Show sponsored lines again</button>
 	</section>
 
@@ -73,6 +109,7 @@
 	</footer>
 </main>
 <script src="../shared/usage.js"></script>
+<script src="../shared/analytics.js"></script>
 <script src="popup.js"></script>
 </body>
 </html>

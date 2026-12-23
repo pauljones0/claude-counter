@@ -192,33 +192,74 @@
 
 	const tokenCache = new TokenCache();
 
+	function categorizeMessage(msg) {
+		// Split countable text into composition buckets (original split).
+		const parts = { history: [], tools: [], files: [] };
+		for (const item of Array.isArray(msg?.content) ? msg.content : []) {
+			const text = stringifyCountableContentItem(item);
+			if (!text) continue;
+			if (item.type === 'tool_use' || item.type === 'tool_result') parts.tools.push(text);
+			else parts.history.push(text);
+		}
+		for (const a of Array.isArray(msg?.attachments) ? msg.attachments : []) {
+			if (typeof a?.extracted_content === 'string' && a.extracted_content) parts.files.push(a.extracted_content);
+		}
+		return parts;
+	}
+
 	async function computeConversationMetrics(conversation) {
 		const trunk = buildTrunk(conversation);
 		const trunkIds = trunk.map((m) => m.uuid).filter(Boolean);
 		tokenCache.pruneToMessageIds(trunkIds);
+		const shared = CC.shared || {};
+		const model = conversation?.model || conversation?.settings?.model ||
+			trunk.map((m) => m?.model).find(Boolean) || null;
 
 		let totalTokens = 0;
 		let lastAssistantMs = null;
+		const compositionRaw = { history: 0, tools: 0, files: 0, project: 0 };
+		const growthPerTurn = [];
+		let measured = null;
+		// Project/preferences text if the payload carries it (defensive).
+		for (const field of ['project_context', 'custom_instructions', 'preferences', 'system_prompt']) {
+			if (typeof conversation?.[field] === 'string') compositionRaw.project += countTokens(conversation[field]);
+		}
 
 		for (const msg of trunk) {
 			if (msg?.sender === 'assistant' && msg?.created_at) {
 				const msgMs = Date.parse(msg.created_at);
-				if (!lastAssistantMs || msgMs > lastAssistantMs) {
-					lastAssistantMs = msgMs;
-				}
+				if (!lastAssistantMs || msgMs > lastAssistantMs) lastAssistantMs = msgMs;
 			}
-
-			const msgText = stringifyMessageCountables(msg);
-			const msgTokens = msg?.uuid ? await tokenCache.getMessageTokens(msg.uuid, msgText) : countTokens(msgText);
+			const m = shared.measuredInputTokens ? shared.measuredInputTokens(msg) : null;
+			if (m) measured = m;
+			const cats = categorizeMessage(msg);
+			let msgTokens = 0;
+			for (const [key, texts] of Object.entries(cats)) {
+				const n = texts.reduce((a, t) => a + countTokens(t), 0);
+				compositionRaw[key] += n;
+				msgTokens += n;
+			}
+			if (msgTokens > 0) growthPerTurn.push(msgTokens);
 			totalTokens += msgTokens;
 		}
 		const cachedUntil = lastAssistantMs ? lastAssistantMs + CC.CONST.CACHE_WINDOW_MS : null;
+		const calibrated = shared.calibrateTokens
+			? shared.calibrateTokens({ rawCount: totalTokens, measured, model }) : null;
+		const planningTokens = calibrated ? calibrated.planning : totalTokens;
+		const limit = shared.inferContextTier ? shared.inferContextTier(planningTokens) : CC.CONST.CONTEXT_LIMIT_TOKENS;
+		const composition = shared.contextComposition
+			? shared.contextComposition(compositionRaw, limit) : null;
+		const turns = shared.turnsToFull
+			? shared.turnsToFull({ used: planningTokens, limit, growthPerTurn }) : null;
+		const compaction = shared.detectCompaction ? shared.detectCompaction(trunk) : null;
+		const cache = shared.cacheEconomics
+			? shared.cacheEconomics({ contextTokens: planningTokens, model, cachedUntilMs: cachedUntil }) : null;
 
 		return {
 			trunkMessageCount: trunk.length,
-			totalTokens,
-			lastAssistantMs,
-			cachedUntil
+			totalTokens, rawTokens: totalTokens, planningTokens, calibrated,
+			composition, turnsToFull: turns, compaction, cache, model, contextLimit: limit,
+			lastAssistantMs, cachedUntil
 		};
 	}
 

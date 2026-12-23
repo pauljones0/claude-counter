@@ -135,6 +135,9 @@
 						if (json?.type === 'message_limit' && json.message_limit) {
 							post('cc:message_limit', json.message_limit);
 						}
+						if (json?.usage?.input_tokens || json?.message?.usage?.input_tokens) {
+							post('cc:measured_usage', json.usage || json.message.usage);
+						}
 					} catch {
 						// ignore
 					}
@@ -173,8 +176,8 @@
 					method: 'GET',
 					credentials: 'include'
 				});
-				const json = await res.json();
-				postResponse(requestId, true, json, null);
+				const json = await res.json().catch(() => null);
+				postResponse(requestId, true, { status: res.status, body: json }, null);
 				return;
 			}
 

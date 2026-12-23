@@ -303,6 +303,8 @@
 			this.weeklyGroup.appendChild(this.weeklyBar);
 			this.weeklyGroup.appendChild(this.weeklyUsageSpan);
 
+			this.bucketSpan = document.createElement('span');
+			this.bucketSpan.className = 'cc-usageText cc-buckets cc-hidden';
 			this.paceSpan = document.createElement('span');
 			this.paceSpan.className = 'cc-usageText cc-pace cc-hidden';
 
@@ -314,6 +316,7 @@
 
 			this.usageLine.appendChild(this.sessionGroup);
 			this.usageLine.appendChild(this.weeklyGroup);
+			this.usageLine.appendChild(this.bucketSpan);
 			this.usageLine.appendChild(this.paceSpan);
 			this.usageLine.appendChild(this.staleSpan);
 			this.usageLine.appendChild(this.sponsoredLine);
@@ -492,7 +495,9 @@
 			}
 		}
 
-		setConversationMetrics({ totalTokens, cachedUntil } = {}) {
+		setConversationMetrics(metrics = {}) {
+			const { cachedUntil } = metrics;
+			const totalTokens = metrics.planningTokens ?? metrics.totalTokens;
 			this.pendingCache = false;
 
 			if (typeof totalTokens !== 'number') {
@@ -505,8 +510,14 @@
 			}
 
 			this.hasConversation = true;
-			const pct = Math.max(0, Math.min(100, (totalTokens / CC.CONST.CONTEXT_LIMIT_TOKENS) * 100));
-			this.lengthDisplay.textContent = `~${totalTokens.toLocaleString()} tokens`;
+			const pct = Math.max(0, Math.min(100, (totalTokens / (metrics.contextLimit || CC.CONST.CONTEXT_LIMIT_TOKENS)) * 100));
+			this.lengthDisplay.textContent = metrics.calibrated?.label || `~${totalTokens.toLocaleString()} tokens`;
+			if (this.lengthTooltip && metrics.composition) {
+				const parts = metrics.composition.parts.map((x) => `${x.key} ${Math.round(x.pctOfUsed)}%`).join(' · ');
+				const turns = metrics.turnsToFull ? `\n~${metrics.turnsToFull.turnsP90}–${metrics.turnsToFull.turnsP50} turns to full at recent growth.` : '';
+				const compact = metrics.compaction?.compacted ? '\nCompaction summary detected; count restarts from summary.' : '';
+				this.lengthTooltip.textContent = `Context ${Math.round(metrics.composition.pct)}% of ${(metrics.contextLimit || 200000).toLocaleString()}.\n${parts}${turns}${compact}\nEstimate tiers: measured > calibrated range > rough.`;
+			}
 
 			// Mini bar (hide when full - context is definitely compacted by then)
 			const isFull = pct >= 99.5;
@@ -547,7 +558,8 @@
 					textContent: formatSeconds(secondsLeft)
 				});
 				this.cacheTimeSpan.style.color = boldColor;
-				this.cachedDisplay.replaceChildren(document.createTextNode('cached for\u00A0'), this.cacheTimeSpan);
+				const penalty = metrics.cache?.penaltyUsd >= 0.05 ? ` (cold ≈$${metrics.cache.penaltyUsd.toFixed(2)} more)` : '';
+				this.cachedDisplay.replaceChildren(document.createTextNode('cached for\u00A0'), this.cacheTimeSpan, document.createTextNode(penalty));
 			} else {
 				this.lastCachedUntilMs = null;
 				this.cacheTimeSpan = null;
@@ -651,6 +663,17 @@
 				this.weeklyBarFill.classList.remove('cc-warn', 'cc-full');
 			}
 
+			// Per-model/extra buckets + credits/routines, only when present.
+			if (this.bucketSpan) {
+				const bits = [];
+				for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) bits.push(`${b.label} ${Math.round(b.pct)}%`);
+				if (usage?.credits?.pct !== null && usage?.credits?.pct !== undefined) bits.push(`credits ${Math.round(usage.credits.pct)}%`);
+				else if (typeof usage?.credits?.balance === 'number') bits.push(`credits ${usage.credits.balance}`);
+				if (usage?.routines?.pct !== null && usage?.routines?.pct !== undefined) bits.push(`routines ${Math.round(usage.routines.pct)}%`);
+				if (usage?.plan) bits.push(String(usage.plan));
+				this.bucketSpan.textContent = bits.join(' · ');
+				this.bucketSpan.classList.toggle('cc-hidden', !bits.length);
+			}
 			this._updateMarkers();
 			this._renderPace();
 			this._renderStale();
@@ -716,6 +739,17 @@
 				}
 			}
 
+			// Per-model/extra buckets + credits/routines, only when present.
+			if (this.bucketSpan) {
+				const bits = [];
+				for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) bits.push(`${b.label} ${Math.round(b.pct)}%`);
+				if (usage?.credits?.pct !== null && usage?.credits?.pct !== undefined) bits.push(`credits ${Math.round(usage.credits.pct)}%`);
+				else if (typeof usage?.credits?.balance === 'number') bits.push(`credits ${usage.credits.balance}`);
+				if (usage?.routines?.pct !== null && usage?.routines?.pct !== undefined) bits.push(`routines ${Math.round(usage.routines.pct)}%`);
+				if (usage?.plan) bits.push(String(usage.plan));
+				this.bucketSpan.textContent = bits.join(' · ');
+				this.bucketSpan.classList.toggle('cc-hidden', !bits.length);
+			}
 			this._updateMarkers();
 			this._renderPace();
 			this._renderStale();

@@ -11,7 +11,7 @@
 'use strict';
 
 if (typeof importScripts === 'function' && !globalThis.ClaudeCounter?.shared) {
-	importScripts('shared/usage.js');
+	importScripts('shared/usage.js', 'shared/analytics.js');
 }
 
 const shared = globalThis.ClaudeCounter.shared;
@@ -28,7 +28,7 @@ async function refreshBadge() {
 	const binding = shared.bindingUsage(usage);
 	await ext.action.setTitle({
 		title: binding
-			? `Claude Counter — ${binding.key === 'seven_day' ? 'weekly' : 'session'} ${Math.round(binding.pct)}%`
+			? `Claude Counter — ${binding.label || binding.key} ${Math.round(binding.pct)}%`
 			: 'Claude Counter'
 	});
 }
@@ -41,13 +41,21 @@ async function maybeAlert(prevSnapshot, nextSnapshot) {
 	// notifications is an optional permission, requested from the popup.
 	if (!ext.notifications || !(await ext.permissions.contains({ permissions: ['notifications'] }))) return;
 
-	for (const { key, threshold, pct } of shared.crossedThresholds(prevSnapshot?.usage, nextSnapshot.usage)) {
+	for (const { key, threshold, pct } of shared.crossedThresholds(prevSnapshot?.usage, nextSnapshot.usage, settings.alertThresholds)) {
 		await ext.notifications.create(`cc-${key}-${threshold}`, {
 			type: 'basic',
 			iconUrl: ext.runtime.getURL('icons/icon128.png'),
-			title: `Claude ${key === 'seven_day' ? 'weekly' : 'session'} usage at ${Math.round(pct)}%`,
-			message: `Crossed ${threshold}% of your ${key === 'seven_day' ? '7-day' : '5-hour'} limit.`
+			title: `Claude ${key} usage at ${Math.round(pct)}%`,
+			message: `Crossed ${threshold}% of your ${key} limit.`
 		});
+	}
+	if (settings.resetAlerts && shared.detectResets) {
+		for (const { key } of shared.detectResets(prevSnapshot?.usage, nextSnapshot.usage)) {
+			await ext.notifications.create(`cc-reset-${key}-${Date.now()}`, {
+				type: 'basic', iconUrl: ext.runtime.getURL('icons/icon128.png'),
+				title: `Claude ${key} limit reset`, message: 'Usage window reset detected.'
+			});
+		}
 	}
 }
 

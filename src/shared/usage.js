@@ -21,7 +21,14 @@
 		recordHistory: true,
 		welcomeDismissed: false,
 		showSponsored: true,
-		sponsoredDismissed: false
+		sponsoredDismissed: false,
+		showAdvisor: true,
+		showHeatmap: true,
+		resetAlerts: false,
+		badgeMode: 'binding', // binding | session | weekly | rotating
+		planPrice: null, // user-entered monthly price, for waste math only
+		planCurrency: 'USD',
+		alertThresholds: [80, 95]
 	});
 
 	/**
@@ -38,10 +45,17 @@
 	});
 
 	function normalizeSettings(raw) {
-		const out = { ...DEFAULT_SETTINGS };
+		const out = { ...DEFAULT_SETTINGS, alertThresholds: [...DEFAULT_SETTINGS.alertThresholds] };
 		if (raw && typeof raw === 'object') {
 			for (const key of Object.keys(DEFAULT_SETTINGS)) {
-				if (typeof raw[key] === 'boolean') out[key] = raw[key];
+				if (typeof DEFAULT_SETTINGS[key] === 'boolean' && typeof raw[key] === 'boolean') out[key] = raw[key];
+			}
+			if (['binding', 'session', 'weekly', 'rotating'].includes(raw.badgeMode)) out.badgeMode = raw.badgeMode;
+			if (typeof raw.planPrice === 'number' && Number.isFinite(raw.planPrice) && raw.planPrice > 0) out.planPrice = raw.planPrice;
+			if (typeof raw.planCurrency === 'string' && /^[A-Za-z]{3}$/.test(raw.planCurrency)) out.planCurrency = raw.planCurrency.toUpperCase();
+			if (Array.isArray(raw.alertThresholds)) {
+				const th = [...new Set(raw.alertThresholds.filter((n) => typeof n === 'number' && n > 0 && n <= 100))].sort((a, b) => a - b);
+				if (th.length) out.alertThresholds = th;
 			}
 		}
 		return out;
@@ -53,24 +67,46 @@
 			: null;
 	}
 
-	/** The window closest to its cap: {key, pct} or null. */
+	/** The window closest to its cap: {key, pct, label?} or null.
+	 * Considers per-model/extra buckets when present (usage.buckets). */
 	function bindingUsage(usage) {
-		const session = windowPct(usage?.five_hour);
-		const weekly = windowPct(usage?.seven_day);
-		if (session === null && weekly === null) return null;
-		if (weekly !== null && (session === null || weekly > session)) {
-			return { key: 'seven_day', pct: weekly };
+		let best = null;
+		const consider = (key, pct, label) => {
+			if (pct === null || pct === undefined) return;
+			if (!best || pct > best.pct) best = { key, pct, label: label || key };
+		};
+		consider('five_hour', windowPct(usage?.five_hour), 'session');
+		consider('seven_day', windowPct(usage?.seven_day), 'weekly');
+		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
+			if (b && typeof b.pct === 'number') consider(b.key, Math.max(0, Math.min(100, b.pct)), b.label);
 		}
-		return { key: 'five_hour', pct: session };
+		return best;
 	}
 
 	/** Toolbar badge text: "73", or "W95" when the weekly cap binds. */
-	function badgeText(usage, settings) {
-		if (settings && !normalizeSettings(settings).showBadge) return '';
-		const binding = bindingUsage(usage);
+	function badgeText(usage, settings, nowMs = Date.now()) {
+		const s = normalizeSettings(settings);
+		if (!s.showBadge) return '';
+		let binding = bindingUsage(usage);
+		if (s.badgeMode === 'session' || s.badgeMode === 'weekly') {
+			const key = s.badgeMode === 'session' ? 'five_hour' : 'seven_day';
+			const pct = windowPct(usage?.[key]);
+			binding = pct === null ? null : { key, pct };
+		} else if (s.badgeMode === 'rotating') {
+			const options = [
+				{ key: 'five_hour', pct: windowPct(usage?.five_hour) },
+				{ key: 'seven_day', pct: windowPct(usage?.seven_day) },
+				...(Array.isArray(usage?.buckets) ? usage.buckets.map((b) => ({ key: b.key, pct: b.pct })) : [])
+			].filter((o) => typeof o.pct === 'number');
+			if (!options.length) return '';
+			binding = options[Math.floor(nowMs / 60000) % options.length];
+		}
 		if (!binding) return '';
 		const rounded = Math.round(binding.pct);
-		return binding.key === 'seven_day' ? `W${rounded}` : `${rounded}`;
+		if (binding.key === 'seven_day') return `W${rounded}`;
+		if (binding.key === 'five_hour') return `${rounded}`;
+		const initial = String(binding.label || binding.key).replace(/[^a-z]/gi, '').charAt(0).toUpperCase();
+		return initial ? `${initial}${rounded}` : `${rounded}`;
 	}
 
 	function badgeColor(usage) {
@@ -111,13 +147,20 @@
 	}
 
 	/** Thresholds crossed moving prev -> next, per window. */
-	function crossedThresholds(prevUsage, nextUsage) {
+	function crossedThresholds(prevUsage, nextUsage, thresholds = ALERT_THRESHOLDS) {
 		const crossed = [];
-		for (const key of ['five_hour', 'seven_day']) {
-			const prev = windowPct(prevUsage?.[key]);
-			const next = windowPct(nextUsage?.[key]);
+		const pctOf = (usage, key) => {
+			if (key === 'five_hour' || key === 'seven_day') return windowPct(usage?.[key]);
+			const b = (Array.isArray(usage?.buckets) ? usage.buckets : []).find((x) => x.key === key);
+			return b && typeof b.pct === 'number' ? b.pct : null;
+		};
+		const keys = ['five_hour', 'seven_day',
+			...(Array.isArray(nextUsage?.buckets) ? nextUsage.buckets.map((b) => b.key) : [])];
+		for (const key of keys) {
+			const prev = pctOf(prevUsage, key);
+			const next = pctOf(nextUsage, key);
 			if (next === null) continue;
-			for (const threshold of ALERT_THRESHOLDS) {
+			for (const threshold of thresholds) {
 				if (next >= threshold && (prev === null || prev < threshold)) {
 					crossed.push({ key, threshold, pct: next });
 				}
@@ -185,7 +228,10 @@
 		const five = normalizeWindow(raw.five_hour ?? raw['5h'] ?? raw.session, 5, 1);
 		const seven = normalizeWindow(raw.seven_day ?? raw['7d'] ?? raw.weekly, 24 * 7, 1);
 		if (!five && !seven) return null;
-		return { five_hour: five, seven_day: seven };
+		const out = { five_hour: five, seven_day: seven };
+		const extra = globalThis.ClaudeCounter?.shared?.parseUsageBuckets?.(raw);
+		if (extra) Object.assign(out, extra);
+		return out;
 	}
 
 	/** Parse SSE message_limit. Utilization there is a 0-1 fraction. */
@@ -195,7 +241,11 @@
 		const five = normalizeWindow(windows['5h'] ?? windows.five_hour ?? windows.session, 5, 100);
 		const seven = normalizeWindow(windows['7d'] ?? windows.seven_day ?? windows.weekly, 24 * 7, 100);
 		if (!five && !seven) return null;
-		return { five_hour: five, seven_day: seven };
+		const out = { five_hour: five, seven_day: seven };
+		const extra = globalThis.ClaudeCounter?.shared?.parseUsageBuckets?.(raw) ||
+			globalThis.ClaudeCounter?.shared?.parseUsageBuckets?.(windows);
+		if (extra) Object.assign(out, extra);
+		return out;
 	}
 
 	/** 'ok' | 'no-limits' (free plan shape) | 'unknown' (no usable payload). */
@@ -277,7 +327,11 @@
 			.map((pt) => ({
 				t: pt.t,
 				session: typeof pt.session === 'number' && Number.isFinite(pt.session) ? pt.session : null,
-				weekly: typeof pt.weekly === 'number' && Number.isFinite(pt.weekly) ? pt.weekly : null
+				weekly: typeof pt.weekly === 'number' && Number.isFinite(pt.weekly) ? pt.weekly : null,
+				...(typeof pt.model === 'string' && pt.model ? { model: pt.model.slice(0, 80) } : {}),
+				...(typeof pt.creditsBalance === 'number' && Number.isFinite(pt.creditsBalance) ? { creditsBalance: pt.creditsBalance } : {}),
+				...(typeof pt.creditsSpent === 'number' && Number.isFinite(pt.creditsSpent) ? { creditsSpent: pt.creditsSpent } : {}),
+				...(typeof pt.contextTokens === 'number' && Number.isFinite(pt.contextTokens) ? { contextTokens: pt.contextTokens } : {})
 			}))
 			.filter((pt) => pt.session !== null || pt.weekly !== null)
 			.sort((a, b) => a.t - b.t);
@@ -288,12 +342,16 @@
 	 * nothing moved >=0.5pt. Caps age (30d) and count (1000).
 	 * Returns a new array, or the normalized input if skipped.
 	 */
-	function appendHistory(rawHistory, usage, nowMs = Date.now()) {
+	function appendHistory(rawHistory, usage, nowMs = Date.now(), meta = {}) {
 		const history = normalizeHistory(rawHistory);
 		const point = {
 			t: nowMs,
 			session: windowPct(usage?.five_hour),
-			weekly: windowPct(usage?.seven_day)
+			weekly: windowPct(usage?.seven_day),
+			...(typeof meta.model === 'string' && meta.model ? { model: meta.model.slice(0, 80) } : {}),
+			...(typeof usage?.credits?.balance === 'number' ? { creditsBalance: usage.credits.balance } : {}),
+			...(typeof usage?.credits?.spent === 'number' ? { creditsSpent: usage.credits.spent } : {}),
+			...(typeof meta.contextTokens === 'number' ? { contextTokens: meta.contextTokens } : {})
 		};
 		if (point.session === null && point.weekly === null) return history;
 		const last = history[history.length - 1];

@@ -74,3 +74,16 @@ footer { border-top: 1px solid var(--border); padding-top: 8px; }
 	.fill { transition: none; }
 }
 [hidden] { display: none !important; }
+
+.warn-text{color:var(--warn);font-weight:600}
+.stack{display:flex;height:14px;border:1px solid var(--border);border-radius:4px;overflow:hidden;background:var(--bar-bg)}
+.stack>div{min-width:0}
+.heatmap{display:grid;grid-template-columns:repeat(24,1fr);gap:1px}
+.heatmap>div{aspect-ratio:1;border-radius:1px;background:var(--bar-bg)}
+.import-label{cursor:pointer;text-decoration:underline}
+.price-row{display:flex;gap:6px}
+select,input[type=number],input[type=text]{background:var(--card);color:var(--fg);border:1px solid var(--border);border-radius:4px;padding:2px 6px}
+#buckets .row{margin:2px 0}
+
+.block-label{display:block;margin:6px 0}
+#settings label.block-label{display:block}

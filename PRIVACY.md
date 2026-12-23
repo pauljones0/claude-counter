@@ -29,3 +29,14 @@ claude.ai itself (the site you are already using).
   listing, README, and changelog before that build ships.
 - **Open source, unminified:** what you read in this repo is what ships
   (plus the vendored MIT tokenizer, see THIRD_PARTY_NOTICES.md).
+
+## Analytics additions
+
+History points may also store, locally only: model family name, credits
+balance/spent when the usage payload reports them, and context token
+estimate. Plan price/currency and alert thresholds you enter are stored
+locally for waste/alert math. History import reads a file you pick;
+export downloads a local file. Switching org/account clears the cached
+snapshot, context, and history. Estimates (calibration, cache penalty,
+API-equivalent cost, forecasts) are computed on-device and labelled as
+estimates; nothing is sent anywhere.
