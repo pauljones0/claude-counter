@@ -434,7 +434,7 @@
 	}
 	function upsertProfile(rawProfiles, accountId, patch = {}, nowMs = Date.now()) {
 		const profiles = (rawProfiles && typeof rawProfiles === 'object' && !Array.isArray(rawProfiles)) ? { ...rawProfiles } : {};
-		if (!accountId) return profiles;
+		if (!accountId || accountId === '__proto__' || accountId === 'constructor') return profiles;
 		const prev = profiles[accountId] || {};
 		profiles[accountId] = {
 			...prev, ...patch, accountId,
@@ -497,6 +497,7 @@
 	}
 
 	// ---------- 9. Attribution + period comparisons ----------
+	function localDayKey(t) { const d = new Date(t); const pad = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
 	function attributionBreakdown(history, by = 'model') {
 		const pts = base.normalizeHistory ? base.normalizeHistory(history) : [];
 		const totals = new Map();
@@ -510,7 +511,7 @@
 				: dSession !== null && dSession > 0 && dSession < 50 ? dSession / 7 : null;
 			if (delta === null) continue;
 			let key;
-			if (by === 'day') key = new Date(pts[i].t).toISOString().slice(0, 10);
+			if (by === 'day') key = localDayKey(pts[i].t);
 			else if (by === 'conversation') key = pts[i].conversationId || 'unknown chat';
 			else if (by === 'project') key = pts[i].project || 'no project';
 			else key = pts[i].model ? (base.modelFamily ? base.modelFamily(pts[i].model) : pts[i].model) : 'unknown model';
@@ -552,9 +553,9 @@
 	// ---------- 11. Weekly digest (local) ----------
 	function weekKey(nowMs = Date.now()) {
 		const d = new Date(nowMs);
-		const monday = new Date(d);
-		monday.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-		return monday.toISOString().slice(0, 10);
+		const monday = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
+		const pad = (n) => String(n).padStart(2, '0');
+		return `${monday.getFullYear()}-${pad(monday.getMonth() + 1)}-${pad(monday.getDate())}`;
 	}
 	function shouldSendWeeklyDigest(lastSentWeekKey, nowMs = Date.now(), settings = {}) {
 		const s = base.normalizeSettings ? base.normalizeSettings(settings) : settings;

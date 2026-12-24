@@ -115,14 +115,14 @@
 		if (s.badgeMode === 'session' || s.badgeMode === 'weekly') {
 			let key = s.badgeMode === 'session' ? 'five_hour' : 'seven_day';
 			let pct = windowPct(usage?.[key]);
-			if (pct === null && key === 'five_hour') { key = 'seven_day'; pct = windowPct(usage?.[key]); }
+			if (pct === null) { key = key === 'five_hour' ? 'seven_day' : 'five_hour'; pct = windowPct(usage?.[key]); }
 			binding = pct === null ? null : { key, pct };
 		} else if (s.badgeMode === 'rotating') {
 			const options = [
 				{ key: 'five_hour', pct: windowPct(usage?.five_hour) },
 				{ key: 'seven_day', pct: windowPct(usage?.seven_day) },
-				...(Array.isArray(usage?.buckets) ? usage.buckets.map((b) => ({ key: b.key, pct: b.pct })) : [])
-			].filter((o) => typeof o.pct === 'number');
+				...(Array.isArray(usage?.buckets) ? usage.buckets.filter((b) => b?.key).map((b) => ({ key: b.key, pct: b.pct, label: b.label })) : [])
+			].filter((o) => typeof o.pct === 'number' && Number.isFinite(o.pct));
 			if (!options.length) return '';
 			binding = options[Math.floor(nowMs / 60000) % options.length];
 		}
@@ -130,7 +130,7 @@
 		const rounded = Math.round(binding.pct);
 		if (binding.key === 'seven_day') return `W${rounded}`;
 		if (binding.key === 'five_hour') return `${rounded}`;
-		const initial = String(binding.label || binding.key).replace(/[^a-z]/gi, '').charAt(0).toUpperCase();
+		const initial = String(binding.label || String(binding.key).replace(/^(seven_day|five_hour)_/, '')).replace(/[^a-z]/gi, '').charAt(0).toUpperCase();
 		return initial ? `${initial}${rounded}` : `${rounded}`;
 	}
 
@@ -176,17 +176,17 @@
 		const crossed = [];
 		const pctOf = (usage, key) => {
 			if (key === 'five_hour' || key === 'seven_day') return windowPct(usage?.[key]);
-			const b = (Array.isArray(usage?.buckets) ? usage.buckets : []).find((x) => x.key === key);
-			return b && typeof b.pct === 'number' ? b.pct : null;
+			const b = (Array.isArray(usage?.buckets) ? usage.buckets : []).find((x) => x?.key === key);
+			return b && typeof b.pct === 'number' && Number.isFinite(b.pct) ? b.pct : null;
 		};
 		const keys = ['five_hour', 'seven_day',
-			...(Array.isArray(nextUsage?.buckets) ? nextUsage.buckets.map((b) => b.key) : [])];
+			...(Array.isArray(nextUsage?.buckets) ? nextUsage.buckets.filter((b) => b?.key).map((b) => b.key) : [])];
 		for (const key of keys) {
 			const prev = pctOf(prevUsage, key);
 			const next = pctOf(nextUsage, key);
 			if (next === null) continue;
 			for (const threshold of thresholds) {
-				if (next >= threshold && (prev === null || prev < threshold)) {
+				if (next >= threshold && prev !== null && prev < threshold) { // no prev = first sighting, don't spam
 					crossed.push({ key, threshold, pct: next });
 				}
 			}
@@ -257,14 +257,15 @@
 		const fromLimits = shared?.parseLimitsArray?.(raw, 1) || null;
 		const five = fromLimits?.five_hour || normalizeWindow(raw.five_hour ?? raw['5h'] ?? raw.session, 5, 1);
 		const seven = fromLimits?.seven_day || normalizeWindow(raw.seven_day ?? raw['7d'] ?? raw.weekly, 24 * 7, 1);
-		if (!five && !seven && !(fromLimits?.buckets?.length)) return null;
+		const extraEarly = shared?.parseUsageBuckets?.(raw);
+		if (!five && !seven && !(fromLimits?.buckets?.length) && !(extraEarly?.buckets?.length)) return null;
 		const out = { five_hour: five, seven_day: seven };
 		if (fromLimits) {
 			out.limits = fromLimits.limits;
 			if (fromLimits.buckets) out.buckets = fromLimits.buckets;
 			out.hasFiveHour = !!five;
 		}
-		const extra = shared?.parseUsageBuckets?.(raw);
+		const extra = extraEarly;
 		if (extra) {
 			const mergedBuckets = [...(out.buckets || [])];
 			for (const b of extra.buckets || []) {
@@ -290,7 +291,8 @@
 			? normalizeWindow(windows['5h'] ?? windows.five_hour ?? windows.session, 5, 100) : null);
 		const seven = fromLimits?.seven_day || (windows && typeof windows === 'object'
 			? normalizeWindow(windows['7d'] ?? windows.seven_day ?? windows.weekly, 24 * 7, 100) : null);
-		if (!five && !seven && !(fromLimits?.buckets?.length)) return null;
+		const extraEarly = shared?.parseUsageBuckets?.(raw);
+		if (!five && !seven && !(fromLimits?.buckets?.length) && !(extraEarly?.buckets?.length)) return null;
 		const out = { five_hour: five, seven_day: seven };
 		if (fromLimits) {
 			out.limits = fromLimits.limits;
@@ -401,8 +403,8 @@
 			.filter((pt) => pt && typeof pt.t === 'number' && Number.isFinite(pt.t))
 			.map((pt) => ({
 				t: pt.t,
-				session: typeof pt.session === 'number' && Number.isFinite(pt.session) ? pt.session : null,
-				weekly: typeof pt.weekly === 'number' && Number.isFinite(pt.weekly) ? pt.weekly : null,
+				session: typeof pt.session === 'number' && Number.isFinite(pt.session) ? Math.min(100, Math.max(0, pt.session)) : null,
+				weekly: typeof pt.weekly === 'number' && Number.isFinite(pt.weekly) ? Math.min(100, Math.max(0, pt.weekly)) : null,
 				...(typeof pt.model === 'string' && pt.model ? { model: pt.model.slice(0, 80) } : {}),
 				...(typeof pt.creditsBalance === 'number' && Number.isFinite(pt.creditsBalance) ? { creditsBalance: pt.creditsBalance } : {}),
 				...(typeof pt.creditsSpent === 'number' && Number.isFinite(pt.creditsSpent) ? { creditsSpent: pt.creditsSpent } : {}),
@@ -512,7 +514,7 @@
 		// on every usage update. Age-bucket merging is deferred to the
 		// next full compact (import/merge paths); byte cap is checked
 		// with a conservative per-point bound, falling back if close.
-		if (rawHistory === history) {
+		if (rawHistory === history && (!last || nowMs >= last.t)) {
 			let out = [...history, point];
 			const cutoff = nowMs - HISTORY_MAX_AGE_MS;
 			let start = 0;
@@ -581,12 +583,14 @@
 	 * cost. Needs >=3 jumps; returns null rather than guessing.
 	 */
 	function estimateMessagesLeft(rawHistory, usage) {
-		const pct = windowPct(usage?.five_hour) ?? windowPct(usage?.seven_day);
+		const useWeekly = windowPct(usage?.five_hour) === null;
+		const pct = useWeekly ? windowPct(usage?.seven_day) : windowPct(usage?.five_hour);
 		if (pct === null || pct >= 100) return pct >= 100 ? 0 : null;
-		const pts = normalizeHistory(rawHistory).filter((pt) => pt.session !== null);
+		const field = useWeekly ? 'weekly' : 'session';
+		const pts = normalizeHistory(rawHistory).filter((pt) => pt[field] !== null);
 		const jumps = [];
 		for (let i = 1; i < pts.length; i++) {
-			const jump = pts[i].session - pts[i - 1].session;
+			const jump = pts[i][field] - pts[i - 1][field];
 			// Ignore window resets (big drops) and multi-hour gaps.
 			if (jump > 0.05 && jump < 50 && pts[i].t - pts[i - 1].t < 6 * 3600 * 1000) jumps.push(jump);
 		}

@@ -270,8 +270,11 @@
 	function checkQueueReminder() {
 		if (!CC.shared?.queueReminderState || !currentSettings?.queueReminder) return;
 		const result = CC.shared.queueReminderState(usageState, currentSettings, queueArmed);
-		const changed = JSON.stringify(result.armed) !== JSON.stringify(queueArmed);
-		queueArmed = result.armed;
+		// When notify is due, background must consume it — persisting
+		// the advanced armed here first would eat the notification.
+		const changed = !result.shouldNotify
+			&& JSON.stringify(result.armed) !== JSON.stringify(queueArmed);
+		if (!result.shouldNotify) queueArmed = result.armed;
 		if (changed && ext?.storage?.local) {
 			ext.storage.local.set({ ccQueueReminder: queueArmed }).catch(() => {});
 		}

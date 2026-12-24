@@ -11,26 +11,32 @@
 'use strict';
 
 if (typeof importScripts === 'function' && !globalThis.ClaudeCounter?.shared) {
-	importScripts('shared/usage.js', 'shared/analytics.js', 'shared/advanced.js', 'shared/reliability.js');
+	importScripts('shared/usage.js', 'shared/analytics.js', 'shared/advanced.js', 'shared/reliability.js', 'shared/events.js');
 }
 
 const shared = globalThis.ClaudeCounter.shared;
 const ext = globalThis.browser || globalThis.chrome;
 
+let badgeSeq = 0;
+let lastBadge = '';
 async function refreshBadge() {
+	const seq = ++badgeSeq;
 	const stored = await ext.storage.local.get(['ccSnapshot', 'ccSettings']);
+	if (seq !== badgeSeq) return; // newer refresh in flight wins
 	const usage = stored.ccSnapshot?.usage || null;
 	const text = shared.badgeText(usage, stored.ccSettings);
+	const binding = shared.bindingUsage(usage);
+	const title = binding
+		? `Claude Counter — ${binding.label || binding.key} ${Math.round(binding.pct)}%`
+		: 'Claude Counter';
+	const sig = `${text}|${title}`;
+	if (sig === lastBadge) return;
+	lastBadge = sig;
 	await ext.action.setBadgeText({ text });
 	if (text) {
 		await ext.action.setBadgeBackgroundColor({ color: shared.badgeColor(usage) });
 	}
-	const binding = shared.bindingUsage(usage);
-	await ext.action.setTitle({
-		title: binding
-			? `Claude Counter — ${binding.label || binding.key} ${Math.round(binding.pct)}%`
-			: 'Claude Counter'
-	});
+	await ext.action.setTitle({ title });
 }
 
 async function maybeAlert(prevSnapshot, nextSnapshot) {
@@ -51,7 +57,7 @@ async function maybeAlert(prevSnapshot, nextSnapshot) {
 	}
 	if (settings.resetAlerts && shared.detectResets) {
 		for (const { key } of shared.detectResets(prevSnapshot?.usage, nextSnapshot.usage)) {
-			await ext.notifications.create(`cc-reset-${key}-${Date.now()}`, {
+			await ext.notifications.create(`cc-reset-${key}-${nextSnapshot.usage?.[key]?.resets_at || 'x'}`, {
 				type: 'basic', iconUrl: ext.runtime.getURL('icons/icon128.png'),
 				title: `Claude ${key} limit reset`, message: 'Usage window reset detected.'
 			});
@@ -61,9 +67,10 @@ async function maybeAlert(prevSnapshot, nextSnapshot) {
 
 async function maybeWeeklyDigest() {
 	if (!shared.shouldSendWeeklyDigest || !shared.weeklyDigest) return;
-	const stored = await ext.storage.local.get(['ccSettings', 'ccHistory', 'ccSnapshot', 'ccDigestLastWeek']);
-	const settings = shared.normalizeSettings(stored.ccSettings);
-	if (!shared.shouldSendWeeklyDigest(stored.ccDigestLastWeek, Date.now(), settings)) return;
+	const gate = await ext.storage.local.get(['ccSettings', 'ccDigestLastWeek']);
+	const settings = shared.normalizeSettings(gate.ccSettings);
+	if (!shared.shouldSendWeeklyDigest(gate.ccDigestLastWeek, Date.now(), settings)) return;
+	const stored = await ext.storage.local.get(['ccHistory', 'ccSnapshot']);
 	if (!ext.notifications || !(await ext.permissions.contains({ permissions: ['notifications'] }))) return;
 	const digest = shared.weeklyDigest(stored.ccHistory || [], stored.ccSnapshot?.usage || null);
 	await ext.notifications.create(`cc-digest-${digest.weekKey}`, {
@@ -86,12 +93,15 @@ async function maybeQueueResetNotify() {
 	const settings = shared.normalizeSettings(stored.ccSettings);
 	if (!settings.queueReminder || !shared.queueReminderState) return;
 	const result = shared.queueReminderState(stored.ccSnapshot?.usage || null, settings, stored.ccQueueReminder || null);
+	if (result.shouldNotify
+		&& (!ext.notifications || !(await ext.permissions.contains({ permissions: ['notifications'] })))) {
+		return; // don't consume the reminder without permission
+	}
 	if (JSON.stringify(result.armed) !== JSON.stringify(stored.ccQueueReminder || null)) {
 		await ext.storage.local.set({ ccQueueReminder: result.armed });
 	}
 	if (!result.shouldNotify) return;
-	if (!ext.notifications || !(await ext.permissions.contains({ permissions: ['notifications'] }))) return;
-	await ext.notifications.create(`cc-queue-reset-${Date.now()}`, {
+	await ext.notifications.create(`cc-queue-reset-${result.armed?.notifiedForMs || 'x'}`, {
 		type: 'basic',
 		iconUrl: ext.runtime.getURL('icons/icon128.png'),
 		title: 'Claude limit reset',

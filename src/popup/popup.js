@@ -360,7 +360,7 @@
 	for (const input of document.querySelectorAll('[data-setting]')) {
 		input.addEventListener('change', async () => {
 			const key = input.dataset.setting;
-			if ((key === 'alerts' || key === 'queueReminder') && input.checked && ext?.permissions) {
+			if (['alerts', 'queueReminder', 'resetAlerts', 'weeklyDigest'].includes(key) && input.checked && ext?.permissions) {
 				const granted = await ext.permissions.request({ permissions: ['notifications'] });
 				if (!granted) {
 					input.checked = false;
@@ -386,7 +386,8 @@
 
 	$('import-history').addEventListener('change', async (e) => {
 		const file = e.target.files?.[0];
-		if (!file || !shared.parseHistoryImport) return;
+		e.target.value = ''; // allow re-importing the same file
+		if (!file || file.size > 5 * 1024 * 1024 || !shared.parseHistoryImport) return;
 		const imported = shared.parseHistoryImport(await file.text());
 		if (!imported) return;
 		history = shared.mergeHistory(history, imported);
@@ -466,8 +467,16 @@
 		observations = stored.ccForecastLog || [];
 		render();
 	});
+	let renderQueued = false;
+	const queueRender = () => {
+		if (renderQueued) return;
+		renderQueued = true;
+		globalThis.requestAnimationFrame(() => { renderQueued = false; render(); });
+	};
 	ext.storage.onChanged.addListener((changes, area) => {
 		if (area !== 'local') return;
+		if (!['ccSnapshot', 'ccSettings', 'ccHistory', 'ccContext', 'ccProfiles', 'ccDraft', 'ccForecastLog']
+			.some((k) => changes[k])) return;
 		if (changes.ccSnapshot) snapshot = changes.ccSnapshot.newValue || null;
 		if (changes.ccSettings) settings = shared.normalizeSettings(changes.ccSettings.newValue);
 		if (changes.ccHistory) history = shared.normalizeHistory(changes.ccHistory.newValue);
@@ -475,6 +484,6 @@
 		if (changes.ccProfiles) profiles = changes.ccProfiles.newValue || null;
 		if (changes.ccDraft) draft = changes.ccDraft.newValue || null;
 		if (changes.ccForecastLog) observations = changes.ccForecastLog.newValue || [];
-		render();
+		queueRender();
 	});
 })();

@@ -63,7 +63,7 @@
 			.filter((r) => r.points > 0).sort((a, b) => b.points - a.points);
 		const total = clean.reduce((s, r) => s + r.points, 0);
 		if (!total) return { total: 0, top: [], concentration: null, text: 'No attributed burn yet.' };
-		const top = clean.slice(0, limit).map((r) => ({ ...r, share: r.points / total }));
+		const top = clean.slice(0, Math.max(1, limit || 5)).map((r) => ({ ...r, share: r.points / total }));
 		const topShare = top[0].share;
 		return { total, top, concentration: topShare,
 			text: `Top: ${top.map((r) => `${r.label} ${Math.round(r.share * 100)}%`).join(' · ')}${topShare >= 0.6 ? ' — one source dominates; a fresh chat/model switch there moves the needle most.' : ''}` };

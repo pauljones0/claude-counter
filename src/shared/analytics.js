@@ -182,7 +182,7 @@
 		for (let i = list.length - 1; i >= 0; i--) {
 			const m = list[i];
 			const text = (Array.isArray(m?.content) ? m.content : [])
-				.map((c) => (typeof c?.text === 'string' ? c.text : '')).join('\n');
+				.map((c) => (typeof c?.text === 'string' ? c.text.slice(0, 600) : '')).join('\n');
 			if (m?.is_compaction_summary || m?.type === 'compaction_summary' ||
 				/this session is being continued from a previous conversation|conversation summary|compacted context/i.test(text.slice(0, 500))) {
 				return { compacted: true, summaryIndex: i, summaryChars: text.length };
@@ -505,7 +505,7 @@
 		try { data = JSON.parse(text); } catch { return null; }
 		const rawPoints = Array.isArray(data) ? data : Array.isArray(data?.points) ? data.points : null;
 		if (!rawPoints) return null;
-		const points = rawPoints.map((p) => ({
+		const points = rawPoints.filter((p) => p && typeof p === 'object').map((p) => ({
 			t: num(p.t) ?? (p.timestamp ? Date.parse(p.timestamp) : null),
 			session: num(p.session) ?? num(p.session_pct),
 			weekly: num(p.weekly) ?? num(p.weekly_pct),
@@ -517,7 +517,7 @@
 	}
 	function mergeHistory(existing, imported) {
 		const byT = new Map();
-		for (const p of [...(base.normalizeHistory ? base.normalizeHistory(existing) : []), ...(imported || [])]) byT.set(p.t, p);
+		for (const p of [...(base.normalizeHistory ? base.normalizeHistory(existing) : []), ...(Array.isArray(imported) ? imported : [])]) if (p && num(p.t) > 0) byT.set(p.t, p);
 		return [...byT.values()].sort((a, b) => a.t - b.t).slice(-2000);
 	}
 	function formatMoney(amount, currency = 'USD') {
