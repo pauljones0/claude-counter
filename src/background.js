@@ -18,6 +18,19 @@ const shared = globalThis.ClaudeCounter.shared;
 const ext = globalThis.browser || globalThis.chrome;
 if (!shared?.mergeStorageWrite) throw new Error('Claude Counter: shared modules failed to load');
 
+const swallow = (label) => (err) => console.warn(`Claude Counter ${label}`, err);
+
+/** Wrap an async job so overlapping triggers run one after another.
+ * Each run re-reads storage, so it sees what the previous one wrote. */
+function serialized(job) {
+	let chain = Promise.resolve();
+	return (...args) => {
+		const result = chain.then(() => job(...args));
+		chain = result.catch(() => {}); // a failed run never blocks the next
+		return result;
+	};
+}
+
 /**
  * Single-writer storage store. Content tabs (claude.ai origin) and
  * popup/background (extension origin) cannot serialize with each
@@ -26,73 +39,55 @@ if (!shared?.mergeStorageWrite) throw new Error('Claude Counter: shared modules 
  * message wakes the service worker; senders fall back to a direct
  * merged write only if this handler is unreachable.
  */
-let storeChain = Promise.resolve();
-function storeWrite(write, { replace = false, orgId = null, allowSponsoredReset = false } = {}) {
-	const run = async () => {
+const onStoreChain = serialized((job) => job());
+
+/** Queued at every worker start, so it runs before any write. */
+function migrateStore() {
+	return onStoreChain(async () => {
+		const patch = shared.migrateStored(await ext.storage.local.get(['ccSchemaVersion', 'ccHistoryClearedAt']));
+		if (Object.keys(patch).length) await ext.storage.local.set(patch);
+	});
+}
+
+function storeWrite(write, opts = {}) {
+	return onStoreChain(async () => {
 		const keys = [...new Set([...Object.keys(write), 'ccHistoryClearedAt'])];
 		const stored = await ext.storage.local.get(keys);
-		const merged = shared.mergeStorageWrite(stored, write, { orgId, replace, allowSponsoredReset });
-		if (Object.keys(merged).length) await ext.storage.local.set(merged);
-		return merged;
-	};
-	storeChain = storeChain.then(run, run);
-	return storeChain;
+		const merged = shared.mergeStorageWrite(stored, write, opts);
+		if (!Object.keys(merged).length) return merged;
+		try {
+			await ext.storage.local.set(merged);
+			return merged;
+		} catch (err) {
+			if (!/quota/i.test(`${err?.name || ''} ${err?.message || err}`)) throw err;
+			// Shed the bulkiest optional state here, on the chain,
+			// and retry once. A second failure reaches the sender.
+			console.warn('Claude Counter: storage quota, trimming profiles', err);
+			const profiles = 'ccProfiles' in merged
+				? merged.ccProfiles : (await ext.storage.local.get(['ccProfiles'])).ccProfiles;
+			const trimmed = { ...merged, ccProfiles: shared.trimProfilesForQuota(profiles) };
+			await ext.storage.local.set(trimmed);
+			return trimmed;
+		}
+	});
 }
-function lockedWrite(values) {
-	return storeWrite(values);
-}
-const swallow = (label) => (err) => console.warn(`Claude Counter ${label}`, err);
 
 function trustedSender(sender) {
 	if (sender?.id !== ext.runtime.id) return false;
 	const url = String(sender.url || sender.origin || '');
-	// Popup/welcome/background have an extension URL; the content
-	// script reports the claude.ai page. Anything else is refused.
+	// Popup/welcome have our extension URL; the content script
+	// reports the claude.ai page. Anything else is refused.
 	if (!url) return true; // some Firefox paths omit url for the worker
-	return /^(chrome|moz|ms-browser)-extension:\/\//.test(url)
-		|| url.startsWith('https://claude.ai/');
+	return `${url}/`.startsWith(ext.runtime.getURL('')) || `${url}/`.startsWith('https://claude.ai/');
 }
 
-ext.runtime.onMessage?.addListener((message, sender, sendResponse) => {
-	if (message?.type !== 'cc:storage-write' || !trustedSender(sender)) return undefined;
-	const write = message.write;
-	if (!write || typeof write !== 'object' || Array.isArray(write)) return undefined;
-	const keys = Object.keys(write);
-	if (!keys.length || keys.some((k) => !shared.STORAGE_KEYS.includes(k))) return undefined;
-	// Per-key shape validation: the store is an authority, not a
-	// pass-through for arbitrary shapes that poison later merges.
-	const ARRAY_KEYS = ['ccHistory', 'ccForecastLog'];
-	const OBJECT_KEYS = ['ccSettings', 'ccSnapshot', 'ccProfiles', 'ccContext', 'ccDraft', 'ccQueueReminder'];
-	for (const k of keys) {
-		const v = write[k];
-		if (v === null) continue;
-		if (ARRAY_KEYS.includes(k) && !Array.isArray(v)) return undefined;
-		if (OBJECT_KEYS.includes(k) && (typeof v !== 'object' || Array.isArray(v))) return undefined;
-		if (k === 'ccHistory' && v.length > 5000) return undefined;
-		if (k === 'ccHistoryClearedAt' && typeof v !== 'number') return undefined;
-	}
-	try {
-		if (JSON.stringify(write).length > 2097152) return undefined;
-	} catch { return undefined; }
-	storeWrite(write, { replace: !!message.replace, orgId: message.orgId || null, allowSponsoredReset: !!message.allowSponsoredReset })
-		.then((merged) => sendResponse({ ok: true, merged }))
-		.catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
-	return true; // async response
-});
-
-let badgeSeq = 0;
 let lastBadge = '';
-let badgeChain = Promise.resolve();
-function refreshBadge() {
-	// Serialize: interleaved awaited setBadgeText/setTitle from two
-	// refreshes could leave the older sig on screen.
-	badgeChain = badgeChain.then(() => refreshBadgeNow()).catch(() => {});
-	return badgeChain;
-}
+// Serialized: interleaved setBadgeText/setTitle from two refreshes
+// could leave the older reading on screen.
+const queueBadgeRefresh = serialized(refreshBadgeNow);
+const refreshBadge = () => queueBadgeRefresh().catch(swallow('badge'));
 async function refreshBadgeNow() {
-	const seq = ++badgeSeq;
 	const stored = await ext.storage.local.get(['ccSnapshot', 'ccSettings']);
-	if (seq !== badgeSeq) return; // newer refresh in flight wins
 	const usage = stored.ccSnapshot?.usage || null;
 	const text = shared.badgeText(usage, stored.ccSettings);
 	const binding = shared.bindingUsage(usage);
@@ -148,12 +143,7 @@ async function maybeAlert(prevSnapshot, nextSnapshot) {
 	}
 }
 
-let digestInFlight = false;
-async function maybeWeeklyDigest() {
-	if (digestInFlight) return;
-	digestInFlight = true;
-	try { await maybeWeeklyDigestNow(); } finally { digestInFlight = false; }
-}
+const maybeWeeklyDigest = serialized(maybeWeeklyDigestNow);
 async function maybeWeeklyDigestNow() {
 	if (!shared.shouldSendWeeklyDigest || !shared.weeklyDigest) return;
 	const gate = await ext.storage.local.get(['ccSettings', 'ccDigestLastWeek']);
@@ -167,7 +157,7 @@ async function maybeWeeklyDigestNow() {
 		title: 'Claude Counter weekly digest',
 		message: `${digest.totalPoints.toFixed(1)}pt of weekly quota burned last week (local history). Open the popup for the full digest.`
 	});
-	await lockedWrite({ ccDigestLastWeek: digest.weekKey });
+	await storeWrite({ ccDigestLastWeek: digest.weekKey });
 }
 
 /**
@@ -177,14 +167,14 @@ async function maybeWeeklyDigestNow() {
  * permission is requested, so delivery is best-effort while the
  * browser/content script is alive — documented in README.
  */
-async function maybeQueueResetNotify() {
+async function maybeQueueResetNotifyNow() {
 	const stored = await ext.storage.local.get(['ccSettings', 'ccSnapshot', 'ccQueueReminder']);
 	const settings = shared.normalizeSettings(stored.ccSettings);
 	if (!shared.queueReminderState) return;
 	if (!settings.queueReminder) {
 		// Clear armed state on disable so re-enabling later doesn't
 		// fire for a long-past reset.
-		if (stored.ccQueueReminder) await lockedWrite({ ccQueueReminder: null });
+		if (stored.ccQueueReminder) await storeWrite({ ccQueueReminder: null });
 		return;
 	}
 	const result = shared.queueReminderState(stored.ccSnapshot?.usage || null, settings, stored.ccQueueReminder || null);
@@ -194,7 +184,7 @@ async function maybeQueueResetNotify() {
 	}
 	if (!result.shouldNotify) {
 		if (JSON.stringify(result.armed) !== JSON.stringify(stored.ccQueueReminder || null)) {
-			await lockedWrite({ ccQueueReminder: result.armed });
+			await storeWrite({ ccQueueReminder: result.armed });
 		}
 		return;
 	}
@@ -206,13 +196,30 @@ async function maybeQueueResetNotify() {
 		title: 'Claude limit reset',
 		message: 'Your queued work can go now — Claude Counter never sends it for you.'
 	});
-	await lockedWrite({ ccQueueReminder: result.armed });
+	await storeWrite({ ccQueueReminder: result.armed });
 }
-ext.runtime.onMessage?.addListener((message, sender) => {
-	// Only our own content script (same extension id) may trigger this.
-	if (message?.type === 'cc:queue-reset' && trustedSender(sender)) {
-		maybeQueueResetNotify().catch(swallow('queue'));
-	}
+// Serialized: the snapshot change and the content script's message
+// arrive together at a reset; only the first may consume the reminder.
+const maybeQueueResetNotify = serialized(maybeQueueResetNotifyNow);
+
+/** Runtime message contract: one handler per type. A handler that
+ * returns a promise answers the sender with its result. */
+const MESSAGE_HANDLERS = {
+	'cc:storage-write': async (message) => {
+		const request = shared.validateStorageWrite(message);
+		if (!request.ok) return request;
+		return { ok: true, merged: await storeWrite(request.write, request.opts) };
+	},
+	// Only a trigger: the reminder decision is re-made from storage.
+	'cc:queue-reset': () => { maybeQueueResetNotify().catch(swallow('queue')); }
+};
+ext.runtime.onMessage?.addListener((message, sender, sendResponse) => {
+	const type = message?.type;
+	if (typeof type !== 'string' || !Object.hasOwn(MESSAGE_HANDLERS, type) || !trustedSender(sender)) return undefined;
+	const reply = MESSAGE_HANDLERS[type](message);
+	if (!reply) return undefined;
+	reply.catch((err) => ({ ok: false, error: String(err?.message || err) })).then(sendResponse);
+	return true; // async response
 });
 
 // Clicking any of our notifications lands on claude.ai, where the
@@ -230,6 +237,9 @@ ext.storage.onChanged.addListener((changes, area) => {
 		maybeQueueResetNotify().catch(swallow('queue'));
 	}
 });
+
+// Every worker start (install, update, wake) passes through here.
+migrateStore().catch(swallow('migration'));
 
 ext.runtime.onInstalled.addListener((details) => {
 	refreshBadge();
