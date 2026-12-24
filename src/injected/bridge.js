@@ -43,16 +43,18 @@
 	window.fetch = async (...args) => {
 		const url = toAbsoluteUrl(args[0]);
 		const opts = args[1] || {};
+		const method = String(opts.method || (args[0] instanceof Request ? args[0].method : 'GET')).toUpperCase();
+		const sameOrigin = url.startsWith('https://claude.ai/');
 
-		// Detect generation start (completion requests)
-		if (url && opts.method === 'POST' && (url.includes('/completion') || url.includes('/retry_completion'))) {
+		// Detect generation start (completion requests, claude.ai only)
+		if (sameOrigin && method === 'POST' && (url.includes('/completion') || url.includes('/retry_completion'))) {
 			post('cc:generation_start', {});
 		}
 
 		const response = await originalFetch.apply(window, args);
 
 		const contentType = response.headers.get('content-type') || '';
-		if (contentType.includes('event-stream')) {
+		if (sameOrigin && contentType.includes('event-stream')) {
 			handleEventStream(response);
 		}
 
@@ -102,6 +104,7 @@
 	}
 
 	async function handleConversationResponse({ orgId, conversationId }, response) {
+		if (!response.ok) return; // error body is not a conversation
 		try {
 			const cloned = response.clone();
 			const data = await cloned.json();
@@ -118,18 +121,14 @@
 			if (!reader) return;
 			const decoder = new TextDecoder();
 			let buffer = '';
-
-			while (true) {
-				const { done, value } = await reader.read();
-				if (done) break;
-
-				buffer += decoder.decode(value, { stream: true });
-				const lines = buffer.split(/\r\n|\r|\n/);
-				buffer = lines.pop() || '';
-				for (const line of lines) {
-					if (!line.startsWith('data:')) continue;
-					const raw = line.slice(5).trim();
-					if (!raw) continue;
+			let dataLines = [];
+			const flushEvent = () => {
+				if (!dataLines.length) return;
+				const raw = dataLines.join('\n').trim();
+				dataLines = [];
+				if (raw) handleSseData(raw);
+			};
+			const handleSseData = (raw) => {
 					try {
 						const json = JSON.parse(raw);
 						// Tolerate compressed frames ({t:'ml',ml:{...}},
@@ -149,8 +148,21 @@
 					} catch {
 						// ignore
 					}
+			};
+			while (true) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				buffer += decoder.decode(value, { stream: true });
+				if (buffer.length > 1048576) buffer = buffer.slice(-1048576); // cap runaway line
+				const lines = buffer.split(/\r\n|\r|\n/);
+				buffer = lines.pop() || '';
+				for (const line of lines) {
+					if (line === '') { flushEvent(); continue; }
+					if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
 				}
 			}
+			if (buffer.startsWith('data:')) dataLines.push(buffer.slice(5).trim());
+			flushEvent();
 		} catch {
 			// best-effort; don't break claude.ai
 		}
@@ -235,7 +247,8 @@
 				const res = await fetchWithTimeout(url, {
 					method: 'GET',
 					credentials: 'include'
-				});
+				}, 20000);
+				if (!res.ok) throw new Error(`Conversation fetch ${res.status}`);
 				const json = await res.json();
 				post('cc:conversation', { orgId, conversationId, data: json });
 				postResponse(requestId, true, json, null);

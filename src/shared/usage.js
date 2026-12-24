@@ -385,9 +385,19 @@
 
 	// --- Local usage history (storage.local only, never leaves device) ---
 
+	// Memoized by array identity: internal callers treat history as
+	// immutable (append/compact return new arrays), and popup/forecast
+	// paths normalize the same array many times per render. Validation
+	// by length + endpoint identity catches in-place pushes/replaces.
+	const normalizeCache = new WeakMap();
+	const historyBytes = new WeakMap(); // normalized array -> exact JSON length
 	function normalizeHistory(raw) {
 		if (!Array.isArray(raw)) return [];
-		return raw
+		const hit = normalizeCache.get(raw);
+		if (hit && hit.length === raw.length && hit.first === raw[0] && hit.last === raw[raw.length - 1]) {
+			return hit.out;
+		}
+		const out = raw
 			.filter((pt) => pt && typeof pt.t === 'number' && Number.isFinite(pt.t))
 			.map((pt) => ({
 				t: pt.t,
@@ -406,6 +416,11 @@
 			}))
 			.filter((pt) => pt.session !== null || pt.weekly !== null)
 			.sort((a, b) => a.t - b.t);
+		normalizeCache.set(raw, { length: raw.length, first: raw[0], last: raw[raw.length - 1], out });
+		// Already-normalized arrays are a fixed point: seed their entry
+		// so appendHistory's compact(normalized) path stays O(1) here.
+		normalizeCache.set(out, { length: out.length, first: out[0], last: out[out.length - 1], out });
+		return out;
 	}
 
 	/**
@@ -443,9 +458,19 @@
 			}
 		}
 		let out = bucketed.slice(-HISTORY_MAX_POINTS);
-		while (out.length > 1 && JSON.stringify(out).length > byteCap) {
-			out = out.slice(Math.max(1, Math.floor(out.length * 0.1)));
+		// Byte cap without re-stringifying the whole array per prune
+		// round (was O(n^2) on 200KB histories): per-point JSON lengths
+		// summed once, then drop oldest until under cap. Exact: array
+		// JSON is '[' + points joined by ',' + ']'.
+		if (out.length > 1) {
+			const sizes = out.map((pt) => JSON.stringify(pt).length + 1);
+			let total = sizes.reduce((a, b) => a + b, 1);
+			let drop = 0;
+			while (out.length - drop > 1 && total > byteCap) { total -= sizes[drop]; drop++; }
+			if (drop) out = out.slice(drop);
+			historyBytes.set(out, total);
 		}
+		normalizeCache.set(out, { length: out.length, first: out[0], last: out[out.length - 1], out });
 		return out;
 	}
 
@@ -480,6 +505,29 @@
 				Math.abs((point.weekly ?? last.weekly ?? 0) - (last.weekly ?? point.weekly ?? 0))
 			);
 			if (moved < 0.5) return history;
+		}
+		// Fast path: input already normalized+compacted (the live
+		// historyState always is) — appending one material point needs
+		// only age/count pruning, not a full 2000-point re-compaction
+		// on every usage update. Age-bucket merging is deferred to the
+		// next full compact (import/merge paths); byte cap is checked
+		// with a conservative per-point bound, falling back if close.
+		if (rawHistory === history) {
+			let out = [...history, point];
+			const cutoff = nowMs - HISTORY_MAX_AGE_MS;
+			let start = 0;
+			while (start < out.length - 1 && out[start].t < cutoff) start++;
+			if (start) out = out.slice(start);
+			if (out.length > HISTORY_MAX_POINTS) out = out.slice(-HISTORY_MAX_POINTS);
+			let bytes = historyBytes.get(history);
+			if (bytes === undefined) bytes = JSON.stringify(history).length;
+			bytes += JSON.stringify(point).length + 1;
+			for (let i = 0; i < start; i++) bytes -= JSON.stringify(history[i]).length + 1;
+			if (bytes <= HISTORY_BYTE_CAP) {
+				historyBytes.set(out, bytes);
+				normalizeCache.set(out, { length: out.length, first: out[0], last: out[out.length - 1], out });
+				return out;
+			}
 		}
 		return compactHistory([...history, point], nowMs);
 	}

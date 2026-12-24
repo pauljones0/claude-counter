@@ -97,12 +97,15 @@
 	let pendingForecast = null;
 	let nextUsageRetryMs = 0;
 	let queueArmed = null;
+	let lastProfileWriteMs = 0;
+	let tickTimer = null;
+	let conversationSeq = 0;
 	let lastDraftHash = '';
 	const rolloverHandledForResetMs = { five_hour: null, seven_day: null };
 
 	const ui = new CC.ui.CounterUI({
 		onUsageRefresh: async () => {
-			await refreshUsage();
+			await refreshUsage({ force: true });
 		}
 	});
 	ui.initialize();
@@ -117,15 +120,24 @@
 			ui.applySettings(currentSettings);
 			// Show last known usage immediately, marked stale if old,
 			// instead of blank bars until the first fetch lands.
-			historyState = CC.shared.normalizeHistory(stored.ccHistory);
-			profilesState = stored.ccProfiles || {};
-			observationsState = CC.shared.normalizeObservations ? CC.shared.normalizeObservations(stored.ccForecastLog) : [];
-			contextState = stored.ccContext || null;
-			queueArmed = stored.ccQueueReminder || null;
-			if (stored.ccSnapshot?.usage && !usageState) {
+			if (!historyState.length) historyState = CC.shared.normalizeHistory(stored.ccHistory);
+			if (!Object.keys(profilesState).length) profilesState = stored.ccProfiles || {};
+			if (!observationsState.length) observationsState = CC.shared.normalizeObservations ? CC.shared.normalizeObservations(stored.ccForecastLog) : [];
+			if (!contextState) contextState = stored.ccContext || null;
+			if (!queueArmed) queueArmed = stored.ccQueueReminder || null;
+			const cookieOrg = getOrgIdFromCookie();
+			const snapOrg = stored.ccSnapshot?.orgId || null;
+			if (stored.ccSnapshot?.usage && !usageState && (!snapOrg || !cookieOrg || snapOrg === cookieOrg)) {
 				usageState = stored.ccSnapshot.usage;
 				lastUsageUpdateMs = stored.ccSnapshot.updatedAt || 0;
+				if (snapOrg && !currentOrgId) currentOrgId = snapOrg;
 				ui.setUsage(usageState, lastUsageUpdateMs);
+			} else if (snapOrg && cookieOrg && snapOrg !== cookieOrg) {
+				// Different account than last session: don't restore its
+				// history/context as current; profiles keep it separate.
+				historyState = CC.shared.normalizeHistory(profilesState[cookieOrg]?.history);
+				contextState = profilesState[cookieOrg]?.context || null;
+				currentOrgId = cookieOrg;
 			}
 		}).catch(() => {});
 		ext.storage.onChanged.addListener((changes, area) => {
@@ -189,6 +201,19 @@
 			normalized = CC.shared.applyUsageFloor(usageState, normalized, { apply: freeish, nowMs: now });
 		}
 		const previousUsage = usageState;
+		if (previousUsage) {
+			// Partial payloads (SSE frames often carry one window, no
+			// buckets/credits/plan) must not erase known fields.
+			normalized = {
+				...previousUsage, ...normalized,
+				five_hour: normalized.five_hour || previousUsage.five_hour || null,
+				seven_day: normalized.seven_day || previousUsage.seven_day || null,
+				buckets: normalized.buckets?.length ? normalized.buckets : previousUsage.buckets,
+				credits: normalized.credits || previousUsage.credits,
+				plan: normalized.plan || previousUsage.plan,
+				orgId: normalized.orgId || previousUsage.orgId
+			};
+		}
 		usageState = normalized;
 		lastUsageUpdateMs = now;
 		if (source === 'sse') lastUsageSseMs = now;
@@ -226,11 +251,19 @@
 				profilesState = CC.shared.upsertProfile(profilesState, currentOrgId, {
 					usage: normalized, history: historyState, context: contextState
 				}, now);
-				write.ccProfiles = profilesState;
+				// Profile embeds the full history; persisting it on every
+				// usage update rewrote ~200KB to storage each time. The
+				// snapshot above is the live source; profiles only need
+				// persisting when history moved or every 5 minutes.
+				if (write.ccHistory || now - lastProfileWriteMs >= 5 * 60 * 1000) {
+					write.ccProfiles = profilesState;
+					lastProfileWriteMs = now;
+				}
 			}
 			ext.storage.local.set(write).catch(() => {});
 		}
 		checkQueueReminder();
+		if (typeof scheduleTick === 'function') scheduleTick();
 	}
 
 	/** Local-only queue-at-reset reminder: notify once, never auto-send. */
@@ -267,13 +300,14 @@
 					if (ext?.storage?.local) {
 						ext.storage.local.set({
 							ccProfiles: profilesState,
-							ccSnapshot: usageState ? { usage: usageState, state: 'ok', updatedAt: target?.updatedAt || Date.now(), source: 'profile' } : null,
+							ccSnapshot: usageState ? { usage: usageState, state: 'ok', updatedAt: target?.updatedAt || Date.now(), source: 'profile', orgId: newOrgId } : null,
 							ccHistory: historyState, ccContext: contextState, ccDraft: null
 						}).catch(() => {});
 					}
 				} else {
 					usageState = null;
 					historyState = [];
+					contextState = null;
 					profilesState = {};
 					lastConversationData = null;
 					ui.setUsage(null);
@@ -283,22 +317,28 @@
 				}
 				lastDraftForecast = null;
 				pendingForecast = null;
+				lastDraftHash = '';
+				lastContextMeta = {};
+				lastUsageUpdateMs = usageState ? lastUsageUpdateMs : 0;
+				usageResetMs = { five_hour: null, seven_day: null };
 				ui.setPreSend(null);
 			}
 			currentOrgId = newOrgId;
 		}
 	}
 
-	async function refreshUsage() {
+	async function refreshUsage({ force = false } = {}) {
 		await bridgeReady;
 		const orgId = currentOrgId || getOrgIdFromCookie();
-		if (!orgId) return;
+		if (!orgId) return false;
 		updateOrgIdIfNeeded(orgId);
 
-		if (usageFetchInFlight) return;
-		// Tiered polling + jittered exponential backoff after 429/5xx.
-		if (Date.now() < nextUsageRetryMs && usageState) return;
-		if (CC.shared && !CC.shared.shouldPoll('usage', lastUsageFetchMs, Date.now(), usageFailures) && usageState) return;
+		if (usageFetchInFlight) return false;
+		// Backoff always applies (even with no snapshot — otherwise a
+		// persistent 429 gets hammered every tick/click). The poll
+		// interval is bypassed only by explicit force (rollover/click).
+		if (Date.now() < nextUsageRetryMs) return false;
+		if (!force && CC.shared && !CC.shared.shouldPoll('usage', lastUsageFetchMs, Date.now(), usageFailures)) return false;
 		usageFetchInFlight = true;
 		lastUsageFetchMs = Date.now();
 		let raw;
@@ -326,7 +366,7 @@
 						{ status: raw.status, retryAfterSec: raw.retryAfterSec });
 				}
 				if (usageState) ui.setUsage(usageState, lastUsageUpdateMs);
-				return;
+				return true;
 			}
 			raw = raw.body;
 		}
@@ -334,6 +374,7 @@
 		nextUsageRetryMs = 0;
 		const parsed = parseUsageFromUsageEndpoint(raw);
 		applyUsageUpdate(parsed, 'usage', raw);
+		return true;
 	}
 
 	async function refreshConversation() {
@@ -368,11 +409,13 @@
 
 	async function handleConversationPayload({ orgId, conversationId, data }) {
 		if (!conversationId || conversationId !== currentConversationId) return;
+		if (orgId && currentOrgId && orgId !== currentOrgId) return; // stale org
 		updateOrgIdIfNeeded(orgId);
-		if (!data) return;
-
+		if (!data || data.error) return;
+		const seq = ++conversationSeq;
 		lastConversationData = data;
 		const metrics = await CC.tokens.computeConversationMetrics(data);
+		if (seq !== conversationSeq || conversationId !== currentConversationId) return; // superseded
 		lastContextMeta = {
 			model: metrics.model || undefined, contextTokens: metrics.planningTokens,
 			conversationId: currentConversationId || undefined,
@@ -380,6 +423,7 @@
 			cacheWarm: !!(metrics.cachedUntil && metrics.cachedUntil > Date.now())
 		};
 		ui.setConversationMetrics(metrics);
+		scheduleTick();
 		contextState = {
 				planningTokens: metrics.planningTokens, calibrated: metrics.calibrated,
 				composition: metrics.composition, turnsToFull: metrics.turnsToFull,
@@ -387,12 +431,7 @@
 				contextLimit: metrics.contextLimit, updatedAt: Date.now()
 			};
 		if (ext?.storage?.local) {
-			ext.storage.local.set({ ccContext: {
-				planningTokens: metrics.planningTokens, calibrated: metrics.calibrated,
-				composition: metrics.composition, turnsToFull: metrics.turnsToFull,
-				compaction: metrics.compaction, cache: metrics.cache, model: metrics.model,
-				contextLimit: metrics.contextLimit, updatedAt: Date.now()
-			} }).catch(() => {});
+			ext.storage.local.set({ ccContext: contextState }).catch(() => {});
 		}
 	}
 
@@ -446,7 +485,14 @@
 	});
 
 	async function handleUrlChange() {
+		const prevConversationId = currentConversationId;
 		currentConversationId = getConversationId();
+		if (currentConversationId !== prevConversationId) {
+			conversationSeq++;
+			lastConversationData = null;
+			lastContextMeta = {};
+			lastDraftHash = '';
+		}
 
 		// Attach usage line and header independently - they have different anchor elements
 		// and CHAT_MENU_TRIGGER doesn't exist on home/new pages
@@ -501,8 +547,9 @@
 					refreshConversation();
 				}
 			});
+		const mine = unobserveBranch;
 		setTimeout(() => {
-			if (unobserveBranch) { unobserveBranch(); unobserveBranch = null; }
+			if (unobserveBranch === mine) { unobserveBranch(); unobserveBranch = null; }
 		}, 60000);
 	});
 
@@ -517,9 +564,12 @@
 				attachments.push({ name: file.name, mime: file.type, bytes: file.size });
 			}
 		}
-		// Image previews already attached in the composer area.
-		const scope = composer?.closest('[data-testid="chat-input-grid-container"]') || document;
-		for (const img of scope.querySelectorAll('img[src^="blob:"]')) {
+		// Image previews already attached in the composer area. Only
+		// when file inputs yielded nothing — both present = same files
+		// counted twice. Never fall back to whole-document scope.
+		const scope = attachments.length ? null
+			: composer?.closest('[data-testid="chat-input-grid-container"]');
+		for (const img of scope?.querySelectorAll('img[src^="blob:"]') || []) {
 			if (img.naturalWidth > 0) {
 				attachments.push({ kind: 'image', mime: 'image/png', width: img.naturalWidth, height: img.naturalHeight });
 			}
@@ -537,7 +587,7 @@
 
 	function draftHash(text, attachments, effort) {
 		let h = 2166136261;
-		const sig = `${effort}|${attachments.length}|${text}`;
+		const sig = `${effort}|${attachments.map((a) => `${a.name || ''}:${a.bytes || 0}:${a.width || 0}x${a.height || 0}`).join(',')}|${text}`;
 		for (let i = 0; i < sig.length; i++) {
 			h ^= sig.charCodeAt(i);
 			h = Math.imul(h, 16777619);
@@ -592,13 +642,13 @@
 		// Refresh usage when a window ends (5h / 7d). SSE won't fire at rollover unless a message is sent.
 		const now = Date.now();
 
-		if (usageResetMs.five_hour && now >= usageResetMs.five_hour && rolloverHandledForResetMs.five_hour !== usageResetMs.five_hour) {
-			rolloverHandledForResetMs.five_hour = usageResetMs.five_hour;
-			refreshUsage();
-		}
-		if (usageResetMs.seven_day && now >= usageResetMs.seven_day && rolloverHandledForResetMs.seven_day !== usageResetMs.seven_day) {
-			rolloverHandledForResetMs.seven_day = usageResetMs.seven_day;
-			refreshUsage();
+		for (const key of ['five_hour', 'seven_day']) {
+			if (usageResetMs[key] && now >= usageResetMs[key] && rolloverHandledForResetMs[key] !== usageResetMs[key]) {
+				const resetMs = usageResetMs[key];
+				refreshUsage({ force: true }).then((attempted) => {
+					if (attempted !== false) rolloverHandledForResetMs[key] = resetMs;
+				});
+			}
 		}
 
 		// Optional hourly safety refresh.
@@ -616,7 +666,6 @@
 	// re-armed (with an immediate catch-up tick) on visibilitychange.
 	// Draft forecast is input-driven (debounced 300ms, hash-skipped),
 	// not polled.
-	let tickTimer = null;
 	function scheduleTick() {
 		if (tickTimer) { clearTimeout(tickTimer); tickTimer = null; }
 		const delay = CC.shared?.nextTickDelayMs

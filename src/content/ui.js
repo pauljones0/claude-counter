@@ -444,6 +444,14 @@
 
 		_renderPace() {
 			if (!this.paceSpan || !CC.shared) return;
+			// tick() calls this every second/minute; pace text only
+			// changes with usage or the minute. Skip recompute+DOM
+			// writes when neither moved.
+			const paceKey = this.lastUsage
+				? `${Math.floor(Date.now() / 60000)}|${this.lastUsage.five_hour?.utilization}|${this.lastUsage.seven_day?.utilization}|${this.settings?.showPace}`
+				: 'none';
+			if (paceKey === this._paceKey) return;
+			this._paceKey = paceKey;
 			const show = this.lastUsage && (!this.settings || this.settings.showPace !== false);
 			if (!show) { this.paceSpan.classList.add('cc-hidden'); return; }
 			const pace = CC.shared.paceForecast(this.lastUsage);
@@ -664,7 +672,7 @@
 					...(showExport ? [document.createTextNode('\u00A0\u00A0'), this.exportButton] : [])
 				);
 			} else {
-				this.headerDisplay.replaceChildren(this.lengthGroup);
+				this.headerDisplay.replaceChildren(this.lengthGroup, ...(showExport ? [document.createTextNode('\u00A0\u00A0'), this.exportButton] : []));
 			}
 
 			this.headerContainer.appendChild(this.headerDisplay);

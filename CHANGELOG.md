@@ -6,6 +6,29 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Previous account's usage/history no longer restored as the current
+  account's after an org switch; partial SSE payloads no longer erase
+  the other window/buckets/credits; window-rollover refresh is no
+  longer swallowed by the poll gate and click-to-refresh forces;
+  conversation payload races can't land on the wrong conversation;
+  compaction now actually restarts the token count from the summary;
+  measured planning tokens include the tail after the measured reply;
+  Export MD button no longer vanishes without a live cache timer;
+  draft attachments aren't double-counted; nested tool-result images
+  aren't tokenized as base64 text; bridge checks HTTP status, origin,
+  Request-object methods, multi-line/final SSE events.
+
+### Performance
+- Per-message token cache wired in (was dead code): unchanged messages
+  hash-check instead of re-tokenizing (~10x on repeat payloads).
+- History: memoized normalization, trusted append fast path with exact
+  byte tracking (~87x chained append at 2000 points), compact byte cap
+  without repeated whole-array stringify.
+- Profiles (full history embedded) persist only when history changes
+  or every 5 minutes, not on every usage update; pace rendering is
+  minute-cached in the tick loop.
+
 ### Added
 - Tag-triggered release workflow: pushing `vX.Y.Z` verifies the tag
   against all manifests/`package.json`/CHANGELOG, runs tests + lint,

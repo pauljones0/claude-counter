@@ -26,16 +26,19 @@
 
 		const normalize = (v) => {
 			if (v === null || typeof v !== 'object') return v;
+			if (typeof v === 'bigint') return v.toString();
 			if (seen.has(v)) return '[Circular]';
 			seen.add(v);
-
-			if (Array.isArray(v)) return v.map(normalize);
-
-			const out = {};
-			for (const key of Object.keys(v).sort()) {
-				out[key] = normalize(v[key]);
+			try {
+				if (Array.isArray(v)) return v.map(normalize);
+				const out = {};
+				for (const key of Object.keys(v).sort()) {
+					out[key] = normalize(v[key]);
+				}
+				return out;
+			} finally {
+				seen.delete(v); // shared (non-circular) refs count each time
 			}
-			return out;
 		};
 
 		try {
@@ -107,10 +110,16 @@
 		}
 
 		if (item.type === 'tool_result') {
+			// Strip nested binary (image/document base64) — tokenizing it
+			// as text massively overcounts.
+			const content = Array.isArray(item.content)
+				? item.content.filter((c) => c?.type !== 'image' && c?.type !== 'document')
+					.map((c) => (c && typeof c === 'object' ? { type: c.type, text: c.text } : c))
+				: item.content;
 			const minimal = {
 				tool_use_id: item.tool_use_id,
 				is_error: item.is_error,
-				content: item.content
+				content
 			};
 			return stableStringify(minimal);
 		}
@@ -126,38 +135,41 @@
 		return stableStringify(minimal);
 	}
 
-	async function hashString(str) {
-		if (!CC.bridge?.requestHash) return null;
-		try {
-			const res = await CC.bridge.requestHash(str);
-			if (res?.hash) return res.hash;
-		} catch {
-			// No local hashing fallback.
+	// Local FNV-1a over the categorized texts: hashing is ~100x cheaper
+	// than re-tokenizing, and messages are immutable once sent (only the
+	// streaming tail changes, which changes the hash). The old cache
+	// hashed via a bridge round-trip per message and was never wired in.
+	function hashTexts(texts) {
+		let h = 2166136261;
+		let len = 0;
+		for (const text of texts) {
+			len += text.length;
+			for (let i = 0; i < text.length; i++) {
+				h ^= text.charCodeAt(i);
+				h = Math.imul(h, 16777619);
+			}
+			h ^= 0x9e3779b9; h = Math.imul(h, 16777619);
 		}
-		return null;
-	}
-
-	async function fingerprint(text) {
-		if (!text) return null;
-		const hash = await hashString(text);
-		if (!hash) return null;
-		return `${text.length}:${hash}`;
+		return `${len}:${(h >>> 0).toString(16)}`;
 	}
 
 	class TokenCache {
 		constructor() {
-			this._byMessageId = new Map(); // uuid -> { fp, tokens }
+			this._byMessageId = new Map(); // uuid -> { fp, counts, attachmentTokens }
 		}
 
-		async getMessageTokens(messageId, messageText) {
-			const fp = await fingerprint(messageText);
-			if (!fp) return countTokens(messageText);
+		// counts: {history, tools, files} token counts for this message.
+		// tokenizerLoaded is part of validity: estimate-era entries must
+		// not shadow real counts once the tokenizer arrives.
+		get(messageId, fp, tokenizerLoaded) {
+			if (!messageId) return null;
 			const cached = this._byMessageId.get(messageId);
-			if (cached && cached.fp === fp) return cached.tokens;
+			return cached && cached.fp === fp && cached.tokenizerLoaded === tokenizerLoaded ? cached : null;
+		}
 
-			const tokens = countTokens(messageText);
-			this._byMessageId.set(messageId, { fp, tokens });
-			return tokens;
+		set(messageId, fp, tokenizerLoaded, counts, attachmentTokens) {
+			if (!messageId) return;
+			this._byMessageId.set(messageId, { fp, tokenizerLoaded, counts, attachmentTokens });
 		}
 
 		pruneToMessageIds(keepIds) {
@@ -213,22 +225,31 @@
 				new Promise((resolve) => setTimeout(resolve, 3000))
 			]);
 		}
-		const trunk = buildTrunk(conversation);
+		let trunk = buildTrunk(conversation);
+		// Compaction: context restarts from the summary — pre-summary
+		// history no longer occupies the window.
+		const compactionEarly = shared.detectCompaction ? shared.detectCompaction(trunk) : null;
+		if (compactionEarly?.compacted && compactionEarly.summaryIndex > 0) {
+			trunk = trunk.slice(compactionEarly.summaryIndex);
+		}
 		const trunkIds = trunk.map((m) => m.uuid).filter(Boolean);
 		tokenCache.pruneToMessageIds(trunkIds);
 		const shared = CC.shared || {};
 		const model = conversation?.model || conversation?.settings?.model ||
-			trunk.map((m) => m?.model).find(Boolean) || null;
+			[...trunk].reverse().map((m) => m?.model).find(Boolean) || null;
 
 		let totalTokens = 0;
 		let lastAssistantMs = null;
 		const compositionRaw = { history: 0, tools: 0, files: 0, project: 0 };
 		const growthPerTurn = [];
 		let measured = null;
+		let tokensAfterMeasured = 0;
+		let pendingTurnTokens = 0;
 		// Project/preferences text if the payload carries it (defensive).
 		for (const field of ['project_context', 'custom_instructions', 'preferences', 'system_prompt']) {
 			if (typeof conversation?.[field] === 'string') compositionRaw.project += countTokens(conversation[field]);
 		}
+		totalTokens += compositionRaw.project;
 
 		for (const msg of trunk) {
 			if (msg?.sender === 'assistant' && msg?.created_at) {
@@ -239,28 +260,47 @@
 			// must not double-count measured input_tokens.
 			const m = shared.measuredInputTokensFinal ? shared.measuredInputTokensFinal(msg)
 				: shared.measuredInputTokens ? shared.measuredInputTokens(msg) : null;
-			if (m) measured = m;
+			if (m) { measured = m; tokensAfterMeasured = 0; }
 			const { parts: cats, attachmentTokens } = categorizeMessage(msg, model);
-			let msgTokens = attachmentTokens;
-			compositionRaw.files += attachmentTokens;
-			for (const [key, texts] of Object.entries(cats)) {
-				const n = texts.reduce((a, t) => a + countTokens(t), 0);
+			const tokenizerLoaded = !!(CC.tokenizer?.isLoaded());
+			const fp = msg?.uuid ? hashTexts([...cats.history, ...cats.tools, ...cats.files]) : null;
+			let cached = fp ? tokenCache.get(msg.uuid, fp, tokenizerLoaded) : null;
+			if (!cached) {
+				const counts = {};
+				for (const [key, texts] of Object.entries(cats)) {
+					counts[key] = texts.reduce((a, t) => a + countTokens(t), 0);
+				}
+				cached = { counts, attachmentTokens };
+				if (fp) tokenCache.set(msg.uuid, fp, tokenizerLoaded, counts, attachmentTokens);
+			}
+			let msgTokens = cached.attachmentTokens;
+			compositionRaw.files += cached.attachmentTokens;
+			for (const [key, n] of Object.entries(cached.counts)) {
 				compositionRaw[key] += n;
 				msgTokens += n;
 			}
-			if (msgTokens > 0) growthPerTurn.push(msgTokens);
+			if (measured) tokensAfterMeasured += msgTokens;
+			// Growth per exchange (human+assistant), not per message.
+			pendingTurnTokens += msgTokens;
+			if (msg?.sender === 'assistant' && pendingTurnTokens > 0) {
+				growthPerTurn.push(pendingTurnTokens);
+				pendingTurnTokens = 0;
+			}
 			totalTokens += msgTokens;
 		}
 		const cachedUntil = lastAssistantMs ? lastAssistantMs + CC.CONST.CACHE_WINDOW_MS : null;
+		// Measured input_tokens excludes that reply's output and later
+		// messages; add the tail so planning isn't stale-low.
+		const measuredWithTail = measured ? measured + tokensAfterMeasured : null;
 		const calibrated = shared.calibrateTokens
-			? shared.calibrateTokens({ rawCount: totalTokens, measured, model }) : null;
+			? shared.calibrateTokens({ rawCount: totalTokens, measured: measuredWithTail, model }) : null;
 		const planningTokens = calibrated ? calibrated.planning : totalTokens;
 		const limit = shared.inferContextTier ? shared.inferContextTier(planningTokens) : CC.CONST.CONTEXT_LIMIT_TOKENS;
 		const composition = shared.contextComposition
 			? shared.contextComposition(compositionRaw, limit) : null;
 		const turns = shared.turnsToFull
 			? shared.turnsToFull({ used: planningTokens, limit, growthPerTurn }) : null;
-		const compaction = shared.detectCompaction ? shared.detectCompaction(trunk) : null;
+		const compaction = compactionEarly;
 		const cache = shared.cacheEconomics
 			? shared.cacheEconomics({ contextTokens: planningTokens, model, cachedUntilMs: cachedUntil }) : null;
 
