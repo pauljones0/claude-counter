@@ -20,13 +20,18 @@
 	</section>
 
 	<section id="usage" aria-live="polite">
+		<div id="session-block">
 		<div class="row"><span data-i18n="session">Session (5h)</span><strong id="session-pct">—</strong></div>
 		<div class="bar" role="progressbar" id="session-bar" aria-label="Session usage" aria-valuemin="0" aria-valuemax="100"><div id="session-fill" class="fill"></div><div id="session-marker" class="marker" hidden></div></div>
 		<div class="row muted small"><span id="session-reset"></span><span id="session-pace"></span></div>
+		</div>
 		<div class="row"><span data-i18n="weekly">Weekly (7d)</span><strong id="weekly-pct">—</strong></div>
 		<div class="bar" role="progressbar" id="weekly-bar" aria-label="Weekly usage" aria-valuemin="0" aria-valuemax="100"><div id="weekly-fill" class="fill"></div><div id="weekly-marker" class="marker" hidden></div></div>
 		<div class="row muted small"><span id="weekly-reset"></span><span id="weekly-pace"></span></div>
 		<p id="messages-left" class="small" hidden></p>
+		<p id="pre-send" class="small" hidden></p>
+		<p id="burn-split" class="small muted" hidden></p>
+		<p id="provenance" class="small muted" hidden></p>
 		<div id="buckets" class="small" hidden></div>
 		<p id="forecast" class="small" hidden></p>
 		<p id="waste" class="small muted" hidden></p>
@@ -49,6 +54,22 @@
 			<button id="clear-history" type="button">Clear</button>
 			<label class="import-label">Import JSON<input id="import-history" type="file" accept="application/json,.json" hidden></label>
 		</div>
+	</section>
+
+	<section id="profiles-section" hidden aria-labelledby="profiles-title">
+		<h2 id="profiles-title">Accounts (local profiles)</h2>
+		<div id="profiles" class="small"></div>
+	</section>
+
+	<section id="attribution-section" hidden aria-labelledby="attribution-title">
+		<h2 id="attribution-title">Attribution (local history, modelled)</h2>
+		<div id="attribution" class="small"></div>
+		<p id="period-compare" class="small muted"></p>
+		<div class="button-row">
+			<button id="export-digest" type="button">Weekly digest (.md)</button>
+			<button id="export-snapshot" type="button">Export snapshot JSON</button>
+		</div>
+		<p class="muted small">Snapshot feeds the MCP/statusline companions in <code>companion/</code>.</p>
 	</section>
 
 	<section id="context" hidden aria-labelledby="context-title">
@@ -84,6 +105,30 @@
 		<label><input type="checkbox" data-setting="showAdvisor"> Advisor tips</label>
 		<label><input type="checkbox" data-setting="showHeatmap"> Usage heatmap</label>
 		<label><input type="checkbox" data-setting="resetAlerts"> Alert when a limit resets</label>
+		<label><input type="checkbox" data-setting="showPreSendForecast"> Pre-send forecast in composer</label>
+		<label><input type="checkbox" data-setting="showAttribution"> Attribution + weekly digest</label>
+		<label><input type="checkbox" data-setting="weeklyDigest"> Monday digest notification</label>
+		<label><input type="checkbox" data-setting="keepAccountProfiles"> Keep per-account profiles</label>
+		<label class="block-label">Percentages show
+			<select id="usage-display">
+				<option value="used">Used</option>
+				<option value="remaining">Remaining</option>
+			</select>
+		</label>
+		<label class="block-label">Thinking effort (forecast weight)
+			<select id="effort-level">
+				<option value="auto">Auto</option>
+				<option value="low">Low</option>
+				<option value="medium">Medium</option>
+				<option value="high">High</option>
+				<option value="max">Max</option>
+			</select>
+		</label>
+		<label class="block-label">Peak hours heuristic (weekday, local)
+			<span class="price-row"><input id="peak-start" type="number" min="0" max="24" step="1" aria-label="Peak start hour">
+			<input id="peak-end" type="number" min="0" max="24" step="1" aria-label="Peak end hour">
+			<input id="peak-multiplier" type="number" min="1" max="3" step="0.05" aria-label="Peak multiplier"></span>
+		</label>
 		<label class="block-label">Badge shows
 			<select id="badge-mode">
 				<option value="binding">Binding cap</option>
@@ -110,6 +155,7 @@
 </main>
 <script src="../shared/usage.js"></script>
 <script src="../shared/analytics.js"></script>
+<script src="../shared/advanced.js"></script>
 <script src="popup.js"></script>
 </body>
 </html>

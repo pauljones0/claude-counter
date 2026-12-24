@@ -49,6 +49,7 @@ COMMON_FILES=(
   src/popup/popup.js
   src/shared/usage.js
   src/shared/analytics.js
+  src/shared/advanced.js
   src/welcome/welcome.css
   src/welcome/welcome.html
   src/welcome/welcome.js

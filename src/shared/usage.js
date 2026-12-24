@@ -25,6 +25,15 @@
 		showAdvisor: true,
 		showHeatmap: true,
 		resetAlerts: false,
+		showPreSendForecast: true,
+		showAttribution: true,
+		weeklyDigest: true,
+		keepAccountProfiles: true,
+		usageDisplay: 'used', // used | remaining
+		effortLevel: 'auto', // auto | low | medium | high | max
+		peakStartHour: 9,
+		peakEndHour: 17,
+		peakMultiplier: 1.25,
 		badgeMode: 'binding', // binding | session | weekly | rotating
 		planPrice: null, // user-entered monthly price, for waste math only
 		planCurrency: 'USD',
@@ -51,6 +60,12 @@
 				if (typeof DEFAULT_SETTINGS[key] === 'boolean' && typeof raw[key] === 'boolean') out[key] = raw[key];
 			}
 			if (['binding', 'session', 'weekly', 'rotating'].includes(raw.badgeMode)) out.badgeMode = raw.badgeMode;
+			if (['used', 'remaining'].includes(raw.usageDisplay)) out.usageDisplay = raw.usageDisplay;
+			if (['auto', 'low', 'medium', 'high', 'max'].includes(raw.effortLevel)) out.effortLevel = raw.effortLevel;
+			for (const k of ['peakStartHour', 'peakEndHour']) {
+				if (typeof raw[k] === 'number' && raw[k] >= 0 && raw[k] <= 24) out[k] = raw[k];
+			}
+			if (typeof raw.peakMultiplier === 'number' && raw.peakMultiplier >= 1 && raw.peakMultiplier <= 3) out.peakMultiplier = raw.peakMultiplier;
 			if (typeof raw.planPrice === 'number' && Number.isFinite(raw.planPrice) && raw.planPrice > 0) out.planPrice = raw.planPrice;
 			if (typeof raw.planCurrency === 'string' && /^[A-Za-z]{3}$/.test(raw.planCurrency)) out.planCurrency = raw.planCurrency.toUpperCase();
 			if (Array.isArray(raw.alertThresholds)) {
@@ -89,8 +104,9 @@
 		if (!s.showBadge) return '';
 		let binding = bindingUsage(usage);
 		if (s.badgeMode === 'session' || s.badgeMode === 'weekly') {
-			const key = s.badgeMode === 'session' ? 'five_hour' : 'seven_day';
-			const pct = windowPct(usage?.[key]);
+			let key = s.badgeMode === 'session' ? 'five_hour' : 'seven_day';
+			let pct = windowPct(usage?.[key]);
+			if (pct === null && key === 'five_hour') { key = 'seven_day'; pct = windowPct(usage?.[key]); }
 			binding = pct === null ? null : { key, pct };
 		} else if (s.badgeMode === 'rotating') {
 			const options = [
@@ -169,8 +185,8 @@
 		return crossed;
 	}
 
-	const HISTORY_MAX_POINTS = 1000;
-	const HISTORY_MAX_AGE_MS = 30 * 24 * 3600 * 1000;
+	const HISTORY_MAX_POINTS = 2000;
+	const HISTORY_MAX_AGE_MS = 90 * 24 * 3600 * 1000;
 	const HISTORY_MIN_INTERVAL_MS = 5 * 60 * 1000;
 
 	/** "1d 5h", "3h 20m", "45m", "30s" for a signed/unsigned duration. */
@@ -225,33 +241,72 @@
 	 */
 	function parseUsageEndpoint(raw) {
 		if (!raw || typeof raw !== 'object') return null;
-		const five = normalizeWindow(raw.five_hour ?? raw['5h'] ?? raw.session, 5, 1);
-		const seven = normalizeWindow(raw.seven_day ?? raw['7d'] ?? raw.weekly, 24 * 7, 1);
-		if (!five && !seven) return null;
+		// Modern limits[] array wins when present; legacy fields are the
+		// fallback (and fill any window limits[] omitted).
+		const shared = globalThis.ClaudeCounter?.shared;
+		const fromLimits = shared?.parseLimitsArray?.(raw, 1) || null;
+		const five = fromLimits?.five_hour || normalizeWindow(raw.five_hour ?? raw['5h'] ?? raw.session, 5, 1);
+		const seven = fromLimits?.seven_day || normalizeWindow(raw.seven_day ?? raw['7d'] ?? raw.weekly, 24 * 7, 1);
+		if (!five && !seven && !(fromLimits?.buckets?.length)) return null;
 		const out = { five_hour: five, seven_day: seven };
-		const extra = globalThis.ClaudeCounter?.shared?.parseUsageBuckets?.(raw);
-		if (extra) Object.assign(out, extra);
+		if (fromLimits) {
+			out.limits = fromLimits.limits;
+			if (fromLimits.buckets) out.buckets = fromLimits.buckets;
+			out.hasFiveHour = !!five;
+		}
+		const extra = shared?.parseUsageBuckets?.(raw);
+		if (extra) {
+			const mergedBuckets = [...(out.buckets || [])];
+			for (const b of extra.buckets || []) {
+				if (!mergedBuckets.some((x) => x.key === b.key)) mergedBuckets.push(b);
+			}
+			Object.assign(out, extra);
+			if (mergedBuckets.length) out.buckets = mergedBuckets;
+			if (fromLimits) out.limits = fromLimits.limits;
+		}
+		const spend = shared?.parseSpendBuckets?.(raw);
+		if (spend) Object.assign(out, spend);
 		return out;
 	}
 
 	/** Parse SSE message_limit. Utilization there is a 0-1 fraction. */
 	function parseMessageLimit(raw) {
-		const windows = raw?.windows;
-		if (!windows || typeof windows !== 'object') return null;
-		const five = normalizeWindow(windows['5h'] ?? windows.five_hour ?? windows.session, 5, 100);
-		const seven = normalizeWindow(windows['7d'] ?? windows.seven_day ?? windows.weekly, 24 * 7, 100);
-		if (!five && !seven) return null;
+		if (!raw || typeof raw !== 'object') return null;
+		const shared = globalThis.ClaudeCounter?.shared;
+		// SSE limits[] utilization is a 0-1 fraction, like windows.
+		const fromLimits = shared?.parseLimitsArray?.(raw, 100) || null;
+		const windows = raw.windows;
+		const five = fromLimits?.five_hour || (windows && typeof windows === 'object'
+			? normalizeWindow(windows['5h'] ?? windows.five_hour ?? windows.session, 5, 100) : null);
+		const seven = fromLimits?.seven_day || (windows && typeof windows === 'object'
+			? normalizeWindow(windows['7d'] ?? windows.seven_day ?? windows.weekly, 24 * 7, 100) : null);
+		if (!five && !seven && !(fromLimits?.buckets?.length)) return null;
 		const out = { five_hour: five, seven_day: seven };
-		const extra = globalThis.ClaudeCounter?.shared?.parseUsageBuckets?.(raw) ||
-			globalThis.ClaudeCounter?.shared?.parseUsageBuckets?.(windows);
-		if (extra) Object.assign(out, extra);
+		if (fromLimits) {
+			out.limits = fromLimits.limits;
+			if (fromLimits.buckets) out.buckets = fromLimits.buckets;
+			out.hasFiveHour = !!five;
+		}
+		const extra = shared?.parseUsageBuckets?.(raw) ||
+			(windows ? shared?.parseUsageBuckets?.(windows) : null);
+		if (extra) {
+			const mergedBuckets = [...(out.buckets || [])];
+			for (const b of extra.buckets || []) {
+				if (!mergedBuckets.some((x) => x.key === b.key)) mergedBuckets.push(b);
+			}
+			Object.assign(out, extra);
+			if (mergedBuckets.length) out.buckets = mergedBuckets;
+			if (fromLimits) out.limits = fromLimits.limits;
+		}
+		const spend = shared?.parseSpendBuckets?.(raw);
+		if (spend) Object.assign(out, spend);
 		return out;
 	}
 
 	/** 'ok' | 'no-limits' (free plan shape) | 'unknown' (no usable payload). */
 	function classifyUsage(raw, parsed) {
-		if (parsed && (parsed.five_hour || parsed.seven_day)) return 'ok';
-		if (raw && typeof raw === 'object' && ('five_hour' in raw || 'seven_day' in raw || 'windows' in raw)) {
+		if (parsed && (parsed.five_hour || parsed.seven_day || parsed.buckets?.length)) return 'ok';
+		if (raw && typeof raw === 'object' && ('five_hour' in raw || 'seven_day' in raw || 'windows' in raw || 'limits' in raw)) {
 			return 'no-limits';
 		}
 		return 'unknown';
@@ -331,7 +386,13 @@
 				...(typeof pt.model === 'string' && pt.model ? { model: pt.model.slice(0, 80) } : {}),
 				...(typeof pt.creditsBalance === 'number' && Number.isFinite(pt.creditsBalance) ? { creditsBalance: pt.creditsBalance } : {}),
 				...(typeof pt.creditsSpent === 'number' && Number.isFinite(pt.creditsSpent) ? { creditsSpent: pt.creditsSpent } : {}),
-				...(typeof pt.contextTokens === 'number' && Number.isFinite(pt.contextTokens) ? { contextTokens: pt.contextTokens } : {})
+				...(typeof pt.contextTokens === 'number' && Number.isFinite(pt.contextTokens) ? { contextTokens: pt.contextTokens } : {}),
+				...(typeof pt.weightedTokens === 'number' && Number.isFinite(pt.weightedTokens) ? { weightedTokens: pt.weightedTokens } : {}),
+				...(typeof pt.accountId === 'string' && pt.accountId ? { accountId: pt.accountId.slice(0, 80) } : {}),
+				...(typeof pt.conversationId === 'string' && pt.conversationId ? { conversationId: pt.conversationId.slice(0, 80) } : {}),
+				...(typeof pt.project === 'string' && pt.project ? { project: pt.project.slice(0, 80) } : {}),
+				...(typeof pt.cacheWarm === 'boolean' ? { cacheWarm: pt.cacheWarm } : {}),
+				...(typeof pt.effort === 'string' && pt.effort ? { effort: pt.effort.slice(0, 20) } : {})
 			}))
 			.filter((pt) => pt.session !== null || pt.weekly !== null)
 			.sort((a, b) => a.t - b.t);
@@ -351,7 +412,13 @@
 			...(typeof meta.model === 'string' && meta.model ? { model: meta.model.slice(0, 80) } : {}),
 			...(typeof usage?.credits?.balance === 'number' ? { creditsBalance: usage.credits.balance } : {}),
 			...(typeof usage?.credits?.spent === 'number' ? { creditsSpent: usage.credits.spent } : {}),
-			...(typeof meta.contextTokens === 'number' ? { contextTokens: meta.contextTokens } : {})
+			...(typeof meta.contextTokens === 'number' ? { contextTokens: meta.contextTokens } : {}),
+			...(typeof meta.weightedTokens === 'number' ? { weightedTokens: meta.weightedTokens } : {}),
+			...(typeof meta.accountId === 'string' && meta.accountId ? { accountId: meta.accountId.slice(0, 80) } : {}),
+			...(typeof meta.conversationId === 'string' && meta.conversationId ? { conversationId: meta.conversationId.slice(0, 80) } : {}),
+			...(typeof meta.project === 'string' && meta.project ? { project: meta.project.slice(0, 80) } : {}),
+			...(typeof meta.cacheWarm === 'boolean' ? { cacheWarm: meta.cacheWarm } : {}),
+			...(typeof meta.effort === 'string' && meta.effort ? { effort: meta.effort.slice(0, 20) } : {})
 		};
 		if (point.session === null && point.weekly === null) return history;
 		const last = history[history.length - 1];
@@ -415,7 +482,7 @@
 	 * cost. Needs >=3 jumps; returns null rather than guessing.
 	 */
 	function estimateMessagesLeft(rawHistory, usage) {
-		const pct = windowPct(usage?.five_hour);
+		const pct = windowPct(usage?.five_hour) ?? windowPct(usage?.seven_day);
 		if (pct === null || pct >= 100) return pct >= 100 ? 0 : null;
 		const pts = normalizeHistory(rawHistory).filter((pt) => pt.session !== null);
 		const jumps = [];

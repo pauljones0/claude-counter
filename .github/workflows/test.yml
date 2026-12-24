@@ -19,7 +19,7 @@ jobs:
         run: node --test "test/*.test.mjs"
       - name: Syntax check
         run: |
-          for f in src/shared/usage.js src/shared/analytics.js src/background.js src/popup/popup.js src/welcome/welcome.js src/content/*.js src/injected/bridge.js; do
+          for f in src/shared/usage.js src/shared/analytics.js src/shared/advanced.js companion/lib.mjs companion/mcp-server.mjs companion/statusline.mjs src/background.js src/popup/popup.js src/welcome/welcome.js src/content/*.js src/injected/bridge.js; do
             node --check "$f"
           done
       - name: Manifests are valid JSON with existing files

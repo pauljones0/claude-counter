@@ -11,7 +11,7 @@
 'use strict';
 
 if (typeof importScripts === 'function' && !globalThis.ClaudeCounter?.shared) {
-	importScripts('shared/usage.js', 'shared/analytics.js');
+	importScripts('shared/usage.js', 'shared/analytics.js', 'shared/advanced.js');
 }
 
 const shared = globalThis.ClaudeCounter.shared;
@@ -59,6 +59,21 @@ async function maybeAlert(prevSnapshot, nextSnapshot) {
 	}
 }
 
+async function maybeWeeklyDigest() {
+	if (!shared.shouldSendWeeklyDigest || !shared.weeklyDigest) return;
+	const stored = await ext.storage.local.get(['ccSettings', 'ccHistory', 'ccSnapshot', 'ccDigestLastWeek']);
+	const settings = shared.normalizeSettings(stored.ccSettings);
+	if (!shared.shouldSendWeeklyDigest(stored.ccDigestLastWeek, Date.now(), settings)) return;
+	if (!ext.notifications || !(await ext.permissions.contains({ permissions: ['notifications'] }))) return;
+	const digest = shared.weeklyDigest(stored.ccHistory || [], stored.ccSnapshot?.usage || null);
+	await ext.notifications.create(`cc-digest-${digest.weekKey}`, {
+		type: 'basic', iconUrl: ext.runtime.getURL('icons/icon128.png'),
+		title: 'Claude Counter weekly digest',
+		message: `${digest.totalPoints.toFixed(1)}pt of weekly quota burned last week (local history). Open the popup for the full digest.`
+	});
+	await ext.storage.local.set({ ccDigestLastWeek: digest.weekKey });
+}
+
 ext.storage.onChanged.addListener((changes, area) => {
 	if (area !== 'local') return;
 	if (changes.ccSnapshot || changes.ccSettings) refreshBadge();
@@ -73,5 +88,6 @@ ext.runtime.onInstalled.addListener((details) => {
 		ext.tabs?.create({ url: ext.runtime.getURL('src/welcome/welcome.html') }).catch?.(() => {});
 	}
 });
-ext.runtime.onStartup?.addListener(refreshBadge);
+ext.runtime.onStartup?.addListener(() => { refreshBadge(); maybeWeeklyDigest(); });
 refreshBadge();
+maybeWeeklyDigest();

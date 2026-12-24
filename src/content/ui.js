@@ -157,6 +157,8 @@
 			this.onSponsoredDismiss = null;
 			this.onExportConversation = null;
 			this.paceSpan = null;
+			this.preSendSpan = null;
+			this.lastPreSend = null;
 			this.exportButton = null;
 			this.hasConversation = false;
 
@@ -307,6 +309,8 @@
 			this.bucketSpan.className = 'cc-usageText cc-buckets cc-hidden';
 			this.paceSpan = document.createElement('span');
 			this.paceSpan.className = 'cc-usageText cc-pace cc-hidden';
+			this.preSendSpan = document.createElement('span');
+			this.preSendSpan.className = 'cc-usageText cc-presend cc-hidden';
 
 			this.staleSpan = document.createElement('span');
 			this.staleSpan.className = 'cc-usageText cc-stale cc-hidden';
@@ -318,6 +322,7 @@
 			this.usageLine.appendChild(this.weeklyGroup);
 			this.usageLine.appendChild(this.bucketSpan);
 			this.usageLine.appendChild(this.paceSpan);
+			this.usageLine.appendChild(this.preSendSpan);
 			this.usageLine.appendChild(this.staleSpan);
 			this.usageLine.appendChild(this.sponsoredLine);
 
@@ -369,6 +374,7 @@
 			if (CC.shared) this.settings = CC.shared.normalizeSettings(settings);
 			this._renderHeader();
 			this._renderSponsored();
+			this.setPreSend(this.lastPreSend);
 			if (this.usageLine && this.settings && !this.settings.showUsageBars) {
 				this.usageLine.classList.add('cc-hidden');
 			} else if (this.lastUsage) {
@@ -430,6 +436,20 @@
 			if (stale) {
 				this.staleSpan.textContent = `stale \u00b7 updated ${CC.shared.formatAge(this.usageUpdatedAtMs)}`;
 			}
+		}
+
+		setPreSend(forecast) {
+			this.lastPreSend = forecast || null;
+			if (!this.preSendSpan) return;
+			const show = forecast && (!this.settings || this.settings.showPreSendForecast !== false);
+			this.preSendSpan.textContent = show ? forecast.label : '';
+			this.preSendSpan.title = show
+				? 'Pre-send forecast (estimated). Percentages above are official; this is modelled from your local history.'
+				: '';
+			this.preSendSpan.classList.toggle('cc-hidden', !show);
+			const warn = show && ((forecast.session && forecast.session.fits === false) ||
+				(forecast.weekly && forecast.weekly.fits === false));
+			this.preSendSpan.classList.toggle('cc-pace--over', !!warn);
 		}
 
 		attach() {
@@ -613,7 +633,8 @@
 			const session = usage?.five_hour || null;
 			const weekly = usage?.seven_day || null;
 			const hasAnyUsage =
-				!!(session && typeof session.utilization === 'number') || !!(weekly && typeof weekly.utilization === 'number');
+				!!(session && typeof session.utilization === 'number') || !!(weekly && typeof weekly.utilization === 'number') ||
+				!!(usage?.buckets?.length);
 			this.usageLine?.classList.toggle('cc-hidden', !hasAnyUsage || (this.settings && !this.settings.showUsageBars));
 
 			if (session && typeof session.utilization === 'number') {
@@ -636,9 +657,12 @@
 				this.sessionWindowStartMs = null;
 			}
 
+			const hasSession = session && typeof session.utilization === 'number';
 			const hasWeekly = weekly && typeof weekly.utilization === 'number';
+			this.sessionGroup?.classList.toggle('cc-hidden', !hasSession);
 			this.weeklyGroup?.classList.toggle('cc-hidden', !hasWeekly);
 			this.sessionGroup?.classList.toggle('cc-usageGroup--single', !hasWeekly);
+			this.weeklyGroup?.classList.toggle('cc-usageGroup--single', !hasSession);
 
 			if (hasWeekly) {
 				this.weeklyUsageSpan.classList.remove('cc-hidden');
@@ -670,6 +694,8 @@
 				if (usage?.credits?.pct !== null && usage?.credits?.pct !== undefined) bits.push(`credits ${Math.round(usage.credits.pct)}%`);
 				else if (typeof usage?.credits?.balance === 'number') bits.push(`credits ${usage.credits.balance}`);
 				if (usage?.routines?.pct !== null && usage?.routines?.pct !== undefined) bits.push(`routines ${Math.round(usage.routines.pct)}%`);
+				if (usage?.enterprise?.pct !== null && usage?.enterprise?.pct !== undefined) bits.push(`enterprise ${Math.round(usage.enterprise.pct)}%`);
+				if (usage?.apiSpend?.pct !== null && usage?.apiSpend?.pct !== undefined) bits.push(`API ${Math.round(usage.apiSpend.pct)}%`);
 				if (usage?.plan) bits.push(String(usage.plan));
 				this.bucketSpan.textContent = bits.join(' · ');
 				this.bucketSpan.classList.toggle('cc-hidden', !bits.length);
@@ -739,17 +765,6 @@
 				}
 			}
 
-			// Per-model/extra buckets + credits/routines, only when present.
-			if (this.bucketSpan) {
-				const bits = [];
-				for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) bits.push(`${b.label} ${Math.round(b.pct)}%`);
-				if (usage?.credits?.pct !== null && usage?.credits?.pct !== undefined) bits.push(`credits ${Math.round(usage.credits.pct)}%`);
-				else if (typeof usage?.credits?.balance === 'number') bits.push(`credits ${usage.credits.balance}`);
-				if (usage?.routines?.pct !== null && usage?.routines?.pct !== undefined) bits.push(`routines ${Math.round(usage.routines.pct)}%`);
-				if (usage?.plan) bits.push(String(usage.plan));
-				this.bucketSpan.textContent = bits.join(' · ');
-				this.bucketSpan.classList.toggle('cc-hidden', !bits.length);
-			}
 			this._updateMarkers();
 			this._renderPace();
 			this._renderStale();

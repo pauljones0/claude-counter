@@ -40,7 +40,7 @@ to notifications when you cross 80% / 95% of a limit.
   hit the limit. "~N typical messages left" is estimated from your own
   recorded usage jumps, never from a server.
 - **Local history:** usage points are recorded in your browser only
-  (throttled, capped at 30 days), shown as a trend sparkline in the
+  (throttled, capped at 90 days), shown as a trend sparkline in the
   popup, and exportable as CSV/JSON. Clear or disable it in settings.
 - **Conversation export:** "Export MD" by the token count downloads the
   current branch as Markdown, generated locally (thinking omitted).
@@ -81,6 +81,42 @@ to notifications when you cross 80% / 95% of a limit.
   thresholds, reset alerts, weekday/hour heatmap, API-equivalent cost
   with a versioned pricing table, and history JSON export/import for
   manual device moves (no cloud sync, by design).
+
+### Limits Array, Pre-Send Forecast, Profiles, Attribution, Digest
+
+- **Modern `limits[]` parsing**: when the usage/SSE payload carries a
+  `limits[]` array, every limit it lists is shown (per-model weekly
+  included); legacy `five_hour`/`seven_day` fields are the fallback.
+  Plans with no 5-hour limit (e.g. Ultra) get weekly as the headline,
+  badge, and pace window, with 5h rows hidden.
+- **Pre-send forecast**: while you type, the composer shows what this
+  message will cost, e.g. "session +3.2% (2.1–4.8%) · weekly +0.4%
+  (estimated)", including draft + attachment weighing (image patches
+  after model downscale, PDF pages, text bytes), context re-read
+  discount when cache is warm, expected reply weight by thinking
+  effort, and a user-adjustable peak-hours heuristic. Which limit runs
+  out first is called out.
+- **Learned limit calibration**: Anthropic does not publish limit
+  sizes, so the extension infers weighted-tokens-per-percent from your
+  own observed usage jumps, tracks its forecast error ("off by ~1.08x
+  median over N messages"), and widens/narrows the range accordingly.
+- **Burn split**: burn rate split into new work vs cached context
+  re-reads, plus a routine-turn advisor for expensive models.
+- **Provenance tags**: every number is labelled official, measured,
+  estimated, modelled, or local history, in the popup and tooltips.
+- **Multi-account profiles**: switching org/account keeps each
+  account's snapshot/history (bounded, local only) and the popup lists
+  them side by side; Enterprise/API spend is shown only if a payload
+  carries it. Percentages can show used or remaining.
+- **Attribution + period comparison**: local-history burn by
+  model/conversation/project/day, 7/30/90-day comparisons, and a
+  Monday weekly digest (popup download + optional notification).
+- **Streaming guard**: measured `input_tokens` only counts from final
+  messages (`stop_reason` non-null), so streaming headers never
+  double-count.
+- **Companions**: `companion/` has a local MCP server (`get_usage`,
+  `get_statusline`) and a statusline command reading a snapshot you
+  export from the popup. See [companion/README.md](./companion/README.md).
 
 ## Why This Matters
 
@@ -140,6 +176,8 @@ The extension intercepts Claude's own API traffic (read-only) to extract the dat
 src/
   shared/
     usage.js          # Pure helpers: badge, pace, history, export, i18n (tested)
+    analytics.js      # Buckets, calibration, context, cache, forecasting (tested)
+    advanced.js       # limits[], pre-send, profiles, attribution, digest (tested)
   popup/              # Toolbar popup: usage, pace, history, settings
   welcome/            # First-install guide page
   background.js       # Toolbar badge + optional 80%/95% notifications

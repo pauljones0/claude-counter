@@ -148,3 +148,5 @@
 .cc-pace--under { color: #15803d; }
 .cc-exportButton { font: inherit; cursor: pointer; background: transparent; border: 1px solid currentColor; border-radius: 6px; padding: 0 6px; opacity: .75; }
 .cc-exportButton:hover, .cc-exportButton:focus-visible { opacity: 1; }
+.cc-presend { font-style: italic; }
+.cc-usageRow { flex-wrap: wrap; }

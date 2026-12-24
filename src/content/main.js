@@ -134,6 +134,13 @@
 	let lastUsageFetchMs = 0;
 	let lastContextMeta = {};
 	let lastUsageUpdateMs = 0;
+	let profilesState = {};
+	let observationsState = [];
+	let contextState = null;
+	let lastDraftForecast = null;
+	let lastDraftLabel = '';
+	let pendingForecast = null;
+	let lastDraftPollMs = 0;
 	const rolloverHandledForResetMs = { five_hour: null, seven_day: null };
 
 	const ui = new CC.ui.CounterUI({
@@ -148,12 +155,15 @@
 	const ext = globalThis.browser || globalThis.chrome;
 	let currentSettings = CC.shared ? CC.shared.normalizeSettings(null) : null;
 	if (ext?.storage?.local && CC.shared) {
-		ext.storage.local.get(['ccSettings', 'ccSnapshot', 'ccHistory']).then((stored) => {
+		ext.storage.local.get(['ccSettings', 'ccSnapshot', 'ccHistory', 'ccProfiles', 'ccForecastLog', 'ccContext']).then((stored) => {
 			currentSettings = CC.shared.normalizeSettings(stored.ccSettings);
 			ui.applySettings(currentSettings);
 			// Show last known usage immediately, marked stale if old,
 			// instead of blank bars until the first fetch lands.
 			historyState = CC.shared.normalizeHistory(stored.ccHistory);
+			profilesState = stored.ccProfiles || {};
+			observationsState = CC.shared.normalizeObservations ? CC.shared.normalizeObservations(stored.ccForecastLog) : [];
+			contextState = stored.ccContext || null;
 			if (stored.ccSnapshot?.usage && !usageState) {
 				usageState = stored.ccSnapshot.usage;
 				lastUsageUpdateMs = stored.ccSnapshot.updatedAt || 0;
@@ -188,6 +198,29 @@
 			return;
 		}
 		const now = Date.now();
+		// Forecast-error feedback: compare the pre-send prediction made
+		// at generation start with the actual usage jump.
+		if (pendingForecast && now - pendingForecast.t < 10 * 60 * 1000 && CC.shared?.recordForecastObservation) {
+			const f = pendingForecast.forecast;
+			const actualSession = normalized.five_hour && pendingForecast.prevSession !== null
+				? normalized.five_hour.utilization - pendingForecast.prevSession : null;
+			const actualWeekly = normalized.seven_day && pendingForecast.prevWeekly !== null
+				? normalized.seven_day.utilization - pendingForecast.prevWeekly : null;
+			if (actualSession > 0.01 && actualSession < 50) {
+				observationsState = CC.shared.recordForecastObservation(observationsState, {
+					t: now, window: 'session', weightedTokens: f.weightedTokens,
+					predictedPct: f.session?.pct ?? null, actualPct: actualSession, model: lastContextMeta.model
+				});
+			}
+			if (actualWeekly > 0.01 && actualWeekly < 50) {
+				observationsState = CC.shared.recordForecastObservation(observationsState, {
+					t: now, window: 'weekly', weightedTokens: f.weightedTokens,
+					predictedPct: f.weekly?.pct ?? null, actualPct: actualWeekly, model: lastContextMeta.model
+				});
+			}
+			pendingForecast = null;
+			if (ext?.storage?.local) ext.storage.local.set({ ccForecastLog: observationsState }).catch(() => {});
+		}
 		usageState = normalized;
 		lastUsageUpdateMs = now;
 		if (source === 'sse') lastUsageSseMs = now;
@@ -198,7 +231,14 @@
 		if (ext?.storage?.local) {
 			const write = { ccSnapshot: { usage: normalized, state: 'ok', updatedAt: now, source } };
 			if (!currentSettings || currentSettings.recordHistory !== false) {
-				const nextHistory = CC.shared.appendHistory(historyState, normalized, now, lastContextMeta);
+				const meta = {
+					...lastContextMeta,
+					accountId: currentOrgId || undefined,
+					conversationId: currentConversationId || undefined,
+					weightedTokens: lastDraftForecast?.weightedTokens || undefined,
+					effort: currentSettings?.effortLevel
+				};
+				const nextHistory = CC.shared.appendHistory(historyState, normalized, now, meta);
 				if (nextHistory !== historyState && nextHistory.length !== historyState.length) {
 					historyState = nextHistory;
 					write.ccHistory = historyState;
@@ -207,21 +247,56 @@
 					write.ccHistory = historyState;
 				}
 			}
+			// Keep a per-account profile so switching orgs shows each
+			// account's own numbers side by side in the popup.
+			if (currentOrgId && CC.shared?.upsertProfile &&
+				(!currentSettings || currentSettings.keepAccountProfiles !== false)) {
+				profilesState = CC.shared.upsertProfile(profilesState, currentOrgId, {
+					usage: normalized, history: historyState, context: contextState
+				}, now);
+				write.ccProfiles = profilesState;
+			}
 			ext.storage.local.set(write).catch(() => {});
 		}
 	}
 
 	function updateOrgIdIfNeeded(newOrgId) {
 		if (newOrgId && typeof newOrgId === 'string' && newOrgId !== currentOrgId) {
-			// Account/org switch: never show the previous account's numbers.
+			// Account/org switch: never show the previous account's numbers
+			// as current. With profiles on, each account keeps its own
+			// snapshot/history; otherwise everything cached is cleared.
 			if (CC.shared?.shouldClearOnAccountChange(currentOrgId, newOrgId)) {
-				usageState = null;
-				historyState = [];
-				lastConversationData = null;
-				ui.setUsage(null);
-				if (ext?.storage?.local) {
-					ext.storage.local.set({ ccSnapshot: null, ccHistory: [], ccContext: null }).catch(() => {});
+				const keepProfiles = !currentSettings || currentSettings.keepAccountProfiles !== false;
+				if (keepProfiles && CC.shared?.upsertProfile) {
+					profilesState = CC.shared.upsertProfile(profilesState, currentOrgId, {
+						usage: usageState, history: historyState, context: contextState
+					});
+					const target = profilesState[newOrgId];
+					usageState = target?.usage || null;
+					historyState = CC.shared.normalizeHistory(target?.history);
+					contextState = target?.context || null;
+					lastConversationData = null;
+					ui.setUsage(usageState, target?.updatedAt || 0);
+					if (ext?.storage?.local) {
+						ext.storage.local.set({
+							ccProfiles: profilesState,
+							ccSnapshot: usageState ? { usage: usageState, state: 'ok', updatedAt: target?.updatedAt || Date.now(), source: 'profile' } : null,
+							ccHistory: historyState, ccContext: contextState, ccDraft: null
+						}).catch(() => {});
+					}
+				} else {
+					usageState = null;
+					historyState = [];
+					profilesState = {};
+					lastConversationData = null;
+					ui.setUsage(null);
+					if (ext?.storage?.local) {
+						ext.storage.local.set({ ccSnapshot: null, ccHistory: [], ccContext: null, ccProfiles: {}, ccDraft: null }).catch(() => {});
+					}
 				}
+				lastDraftForecast = null;
+				pendingForecast = null;
+				ui.setPreSend(null);
 			}
 			currentOrgId = newOrgId;
 		}
@@ -278,6 +353,13 @@
 	function handleGenerationStart() {
 		if (!currentConversationId) return;
 		ui.setPendingCache(true);
+		if (lastDraftForecast) {
+			pendingForecast = {
+				forecast: lastDraftForecast, t: Date.now(),
+				prevSession: usageState?.five_hour?.utilization ?? null,
+				prevWeekly: usageState?.seven_day?.utilization ?? null
+			};
+		}
 	}
 
 	async function handleConversationPayload({ orgId, conversationId, data }) {
@@ -287,8 +369,19 @@
 
 		lastConversationData = data;
 		const metrics = await CC.tokens.computeConversationMetrics(data);
-		lastContextMeta = { model: metrics.model || undefined, contextTokens: metrics.planningTokens };
+		lastContextMeta = {
+			model: metrics.model || undefined, contextTokens: metrics.planningTokens,
+			conversationId: currentConversationId || undefined,
+			project: data?.project?.name || data?.project_name || undefined,
+			cacheWarm: !!(metrics.cachedUntil && metrics.cachedUntil > Date.now())
+		};
 		ui.setConversationMetrics(metrics);
+		contextState = {
+				planningTokens: metrics.planningTokens, calibrated: metrics.calibrated,
+				composition: metrics.composition, turnsToFull: metrics.turnsToFull,
+				compaction: metrics.compaction, cache: metrics.cache, model: metrics.model,
+				contextLimit: metrics.contextLimit, updatedAt: Date.now()
+			};
 		if (ext?.storage?.local) {
 			ext.storage.local.set({ ccContext: {
 				planningTokens: metrics.planningTokens, calibrated: metrics.calibrated,
@@ -318,6 +411,14 @@
 	CC.bridge.on('cc:generation_start', handleGenerationStart);
 	CC.bridge.on('cc:conversation', handleConversationPayload);
 	CC.bridge.on('cc:message_limit', handleMessageLimit);
+	CC.bridge.on('cc:measured_usage', (usage) => {
+		if (!CC.shared?.isFinalMeasuredUsage?.(usage)) return;
+		const tokens = CC.shared.measuredInputTokensFinal?.(usage);
+		if (tokens && contextState) {
+			contextState = { ...contextState, measuredTokens: tokens };
+			if (ext?.storage?.local) ext.storage.local.set({ ccContext: contextState }).catch(() => {});
+		}
+	});
 
 	async function handleUrlChange() {
 		currentConversationId = getConversationId();
@@ -386,11 +487,78 @@
 		}, 60000);
 	});
 
+	function readDraft() {
+		const composer = document.querySelector('div[contenteditable="true"][role="textbox"]') ||
+			document.querySelector('[data-testid="chat-input"] [contenteditable="true"]') ||
+			document.querySelector('textarea[placeholder]');
+		const text = composer ? (composer.value ?? composer.innerText ?? composer.textContent ?? '') : '';
+		const attachments = [];
+		for (const input of document.querySelectorAll('input[type="file"]')) {
+			for (const file of input.files || []) {
+				attachments.push({ name: file.name, mime: file.type, bytes: file.size });
+			}
+		}
+		// Image previews already attached in the composer area.
+		const scope = composer?.closest('[data-testid="chat-input-grid-container"]') || document;
+		for (const img of scope.querySelectorAll('img[src^="blob:"]')) {
+			if (img.naturalWidth > 0) {
+				attachments.push({ kind: 'image', mime: 'image/png', width: img.naturalWidth, height: img.naturalHeight });
+			}
+		}
+		// Effort: settings win unless set to auto, then scan selector text.
+		let effort = currentSettings?.effortLevel || 'auto';
+		if (effort === 'auto') {
+			const selectorText = (document.querySelector('[data-testid="model-selector-dropdown"]')?.textContent || '').toLowerCase();
+			const m = selectorText.match(/\b(low|medium|high|max)\b/);
+			if (m) effort = m[1];
+			else if (/extended thinking/.test(selectorText)) effort = 'high';
+		}
+		return { text: String(text || '').trim(), attachments, effort };
+	}
+
+	function pollDraftForecast() {
+		if (!CC.shared?.preSendForecast) return;
+		if (currentSettings && currentSettings.showPreSendForecast === false) {
+			if (lastDraftForecast) { lastDraftForecast = null; ui.setPreSend(null); }
+			return;
+		}
+		const { text, attachments, effort } = readDraft();
+		if (!text && !attachments.length) {
+			if (lastDraftForecast) {
+				lastDraftForecast = null;
+				lastDraftLabel = '';
+				ui.setPreSend(null);
+				if (ext?.storage?.local) ext.storage.local.set({ ccDraft: null }).catch(() => {});
+			}
+			return;
+		}
+		const forecast = CC.shared.preSendForecast({
+			draftChars: text.length, attachments,
+			contextTokens: lastContextMeta.contextTokens || 0,
+			cacheWarm: !!lastContextMeta.cacheWarm,
+			model: lastContextMeta.model, effort,
+			usage: usageState, history: historyState,
+			observations: observationsState, settings: currentSettings || {}
+		});
+		lastDraftForecast = forecast;
+		ui.setPreSend(forecast);
+		if (forecast && forecast.label !== lastDraftLabel) {
+			lastDraftLabel = forecast.label;
+			if (ext?.storage?.local) {
+				ext.storage.local.set({ ccDraft: { forecast, updatedAt: Date.now() } }).catch(() => {});
+			}
+		}
+	}
+
 	// Initial attach + fetches
 	handleUrlChange();
 
 	function tick() {
 		ui.tick();
+		if (Date.now() - lastDraftPollMs >= 800 && !document.hidden) {
+			lastDraftPollMs = Date.now();
+			try { pollDraftForecast(); } catch { /* draft UI is best-effort */ }
+		}
 
 		// Refresh usage when a window ends (5h / 7d). SSE won't fire at rollover unless a message is sent.
 		const now = Date.now();

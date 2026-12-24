@@ -10,7 +10,7 @@ claude.ai itself (the site you are already using).
   no analytics, no tracking pixels, no remote code or config.
 - **Storage:** `storage.local` holds your settings, the last usage
   snapshot (session/weekly percentages and reset times), and a local
-  usage history (timestamped percentages, capped at 30 days) so the
+  usage history (timestamped percentages, capped at 90 days) so the
   popup, badge, pace forecast, and trend can work outside claude.ai.
   It never leaves your browser, can be cleared or disabled in the
   popup, and is removed when you uninstall.
@@ -40,3 +40,18 @@ export downloads a local file. Switching org/account clears the cached
 snapshot, context, and history. Estimates (calibration, cache penalty,
 API-equivalent cost, forecasts) are computed on-device and labelled as
 estimates; nothing is sent anywhere.
+
+## Advanced additions
+
+History points may also store, locally only: weighted-token estimate,
+account/org id, conversation id, project name, cache-warm flag, and
+thinking-effort level, for attribution and forecast calibration. A
+forecast log (predicted vs actual percentage jump per message, capped
+at 200) and per-account profiles (snapshot + history per org, capped
+at 10 accounts) are stored locally; turn off "Keep per-account
+profiles" to clear them on account switch instead. Draft text is read
+in the composer only to estimate its token cost while you type; the
+draft itself is never stored or sent anywhere, only the resulting
+forecast numbers. Snapshot/digest exports are local file downloads you
+trigger. The MCP/statusline companions read only a snapshot file you
+export; they make no network requests.

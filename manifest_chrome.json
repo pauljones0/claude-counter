@@ -42,6 +42,7 @@
       "js": [
         "src/shared/usage.js",
         "src/shared/analytics.js",
+        "src/shared/advanced.js",
         "src/content/constants.js",
         "src/content/bridge-client.js",
         "src/vendor/o200k_base.js",

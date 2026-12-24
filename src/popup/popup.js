@@ -21,6 +21,9 @@
 	let snapshot = demo?.snapshot || null;
 	let history = shared.normalizeHistory(demo?.history);
 	let context = demo?.context || null;
+	let profiles = demo?.profiles || null;
+	let draft = demo?.draft || null;
+	let observations = demo?.observations || [];
 
 	for (const el of document.querySelectorAll('[data-i18n]')) {
 		el.textContent = shared.t(el.dataset.i18n, locale);
@@ -36,7 +39,9 @@
 
 	function renderWindow(prefix, w, pace) {
 		const pct = w && typeof w.utilization === 'number' ? w.utilization : null;
-		$(`${prefix}-pct`).textContent = pct === null ? '—' : `${Math.round(pct * 10) / 10}%`;
+		const shown = pct === null ? null : (shared.displayPct ? shared.displayPct(pct, settings) : pct);
+		$(`${prefix}-pct`).textContent = shown === null ? '—'
+			: `${Math.round(shown * 10) / 10}%${settings.usageDisplay === 'remaining' ? ' left' : ''} (official)`;
 		const fill = $(`${prefix}-fill`);
 		fill.style.width = `${pct === null ? 0 : Math.max(0, Math.min(100, pct))}%`;
 		fill.classList.toggle('warn', pct !== null && pct >= 90);
@@ -180,16 +185,80 @@
 			})));
 		}
 
+		// Pre-send forecast + burn split + provenance (estimated/modelled)
+		const preEl = $('pre-send');
+		const pre = settings.showPreSendForecast && draft?.forecast ? draft.forecast : null;
+		preEl.hidden = !pre;
+		if (pre) {
+			const acc = shared.forecastAccuracy ? shared.forecastAccuracy(observations) : null;
+			preEl.textContent = `Draft: ${pre.label}${acc?.samples ? ` · ${acc.label}` : ''}`;
+		}
+		const split = shared.burnRateSplit ? shared.burnRateSplit(history, { model: context?.model }) : null;
+		const splitEl = $('burn-split');
+		splitEl.hidden = !split;
+		if (split) splitEl.textContent = split.label + (split.routineAdvisor ? ` · ${split.routineAdvisor}` : '');
+		const provEl = $('provenance');
+		const provRows = shared.provenanceRows ? shared.provenanceRows(usage, context) : [];
+		provEl.hidden = !provRows.length;
+		if (provRows.length) provEl.textContent = provRows.map((r) => `${r.label}: ${r.provenance}`).join(' · ');
+		// Enterprise / API spend when a payload carried it
+		if (usage?.enterprise || usage?.apiSpend) {
+			const bits2 = [];
+			if (usage.enterprise) bits2.push(`Enterprise: ${shared.formatMoney(usage.enterprise.spent, usage.enterprise.currency)}${usage.enterprise.limit ? ` / ${shared.formatMoney(usage.enterprise.limit, usage.enterprise.currency)}` : ''} (official)`);
+			if (usage.apiSpend) bits2.push(`API spend: ${shared.formatMoney(usage.apiSpend.spent, usage.apiSpend.currency)}${usage.apiSpend.keys?.length ? ` · top keys: ${usage.apiSpend.keys.slice(0, 3).map((k) => k.name).join(', ')}` : ''} (official)`);
+			const extra = document.createElement('div');
+			extra.className = 'row';
+			extra.textContent = bits2.join(' · ');
+			bucketsEl.hidden = false;
+			bucketsEl.appendChild(extra);
+		}
+
+		// Multi-account profiles side by side
+		const profileRows = shared.listProfiles ? shared.listProfiles(profiles) : [];
+		$('profiles-section').hidden = profileRows.length < 2;
+		if (profileRows.length >= 2) {
+			$('profiles').replaceChildren(...profileRows.map((r) => {
+				const d = document.createElement('div');
+				d.className = 'row';
+				d.textContent = `${r.label}${r.plan ? ` (${r.plan})` : ''}: ${r.sessionPct === null ? 'no 5h limit' : `session ${Math.round(r.sessionPct)}%`} · weekly ${r.weeklyPct === null ? '—' : `${Math.round(r.weeklyPct)}%`} · updated ${r.updatedAt ? shared.formatAge(r.updatedAt) : 'never'}`;
+				return d;
+			}));
+		}
+
+		// Attribution + period comparison + digest/snapshot export
+		const attr = settings.showAttribution && shared.attributionBreakdown
+			? shared.attributionBreakdown(history, 'model') : null;
+		$('attribution-section').hidden = !attr?.rows?.length;
+		if (attr?.rows?.length) {
+			$('attribution').replaceChildren(...attr.rows.slice(0, 6).map((r) => {
+				const d = document.createElement('div');
+				d.className = 'row';
+				d.textContent = `${r.key}: ${r.points.toFixed(1)}pt (${Math.round(r.share * 100)}%)`;
+				return d;
+			}));
+			const cmp = shared.periodComparison ? shared.periodComparison(history) : null;
+			$('period-compare').textContent = cmp ? cmp.windows
+				.filter((w) => w.current > 0 || w.hasPrevious)
+				.map((w) => `${w.days}d: ${w.current.toFixed(1)}pt${w.hasPrevious ? ` (${w.changePct >= 0 ? '+' : ''}${w.changePct.toFixed(0)}% vs prior)` : ''}`)
+				.join(' · ') : '';
+		}
+
 		// Settings inputs (non-checkbox)
 		$('badge-mode').value = settings.badgeMode;
 		if (document.activeElement !== $('plan-price')) $('plan-price').value = settings.planPrice ?? '';
 		if (document.activeElement !== $('plan-currency')) $('plan-currency').value = settings.planCurrency;
 		if (document.activeElement !== $('alert-thresholds')) $('alert-thresholds').value = settings.alertThresholds.join(', ');
+		$('usage-display').value = settings.usageDisplay;
+		$('effort-level').value = settings.effortLevel;
+		if (document.activeElement !== $('peak-start')) $('peak-start').value = settings.peakStartHour;
+		if (document.activeElement !== $('peak-end')) $('peak-end').value = settings.peakEndHour;
+		if (document.activeElement !== $('peak-multiplier')) $('peak-multiplier').value = settings.peakMultiplier;
 	}
 
 	function render() {
 		const usage = snapshot?.usage || null;
 		const pace = shared.paceForecast(usage);
+		$('session-block').hidden = !!(usage && !usage.five_hour && usage.seven_day);
 		renderWindow('session', usage?.five_hour, pace.five_hour);
 		renderWindow('weekly', usage?.seven_day, pace.seven_day);
 		$('welcome').hidden = settings.welcomeDismissed;
@@ -319,6 +388,33 @@
 		await saveSettings(); render();
 	});
 
+	$('usage-display').addEventListener('change', async () => {
+		settings = { ...settings, usageDisplay: $('usage-display').value };
+		await saveSettings(); render();
+	});
+	$('effort-level').addEventListener('change', async () => {
+		settings = { ...settings, effortLevel: $('effort-level').value };
+		await saveSettings(); render();
+	});
+	const savePeak = async () => {
+		settings = shared.normalizeSettings({ ...settings,
+			peakStartHour: parseFloat($('peak-start').value),
+			peakEndHour: parseFloat($('peak-end').value),
+			peakMultiplier: parseFloat($('peak-multiplier').value) });
+		await saveSettings(); render();
+	};
+	for (const id of ['peak-start', 'peak-end', 'peak-multiplier']) $(id).addEventListener('change', savePeak);
+	$('export-digest').addEventListener('click', () => {
+		if (!shared.weeklyDigest) return;
+		const digest = shared.weeklyDigest(history, snapshot?.usage || null);
+		download(`claude-counter-digest-${digest.weekKey}.md`, digest.markdown, 'text/markdown');
+	});
+	$('export-snapshot').addEventListener('click', () => {
+		if (!shared.snapshotExport) return;
+		const snap = shared.snapshotExport({ usage: snapshot?.usage || null, history, context, settings, updatedAt: snapshot?.updatedAt || Date.now() });
+		download('claude-counter-snapshot.json', JSON.stringify(snap, null, 2) + '\n', 'application/json');
+	});
+
 	if (demo) {
 		$('version').textContent = 'demo';
 		render();
@@ -326,11 +422,14 @@
 	}
 
 	$('version').textContent = `v${ext.runtime.getManifest().version}`;
-	ext.storage.local.get(['ccSnapshot', 'ccSettings', 'ccHistory', 'ccContext']).then((stored) => {
+	ext.storage.local.get(['ccSnapshot', 'ccSettings', 'ccHistory', 'ccContext', 'ccProfiles', 'ccDraft', 'ccForecastLog']).then((stored) => {
 		snapshot = stored.ccSnapshot || null;
 		settings = shared.normalizeSettings(stored.ccSettings);
 		history = shared.normalizeHistory(stored.ccHistory);
 		context = stored.ccContext || null;
+		profiles = stored.ccProfiles || null;
+		draft = stored.ccDraft || null;
+		observations = stored.ccForecastLog || [];
 		render();
 	});
 	ext.storage.onChanged.addListener((changes, area) => {
@@ -339,6 +438,9 @@
 		if (changes.ccSettings) settings = shared.normalizeSettings(changes.ccSettings.newValue);
 		if (changes.ccHistory) history = shared.normalizeHistory(changes.ccHistory.newValue);
 		if (changes.ccContext) context = changes.ccContext.newValue || null;
+		if (changes.ccProfiles) profiles = changes.ccProfiles.newValue || null;
+		if (changes.ccDraft) draft = changes.ccDraft.newValue || null;
+		if (changes.ccForecastLog) observations = changes.ccForecastLog.newValue || [];
 		render();
 	});
 })();

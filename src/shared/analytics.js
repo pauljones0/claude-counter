@@ -371,7 +371,7 @@
 		return model ? jumps.filter((j) => !j.model || modelFamily(j.model) === modelFamily(model)) : jumps;
 	}
 	function messagesLeftV2(history, usage, { model = null, contextTokens = null } = {}) {
-		const pct = num(usage?.five_hour?.utilization);
+		const pct = num(usage?.five_hour?.utilization) ?? num(usage?.seven_day?.utilization);
 		if (pct === null) return null;
 		if (pct >= 100) return { fresh: 0, thisChat: 0 };
 		const jumps = sessionJumps(history, model);
@@ -518,7 +518,7 @@
 	function mergeHistory(existing, imported) {
 		const byT = new Map();
 		for (const p of [...(base.normalizeHistory ? base.normalizeHistory(existing) : []), ...(imported || [])]) byT.set(p.t, p);
-		return [...byT.values()].sort((a, b) => a.t - b.t).slice(-1000);
+		return [...byT.values()].sort((a, b) => a.t - b.t).slice(-2000);
 	}
 	function formatMoney(amount, currency = 'USD') {
 		if (num(amount) === null) return '';

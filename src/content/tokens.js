@@ -71,8 +71,10 @@
 		if (!leaf) return [];
 
 		const trunk = [];
+		const seenIds = new Set(); // streaming duplicates never double-count
 		let currentId = leaf;
-		while (currentId && currentId !== ROOT_MESSAGE_ID) {
+		while (currentId && currentId !== ROOT_MESSAGE_ID && !seenIds.has(currentId)) {
+			seenIds.add(currentId);
 			const msg = byId.get(currentId);
 			if (!msg) break;
 			trunk.push(msg);
@@ -192,19 +194,37 @@
 
 	const tokenCache = new TokenCache();
 
-	function categorizeMessage(msg) {
+	function categorizeMessage(msg, model = null) {
 		// Split countable text into composition buckets (original split).
 		const parts = { history: [], tools: [], files: [] };
+		let attachmentTokens = 0;
 		for (const item of Array.isArray(msg?.content) ? msg.content : []) {
+			if ((item?.type === 'image' || item?.type === 'document') && CC.shared?.weighAttachment) {
+				attachmentTokens += CC.shared.weighAttachment({
+					kind: item.type, name: item.name || item.file_name,
+					mime: item.mime || item.media_type || item.source?.media_type,
+					width: item.width || item.source?.width, height: item.height || item.source?.height,
+					pages: item.pages || item.page_count, bytes: item.size || item.file_size, model
+				}).tokens;
+				continue;
+			}
 			const text = stringifyCountableContentItem(item);
 			if (!text) continue;
 			if (item.type === 'tool_use' || item.type === 'tool_result') parts.tools.push(text);
 			else parts.history.push(text);
 		}
 		for (const a of Array.isArray(msg?.attachments) ? msg.attachments : []) {
-			if (typeof a?.extracted_content === 'string' && a.extracted_content) parts.files.push(a.extracted_content);
+			if (typeof a?.extracted_content === 'string' && a.extracted_content) {
+				parts.files.push(a.extracted_content);
+			} else if (CC.shared?.weighAttachment) {
+				attachmentTokens += CC.shared.weighAttachment({
+					name: a?.file_name, mime: a?.file_type || a?.mime,
+					width: a?.width, height: a?.height, pages: a?.pages || a?.page_count,
+					bytes: a?.file_size || a?.size, model
+				}).tokens;
+			}
 		}
-		return parts;
+		return { parts, attachmentTokens };
 	}
 
 	async function computeConversationMetrics(conversation) {
@@ -230,10 +250,14 @@
 				const msgMs = Date.parse(msg.created_at);
 				if (!lastAssistantMs || msgMs > lastAssistantMs) lastAssistantMs = msgMs;
 			}
-			const m = shared.measuredInputTokens ? shared.measuredInputTokens(msg) : null;
+			// Final messages only: streaming headers (stop_reason null)
+			// must not double-count measured input_tokens.
+			const m = shared.measuredInputTokensFinal ? shared.measuredInputTokensFinal(msg)
+				: shared.measuredInputTokens ? shared.measuredInputTokens(msg) : null;
 			if (m) measured = m;
-			const cats = categorizeMessage(msg);
-			let msgTokens = 0;
+			const { parts: cats, attachmentTokens } = categorizeMessage(msg, model);
+			let msgTokens = attachmentTokens;
+			compositionRaw.files += attachmentTokens;
 			for (const [key, texts] of Object.entries(cats)) {
 				const n = texts.reduce((a, t) => a + countTokens(t), 0);
 				compositionRaw[key] += n;
