@@ -159,6 +159,10 @@ test('popup renders limits-shape usage (both windows + buckets + peak/working ro
 	// Peak row renders (or is hidden only if model says so); working pace renders.
 	assert.equal(typeof doc.byId.get('peak-info').hidden, 'boolean');
 	assert.equal(doc.byId.get('working-pace').hidden, false);
+	// Bucket (55) does not bind before session (73): no callout line.
+	assert.equal(doc.byId.get('binding-callout').hidden, true);
+	// Sparkline legend names both lines.
+	assert.equal(doc.byId.get('spark-legend').hidden, false);
 	assert.match(doc.byId.get('working-pace').textContent, /counting working hours only/);
 });
 
@@ -335,7 +339,7 @@ test('welcome: single column, steps + CTA near top, Example mock, badge visual',
 	assert.ok(at('Pin it') < at('Open claude.ai</h2>') && at('Read it') < at('>Open claude.ai</a>'));
 	assert.ok(at('>Open claude.ai</a>') < at('example-label') && at('example-label') < at('mock-popup'));
 	assert.ok(at('mock-popup') < at('class="privacy"'));
-	assert.equal((welcome.match(/<li>/g) || []).length, 3);
+	assert.equal((welcome.match(/<li[ >]/g) || []).length, 3);
 	// Single column, large mock.
 	assert.match(welcomeCss, /main \{ max-width: 560px;/);
 	assert.doesNotMatch(welcomeCss, /grid-template-columns: minmax\(0, 1fr\)|repeat\(3, 1fr\)/);
@@ -358,9 +362,13 @@ test('low bar turns red under 10% left; used-first still matches bar', () => {
 		history, context: null, profiles: null, draft: null, observations: []
 	};
 	const doc = runPopup({ ...base, settings: {} });
-	// No runs-out-first naming in the default view, bucket or not;
-	// the bucket itself lives behind Details.
+	// One quiet binding line when a model bucket runs out first
+	// (95 vs session 40 / weekly 50); the bucket row itself still
+	// lives behind Details.
 	assert.equal(doc.byId.get('binding-note'), undefined);
+	assert.equal(doc.byId.get('binding-callout').hidden, false);
+	assert.equal(doc.byId.get('binding-callout').textContent,
+		'Opus weekly runs out first, 5% left.');
 	assert.match(doc.byId.get('buckets').textContent, /Opus weekly: 5% left/);
 	// 60/50% left: accent, not red. Under 10% left: red.
 	assert.equal(doc.byId.get('session-fill').className, 'fill');

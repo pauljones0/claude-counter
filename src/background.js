@@ -108,11 +108,14 @@ async function maybeAlert(prevSnapshot, nextSnapshot) {
 	if (prevSnapshot?.orgId && nextSnapshot.orgId && prevSnapshot.orgId !== nextSnapshot.orgId) return;
 	const stored = await ext.storage.local.get(['ccSettings']);
 	const settings = shared.normalizeSettings(stored.ccSettings);
-	if (!settings.alerts) return;
+	// Each notification kind gates on its own toggle: reset alerts
+	// must work for someone who never turned threshold alerts on.
+	if (!settings.alerts && !settings.resetAlerts) return;
 	// notifications is an optional permission, requested from the popup.
 	if (!ext.notifications || !(await ext.permissions.contains({ permissions: ['notifications'] }))) return;
 
-	for (const { key, threshold, pct } of shared.crossedThresholds(prevSnapshot?.usage, nextSnapshot.usage, settings.alertThresholds)) {
+	for (const { key, threshold, pct } of settings.alerts
+		? shared.crossedThresholds(prevSnapshot?.usage, nextSnapshot.usage, settings.alertThresholds) : []) {
 		await ext.notifications.create(`cc-${key}-${threshold}`, {
 			type: 'basic',
 			iconUrl: ext.runtime.getURL('icons/icon128.png'),
@@ -195,6 +198,13 @@ ext.runtime.onMessage?.addListener((message, sender) => {
 	if (message?.type === 'cc:queue-reset' && sender?.id === ext.runtime.id) {
 		maybeQueueResetNotify().catch(swallow('queue'));
 	}
+});
+
+// Clicking any of our notifications lands on claude.ai, where the
+// numbers live. tabs.create needs no extra permission.
+ext.notifications?.onClicked?.addListener((notificationId) => {
+	ext.notifications.clear?.(notificationId);
+	ext.tabs?.create({ url: 'https://claude.ai' })?.catch?.(() => {});
 });
 
 ext.storage.onChanged.addListener((changes, area) => {

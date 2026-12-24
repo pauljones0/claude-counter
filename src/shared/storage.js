@@ -136,9 +136,175 @@
 		return out;
 	}
 
+	// ---------- One-file backup (settings + history + profiles) ----------
+	// Continuity without sync: the user carries one JSON file between
+	// browsers/devices. Import is validated and size-capped, then the
+	// caller merges through mergeStorageWrite like every other write,
+	// so the clear-history tombstone and sticky dismissal still hold.
+	const BACKUP_KIND = 'claude-counter-backup';
+	const BACKUP_MAX_BYTES = 2 * 1024 * 1024; // matches the background write cap
+
+	const cleanText = (v, max) => (typeof v === 'string'
+		? v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max) || null : null);
+	const cleanWindow = (w) => {
+		if (!w || typeof w !== 'object' || typeof w.utilization !== 'number'
+			|| !Number.isFinite(w.utilization)) return null;
+		return {
+			utilization: Math.max(0, Math.min(100, w.utilization)),
+			resets_at: cleanText(w.resets_at, 40),
+			...(typeof w.window_hours === 'number' && w.window_hours > 0
+				? { window_hours: Math.min(w.window_hours, 24 * 31) } : {})
+		};
+	};
+	/** Shallow-allowlist a usage object from an untrusted backup file:
+	 * windows, buckets, plan only. Org names/context never ride along. */
+	function cleanUsage(usage) {
+		if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return null;
+		const out = {
+			five_hour: cleanWindow(usage.five_hour),
+			seven_day: cleanWindow(usage.seven_day)
+		};
+		const buckets = (Array.isArray(usage.buckets) ? usage.buckets : []).slice(0, 32)
+			.filter((b) => b && typeof b === 'object' && typeof b.pct === 'number' && Number.isFinite(b.pct))
+			.map((b) => ({
+				key: cleanText(b.key, 80) || 'limit',
+				label: cleanText(b.label, 60) || 'Limit',
+				pct: Math.max(0, Math.min(100, b.pct)),
+				resets_at: cleanText(b.resets_at, 40),
+				...(typeof b.window_hours === 'number' && b.window_hours > 0
+					? { window_hours: Math.min(b.window_hours, 24 * 31) } : {})
+			}));
+		if (buckets.length) out.buckets = buckets;
+		const plan = cleanText(usage.plan, 60);
+		if (plan) out.plan = plan;
+		return out.five_hour || out.seven_day || buckets.length ? out : null;
+	}
+	/** Profiles reduced to what continuity needs: identity key, label,
+	 * last usage, history. Context (chat-derived) is dropped. */
+	function cleanProfiles(raw) {
+		if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+		const out = {};
+		for (const [id, p] of Object.entries(raw).slice(0, 50)) {
+			if (id === '__proto__' || id === 'constructor' || id === 'prototype') continue;
+			if (!p || typeof p !== 'object' || Array.isArray(p)) continue;
+			out[id.slice(0, 128)] = {
+				accountId: id.slice(0, 128),
+				label: cleanText(p.label, 80),
+				usage: cleanUsage(p.usage),
+				history: base.normalizeHistory
+					? base.normalizeHistory(Array.isArray(p.history) ? p.history.slice(-2000) : [])
+					: [],
+				updatedAt: typeof p.updatedAt === 'number' && Number.isFinite(p.updatedAt)
+					? Math.min(p.updatedAt, Date.now() + 300000) : 0
+			};
+		}
+		return base.mergeProfiles ? base.mergeProfiles({}, out) : out;
+	}
+
+	function buildBackup({ settings = null, history = [], profiles = null } = {}, nowMs = Date.now()) {
+		return {
+			kind: BACKUP_KIND,
+			version: 1,
+			exported_at: new Date(nowMs).toISOString(),
+			settings: base.normalizeSettings ? base.normalizeSettings(settings) : {},
+			history: base.normalizeHistory ? base.normalizeHistory(history) : [],
+			profiles: cleanProfiles(profiles)
+		};
+	}
+
+	/** Parse + validate a backup file's text. Null on anything off:
+	 * wrong kind/version, oversize, wrong shapes. Absent sections
+	 * stay absent (null) so import only touches what the file has. */
+	function parseBackup(text) {
+		if (typeof text !== 'string' || !text || text.length > BACKUP_MAX_BYTES) return null;
+		let data;
+		try { data = JSON.parse(text); } catch { return null; }
+		if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+		if (data.kind !== BACKUP_KIND || data.version !== 1) return null;
+		const has = (k) => Object.prototype.hasOwnProperty.call(data, k);
+		if (!has('settings') && !has('history') && !has('profiles')) return null;
+		if (has('settings') && (!data.settings || typeof data.settings !== 'object' || Array.isArray(data.settings))) return null;
+		if (has('history') && !Array.isArray(data.history)) return null;
+		if (has('profiles') && (!data.profiles || typeof data.profiles !== 'object' || Array.isArray(data.profiles))) return null;
+		if (Array.isArray(data.history) && data.history.length > 5000) return null;
+		return {
+			settings: has('settings') && base.normalizeSettings ? base.normalizeSettings(data.settings) : null,
+			history: has('history')
+				? (base.compactHistory ? base.compactHistory(data.history) : base.normalizeHistory(data.history))
+				: null,
+			profiles: has('profiles') ? cleanProfiles(data.profiles) : null
+		};
+	}
+
+	// ---------- Copyable summary + redacted diagnostics ----------
+	/** Plain-text usage summary for pasting anywhere. Percentages
+	 * lead the way the popup leads (settings.usageDisplay). */
+	function summaryText({ snapshot = null, settings = null } = {}, nowMs = Date.now()) {
+		const s = base.normalizeSettings ? base.normalizeSettings(settings) : {};
+		const usage = snapshot?.usage || null;
+		if (!usage) return 'Claude Counter: no usage yet. Open claude.ai.';
+		const leadLeft = s.usageDisplay !== 'used';
+		const line = (label, pct, resetsAt) => {
+			if (typeof pct !== 'number' || !Number.isFinite(pct)) return null;
+			const shown = Math.round(leadLeft ? 100 - pct : pct);
+			const reset = resetsAt && base.resetLabel ? base.resetLabel({ resets_at: resetsAt }, nowMs) : '';
+			return `${label}: ${shown}% ${leadLeft ? 'left' : 'used'}${reset ? ` · ${reset}` : ''}`;
+		};
+		const lines = ['Claude Counter summary'];
+		const session = line('Session (5h)', usage.five_hour?.utilization, usage.five_hour?.resets_at);
+		const weekly = line('Weekly (7d)', usage.seven_day?.utilization, usage.seven_day?.resets_at);
+		if (session) lines.push(session);
+		if (weekly) lines.push(weekly);
+		for (const b of Array.isArray(usage.buckets) ? usage.buckets : []) {
+			const sessionish = /five|5h|session/i.test(String(b?.key || ''))
+				|| (typeof b?.window_hours === 'number' && b.window_hours > 0 && b.window_hours <= 6);
+			const bucketLine = line(`${cleanText(b?.label, 40) || 'Limit'} ${sessionish ? 'session' : 'weekly'}`, b?.pct, b?.resets_at);
+			if (bucketLine) lines.push(bucketLine);
+		}
+		const callout = base.bindingCallout ? base.bindingCallout(usage) : null;
+		if (callout) lines.push(callout);
+		if (typeof snapshot.updatedAt === 'number' && base.formatAge) {
+			lines.push(`Updated ${base.formatAge(snapshot.updatedAt, nowMs)}`);
+		}
+		return lines.join('\n');
+	}
+
+	/**
+	 * Redacted diagnostics for a bug report: version, snapshot
+	 * age/source/state, which windows/buckets/plan are present,
+	 * counts, and settings toggles. Never org id, org name,
+	 * percentages, plan price, or any conversation content.
+	 */
+	function diagnosticsText({ version = null, snapshot = null, settings = null, history = [], profiles = null } = {}, nowMs = Date.now()) {
+		const s = base.normalizeSettings ? base.normalizeSettings(settings) : {};
+		const usage = snapshot?.usage || null;
+		const buckets = Array.isArray(usage?.buckets) ? usage.buckets : [];
+		const source = typeof snapshot?.source === 'string' && /^[a-z-]{1,20}$/.test(snapshot.source)
+			? snapshot.source : 'unknown';
+		const state = ['ok', 'no-limits', 'limit-refused', 'error'].includes(snapshot?.state)
+			? snapshot.state : 'unknown';
+		const toggles = Object.keys(base.DEFAULT_SETTINGS || {})
+			.filter((k) => typeof s[k] === 'boolean')
+			.map((k) => `${k}=${s[k] ? 'on' : 'off'}`);
+		return [
+			'Claude Counter diagnostics',
+			`Version: ${cleanText(version, 20) || 'unknown'}`,
+			`Snapshot: ${snapshot ? 'present' : 'absent'}`
+				+ (snapshot ? `, age ${base.formatAge ? base.formatAge(snapshot.updatedAt, nowMs) : 'unknown'}`
+					+ `, source ${source}, state ${state}` : ''),
+			`Windows: session ${usage?.five_hour ? 'present' : 'absent'}, weekly ${usage?.seven_day ? 'present' : 'absent'}`,
+			`Buckets: ${buckets.length} present; plan ${usage?.plan ? 'reported' : 'not reported'}`,
+			`History points: ${Array.isArray(history) ? history.length : 0}; profiles: ${profiles && typeof profiles === 'object' ? Object.keys(profiles).length : 0}`,
+			`Settings: ${toggles.join(', ')}`,
+			`Display: usageDisplay=${s.usageDisplay}, badgeMode=${s.badgeMode}, theme=${s.theme}, language=${s.language}, effort=${s.effortLevel}, peakMode=${s.peakMode}, alertThresholds=${(s.alertThresholds || []).join('/')}`
+		].join('\n');
+	}
+
 	Object.assign(base, {
 		SCHEMA_VERSION, STORAGE_KEYS, migrateStored,
-		applyClearTombstone, mergeStorageWrite, trimProfilesForQuota
+		applyClearTombstone, mergeStorageWrite, trimProfilesForQuota,
+		BACKUP_KIND, BACKUP_MAX_BYTES, buildBackup, parseBackup,
+		summaryText, diagnosticsText
 	});
 	CC.shared = base;
 	if (typeof module !== 'undefined' && module.exports) module.exports = base;

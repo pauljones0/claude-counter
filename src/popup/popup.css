@@ -37,7 +37,9 @@
 		--focus: #e08a6d;
 	}
 }
+:root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] {
+	color-scheme: dark;
 	--bg: #1e1d1a; --surface: #262521; --fg: #f3f0e8; --muted: #c9c4b6;
 	--faint: #b3ad9e; --track: #5d594c; --accent: #d97757; --accent-soft: #e08a6d;
 	--accent-text: #e08a6d;
@@ -121,6 +123,8 @@ h1 { font-size: 11px; font-weight: 650; letter-spacing: .16em; text-transform: u
 	font-variant-numeric: tabular-nums;
 }
 #verdict-text { font-weight: 650; color: var(--fg); }
+/* Binding-constraint line: quiet, only when a model bucket binds. */
+#binding-callout { margin: -8px 0 0; font-size: 13px; font-weight: 550; color: var(--muted); font-variant-numeric: tabular-nums; }
 #verdict.burning #verdict-text { color: var(--accent-text); }
 #verdict.limit #verdict-text { color: var(--status-risk-text); }
 #drain { margin: 0; font-size: 12.5px; }
@@ -196,6 +200,9 @@ h2 {
 #sparkline { width: 100%; height: 44px; }
 #spark-session { stroke: var(--accent); }
 #spark-weekly { stroke: var(--accent-soft); opacity: .75; }
+#spark-legend { margin: 0; display: flex; gap: 12px; }
+.legend-session { color: var(--accent-text); font-weight: 600; }
+.legend-weekly { color: var(--muted); font-weight: 600; }
 .stack {
 	display: flex; height: 10px; border-radius: 999px;
 	overflow: hidden; background: var(--track);
@@ -221,8 +228,14 @@ button:disabled { opacity: .45; cursor: default; }
 .import-label:hover { border-color: var(--accent-text); color: var(--accent-text); }
 :focus-visible { outline: 2.5px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 
-/* Settings: one calm column, grouped by whitespace. */
+/* Settings: one calm column, grouped under quiet subheads. */
 #settings { display: grid; gap: 2px; padding-bottom: 14px; }
+.settings-group {
+	font-size: 11px; font-weight: 650; letter-spacing: .09em;
+	text-transform: uppercase; color: var(--muted);
+	margin: 16px 0 4px;
+}
+.settings-group:first-child { margin-top: 6px; }
 #settings label {
 	display: flex; gap: 9px; align-items: center; cursor: pointer;
 	padding: 5px 0; font-size: 13px;

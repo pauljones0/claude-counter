@@ -99,6 +99,7 @@
 		const hasTrend = trend.session.length >= 2 || trend.weekly.length >= 2;
 		// SVG elements don't reflect the hidden property; use the attribute.
 		$('sparkline').toggleAttribute('hidden', !hasTrend);
+		$('spark-legend').hidden = !hasTrend;
 		$('history-empty').hidden = trend.points > 0;
 		if (hasTrend) {
 			$('spark-session').setAttribute('points', sparkPoints(trend.session));
@@ -313,6 +314,8 @@
 		}
 
 		// Settings inputs (non-checkbox)
+		$('alerts-label').textContent = `Alerts at ${settings.alertThresholds.map((t) => `${t}%`).join(' / ')}`;
+		$('theme-mode').value = settings.theme;
 		$('badge-mode').value = settings.badgeMode;
 		$('language').value = settings.language;
 		if (document.activeElement !== $('plan-price')) $('plan-price').value = settings.planPrice ?? '';
@@ -354,6 +357,19 @@
 
 	function render() {
 		const usage = snapshot?.usage || null;
+		// Theme: auto follows the system (no attribute), light/dark pin it.
+		if (document.documentElement) {
+			if (settings.theme === 'light' || settings.theme === 'dark') {
+				document.documentElement.dataset.theme = settings.theme;
+			} else {
+				delete document.documentElement.dataset.theme;
+			}
+		}
+		// Quiet line only when a per-model bucket binds before the
+		// session/weekly windows; otherwise the bars already say it.
+		const callout = shared.bindingCallout ? shared.bindingCallout(usage) : null;
+		$('binding-callout').hidden = !callout;
+		if (callout) $('binding-callout').textContent = callout;
 		locale = shared.resolveLocale ? shared.resolveLocale(globalThis.navigator?.language, settings.language) : locale; applyLocale();
 		const evts = demo?.events || (shared.detectEvents && snapshot?.previousUsage ? shared.detectEvents(snapshot.previousUsage, usage, Date.now(), { currAt: snapshot.updatedAt || null, prevAt: snapshot.previousUsageAt || null }) : []);
 		$('events-section').hidden = !evts.length;
@@ -544,6 +560,91 @@
 		if (!shared.snapshotExport) return;
 		const snap = shared.snapshotExport({ usage: snapshot?.usage || null, history, context, settings, updatedAt: snapshot?.updatedAt || Date.now() });
 		download('claude-counter-snapshot.json', JSON.stringify(snap, null, 2) + '\n', 'application/json');
+	});
+	$('theme-mode').addEventListener('change', async () => {
+		settings = shared.normalizeSettings({ ...settings, theme: $('theme-mode').value });
+		await saveSettings(); render();
+	});
+
+	// Copy summary / redacted diagnostics / one-file backup.
+	function detailsStatus(text) {
+		const el = $('details-status');
+		el.textContent = text;
+		el.hidden = !text;
+	}
+	async function copyText(text, doneLabel) {
+		try {
+			await globalThis.navigator.clipboard.writeText(text);
+			detailsStatus(doneLabel);
+		} catch {
+			// Clipboard API can be unavailable (permissions/focus);
+			// fall back to a temporary textarea selection copy.
+			try {
+				const ta = document.createElement('textarea');
+				ta.value = text;
+				document.body.appendChild(ta);
+				ta.select();
+				const ok = document.execCommand('copy');
+				ta.remove();
+				detailsStatus(ok ? doneLabel : 'Copy failed — select and copy manually.');
+			} catch { detailsStatus('Copy failed — select and copy manually.'); }
+		}
+	}
+	$('copy-summary').addEventListener('click', () => {
+		if (shared.summaryText) copyText(shared.summaryText({ snapshot, settings }), 'Summary copied.');
+	});
+	$('copy-diagnostics').addEventListener('click', () => {
+		if (!shared.diagnosticsText) return;
+		const version = demo ? 'demo' : ext.runtime.getManifest().version;
+		copyText(shared.diagnosticsText({ version, snapshot, settings, history, profiles }), 'Diagnostics copied (redacted).');
+	});
+	$('export-backup').addEventListener('click', () => {
+		if (!shared.buildBackup) return;
+		const backup = shared.buildBackup({ settings, history, profiles });
+		download('claude-counter-backup.json', JSON.stringify(backup, null, 2) + '\n', 'application/json');
+		detailsStatus('Backup exported (settings, history, accounts).');
+	});
+	$('import-backup').addEventListener('change', async (e) => {
+		const file = e.target.files?.[0];
+		e.target.value = ''; // allow re-importing the same file
+		if (!file || !shared.parseBackup) return;
+		if (file.size > (shared.BACKUP_MAX_BYTES || 2 * 1024 * 1024)) {
+			detailsStatus('That backup is too large to import.');
+			return;
+		}
+		const parsed = shared.parseBackup(await file.text());
+		if (!parsed) {
+			detailsStatus('That file is not a Claude Counter backup.');
+			return;
+		}
+		// Merge, never blind-replace: history/profiles union through
+		// the same storage contract as every other write.
+		const write = {};
+		if (parsed.settings) {
+			settings = parsed.settings;
+			// Notification toggles arriving via backup still need the
+			// optional permission, same as flipping them by hand.
+			const wantsNotifications = ['alerts', 'queueReminder', 'resetAlerts', 'weeklyDigest']
+				.some((k) => settings[k]);
+			if (wantsNotifications && ext?.permissions && !demo) {
+				const granted = await ext.permissions.request({ permissions: ['notifications'] });
+				if (!granted) {
+					settings = { ...settings, alerts: false, queueReminder: false, resetAlerts: false, weeklyDigest: false };
+				}
+			}
+			write.ccSettings = settings;
+		}
+		if (parsed.history) {
+			history = shared.mergeHistory(history, parsed.history);
+			write.ccHistory = history;
+		}
+		if (parsed.profiles) {
+			profiles = shared.mergeProfiles(profiles || {}, parsed.profiles);
+			write.ccProfiles = profiles;
+		}
+		await storeWrite(write);
+		render();
+		detailsStatus('Backup imported.');
 	});
 
 	if (demo) {

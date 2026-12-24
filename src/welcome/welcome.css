@@ -114,6 +114,9 @@ h1 { margin: 0; font-size: 38px; font-weight: 650; letter-spacing: -.025em; line
 .steps h2 { margin: 0 0 2px; font-size: 15.5px; font-weight: 620; }
 .steps p { margin: 0; color: var(--muted); font-size: 14.5px; }
 .steps strong { color: var(--fg); font-weight: 600; }
+/* Checklist: a finished step ticks its number badge. */
+.steps li.done .n { background: var(--fg); color: var(--bg); }
+.steps li.done h2 { color: var(--muted); }
 
 .privacy { margin: 0; font-size: 13.5px; font-weight: 550; color: var(--muted); }
 .actions { margin: 0; }

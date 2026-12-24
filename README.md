@@ -41,9 +41,15 @@ stream rather than the rounded percentages.
 ### Toolbar Badge, Popup, and Settings
 The toolbar badge shows the lowest % left (`27`, or `W5` for
 weekly), in the same accent, red only under 10% left.
-Click it for a popup with both windows, reset countdowns, and settings:
-toggle the token counter, cache timer, usage bars, and badge, or opt in
-to notifications when you cross 80% / 95% of a limit.
+Click it for a popup with both windows, reset countdowns, and settings
+(grouped Show / Alerts / Forecast / Advanced, with an Auto/Light/Dark
+theme), or press **Alt+Shift+C** to open the popup from the keyboard.
+Notifications are opt-in per kind — threshold alerts (80% / 95% by
+default, label follows your thresholds), reset alerts, queue reminder,
+and the Monday summary each gate on their own toggle, and clicking a
+notification opens claude.ai. When a per-model cap (e.g. Opus weekly)
+runs out before the session/weekly windows, one quiet line under the
+headline says so; otherwise the bars speak for themselves.
 
 ### Pace Forecast, History, and Export
 - **Pace:** "4–6 messages left this session" is a range from
@@ -51,8 +57,16 @@ to notifications when you cross 80% / 95% of a limit.
   warning-only verdict ("May run out before reset") compares
   usage with the clock for the hero window.
 - **Local history:** usage points are recorded in your browser only
-  (throttled, capped at 90 days), shown as a trend sparkline in the
-  popup, and exportable as CSV/JSON. Clear or disable it in settings.
+  (throttled, capped at 90 days), shown as a labelled Session/Weekly
+  trend sparkline in the popup, and exportable as CSV/JSON. Clear or
+  disable it in settings.
+- **Share & backup (Details):** copy a plain-text usage summary, copy
+  redacted diagnostics for a bug report (version, snapshot age/source,
+  which windows/buckets are present, settings toggles — no account id,
+  percentages, or content), or export/import one backup file carrying
+  settings + history + account profiles. Import is validated and
+  size-capped and merges through the same storage contract as live
+  writes, so cleared history cannot resurrect from an old backup.
 - **Conversation export:** "Export MD" by the token count downloads the
   current branch as Markdown, generated locally (thinking omitted).
 - **Free plan:** if your account reports no limits, the popup says so
@@ -264,7 +278,7 @@ src/
 |---|---|
 | `storage` | Your settings, last usage snapshot, and local history, for the popup/badge |
 | Content script on `https://claude.ai/*` | Draw the counter/bars and read Claude's own usage data |
-| `notifications` (optional) | Only requested if you turn on 80%/95% alerts in the popup |
+| `notifications` (optional) | Only requested if you turn on a notification toggle (threshold/reset/queue/Monday summary) in the popup |
 
 ### Sponsored line
 

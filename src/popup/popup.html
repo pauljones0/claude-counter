@@ -23,6 +23,7 @@
 			<p id="hero-sub">At your usual length.</p>
 			<p id="verdict" hidden><span id="verdict-text"></span></p>
 		</div>
+		<p id="binding-callout" hidden></p>
 		<div id="session-block" class="metric">
 		<div class="metric-head"><span class="metric-label" data-i18n="session">Session (5h)</span><span class="metric-pct" id="session-pct">—</span></div>
 		<div class="bar" role="progressbar" id="session-bar" aria-label="Session, percent left" aria-valuemin="0" aria-valuemax="100"><div id="session-fill" class="fill"></div></div>
@@ -64,10 +65,11 @@
 	</section>
 	<section id="history" aria-labelledby="history-title">
 		<div class="row"><h2 id="history-title" data-i18n="history">History</h2><span id="history-delta" class="muted small"></span></div>
-		<svg id="sparkline" viewBox="0 0 272 48" role="img" aria-label="Usage history trend" preserveAspectRatio="none" hidden>
+		<svg id="sparkline" viewBox="0 0 272 48" role="img" aria-label="Usage history trend: session and weekly lines" preserveAspectRatio="none" hidden>
 			<polyline id="spark-weekly" fill="none" stroke-width="1.5"></polyline>
 			<polyline id="spark-session" fill="none" stroke-width="1.5"></polyline>
 		</svg>
+		<p id="spark-legend" class="muted small" hidden><span class="legend-session">— Session</span> <span class="legend-weekly">— Weekly</span></p>
 		<p id="history-empty" class="muted small">No history yet.</p>
 		<div class="button-row">
 			<button id="export-csv" type="button" data-i18n="exportCsv">Export CSV</button>
@@ -101,6 +103,17 @@
 		<div id="heatmap" class="heatmap" role="img" aria-label="Usage by weekday and hour" aria-describedby="heatmap-summary"></div>
 		<p id="heatmap-summary" class="muted small">Darker = more used that hour.</p>
 	</section>
+	<section id="share-section" aria-labelledby="share-title">
+		<h2 id="share-title">Share &amp; backup</h2>
+		<div class="button-row">
+			<button id="copy-summary" type="button">Copy summary</button>
+			<button id="copy-diagnostics" type="button">Copy diagnostics</button>
+			<button id="export-backup" type="button">Export backup</button>
+			<label class="import-label">Import backup<input id="import-backup" type="file" accept="application/json,.json" hidden></label>
+		</div>
+		<p id="details-status" class="muted small" role="status" hidden></p>
+		<p class="muted small">Diagnostics are redacted (no account id or content). <a href="https://github.com/pauljones0/claude-counter/issues/new" target="_blank" rel="noreferrer">Report a bug</a></p>
+	</section>
 		<p class="muted small"><span id="version"></span><a href="https://github.com/pauljones0/claude-counter" target="_blank" rel="noreferrer">Source</a> · <a href="../welcome/welcome.html" target="_blank" rel="noreferrer">Guide</a> · Local only.</p>
 		</div>
 	</details>
@@ -108,31 +121,53 @@
 	<details id="settings-details">
 		<summary><span class="summary-title" data-i18n="settings">Settings</span></summary>
 		<section id="settings">
+		<h3 class="settings-group">Show</h3>
 		<label><input type="checkbox" data-setting="showTokens"> Token counter</label>
 		<label><input type="checkbox" data-setting="showCacheTimer"> Cache timer</label>
 		<label><input type="checkbox" data-setting="showUsageBars"> Usage bars on claude.ai</label>
 		<label><input type="checkbox" data-setting="showPace"> Messages left and pace</label>
 		<label><input type="checkbox" data-setting="showExport"> Conversation export button</label>
 		<label><input type="checkbox" data-setting="showBadge"> Toolbar badge</label>
-		<label><input type="checkbox" data-setting="recordHistory"> Keep history on this device</label>
-		<label><input type="checkbox" data-setting="alerts"> Alerts at 80% / 95%</label>
-		<label><input type="checkbox" data-setting="showSponsored"> Sponsored line when at the limit</label>
-		<label><input type="checkbox" data-setting="showAdvisor"> Saving tips</label>
-		<label><input type="checkbox" data-setting="showHeatmap"> When-you-use-it chart</label>
-		<label><input type="checkbox" data-setting="resetAlerts"> Alert when a limit resets</label>
-		<label><input type="checkbox" data-setting="showPreSendForecast"> Warn before a costly message</label>
-		<label><input type="checkbox" data-setting="showAttribution"> Breakdown by model + weekly summary</label>
-		<label><input type="checkbox" data-setting="weeklyDigest"> Monday summary notification</label>
-		<label><input type="checkbox" data-setting="keepAccountProfiles"> Keep each account separate</label>
-		<label><input type="checkbox" data-setting="showPeak"> Busy-hours estimate</label>
-		<label><input type="checkbox" data-setting="queueReminder"> Remind me when a limit resets</label>
-		<label><input type="checkbox" data-setting="workWeekends"> Count weekends as working time</label>
+		<label class="block-label">Badge shows
+			<select id="badge-mode">
+				<option value="binding">Lowest % left</option>
+				<option value="session">Session</option>
+				<option value="weekly">Weekly</option>
+				<option value="rotating">Rotating</option>
+			</select>
+		</label>
 		<label class="block-label">Percentages lead with
 			<select id="usage-display">
 				<option value="remaining">% left</option>
 				<option value="used">% used</option>
 			</select>
 		</label>
+		<label class="block-label">Theme
+			<select id="theme-mode">
+				<option value="auto">Auto</option>
+				<option value="light">Light</option>
+				<option value="dark">Dark</option>
+			</select>
+		</label>
+		<label class="block-label">Language
+			<select id="language">
+				<option value="auto">Auto (browser)</option><option value="en">English</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option><option value="pt">Português</option><option value="ja">日本語</option>
+			</select>
+		</label>
+		<h3 class="settings-group">Alerts</h3>
+		<label><input type="checkbox" data-setting="alerts"> <span id="alerts-label">Alerts at 80% / 95%</span></label>
+		<label class="block-label">Alert me at % used (comma separated)
+			<input id="alert-thresholds" type="text" placeholder="80, 95">
+		</label>
+		<label><input type="checkbox" data-setting="resetAlerts"> Alert when a limit resets</label>
+		<label><input type="checkbox" data-setting="queueReminder"> Remind me when a limit resets</label>
+		<label><input type="checkbox" data-setting="weeklyDigest"> Monday summary notification</label>
+		<h3 class="settings-group">Forecast</h3>
+		<label><input type="checkbox" data-setting="showAdvisor"> Saving tips</label>
+		<label><input type="checkbox" data-setting="showHeatmap"> When-you-use-it chart</label>
+		<label><input type="checkbox" data-setting="showPreSendForecast"> Warn before a costly message</label>
+		<label><input type="checkbox" data-setting="showAttribution"> Breakdown by model + weekly summary</label>
+		<label><input type="checkbox" data-setting="showPeak"> Busy-hours estimate</label>
 		<label class="block-label">Thinking effort
 			<select id="effort-level">
 				<option value="auto">Auto</option>
@@ -158,26 +193,15 @@
 			<span class="price-row"><input id="work-start" type="number" min="0" max="24" step="1" aria-label="Work start hour">
 			<input id="work-end" type="number" min="0" max="24" step="1" aria-label="Work end hour"></span>
 		</label>
-		<label class="block-label">Language
-			<select id="language">
-				<option value="auto">Auto (browser)</option><option value="en">English</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option><option value="pt">Português</option><option value="ja">日本語</option>
-			</select>
-		</label>
-		<label class="block-label">Badge shows
-			<select id="badge-mode">
-				<option value="binding">Lowest % left</option>
-				<option value="session">Session</option>
-				<option value="weekly">Weekly</option>
-				<option value="rotating">Rotating</option>
-			</select>
-		</label>
+		<label><input type="checkbox" data-setting="workWeekends"> Count weekends as working time</label>
 		<label class="block-label">Plan price per month
 			<span class="price-row"><input id="plan-price" type="number" min="0" step="0.01" placeholder="e.g. 100">
 			<input id="plan-currency" type="text" maxlength="3" size="4" aria-label="Currency code"></span>
 		</label>
-		<label class="block-label">Alert me at % used (comma separated)
-			<input id="alert-thresholds" type="text" placeholder="80, 95">
-		</label>
+		<h3 class="settings-group">Advanced</h3>
+		<label><input type="checkbox" data-setting="recordHistory"> Keep history on this device</label>
+		<label><input type="checkbox" data-setting="keepAccountProfiles"> Keep each account separate</label>
+		<label><input type="checkbox" data-setting="showSponsored"> Sponsored line when at the limit</label>
 		<button id="sponsored-reset" type="button" hidden>Show sponsored lines again</button>
 		</section>
 	</details>

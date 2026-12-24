@@ -27,7 +27,7 @@
 		resetAlerts: false,
 		showPreSendForecast: true,
 		showAttribution: true,
-		weeklyDigest: true,
+		weeklyDigest: false, // opt-in: a Monday notification nobody asked for is spam; explicit true is preserved
 		keepAccountProfiles: true,
 		usageDisplay: 'remaining', // remaining (% left leads) | used
 		effortLevel: 'auto', // auto | low | medium | high | max
@@ -44,6 +44,7 @@
 		planPrice: null, // user-entered monthly price, for waste math only
 		planCurrency: 'USD',
 		alertThresholds: [80, 95],
+		theme: 'auto', // auto (follow system) | light | dark — popup only
 		language: 'auto' // auto | en | de | fr | es | pt | ja
 	});
 
@@ -71,6 +72,7 @@
 			if (['auto', 'low', 'medium', 'high', 'max'].includes(raw.effortLevel)) out.effortLevel = raw.effortLevel;
 			if (['pacific', 'local', 'off'].includes(raw.peakMode)) out.peakMode = raw.peakMode;
 			if (['auto','en','de','fr','es','pt','ja'].includes(raw.language)) out.language = raw.language;
+			if (['auto', 'light', 'dark'].includes(raw.theme)) out.theme = raw.theme;
 			for (const k of ['peakStartHour', 'peakEndHour', 'workStartHour', 'workEndHour']) {
 				if (typeof raw[k] === 'number' && raw[k] >= 0 && raw[k] <= 24) out[k] = raw[k];
 			}
@@ -105,6 +107,33 @@
 			if (b && typeof b.pct === 'number' && Number.isFinite(b.pct)) consider(b.key, Math.max(0, Math.min(100, b.pct)), b.label);
 		}
 		return best;
+	}
+
+	/**
+	 * One quiet line when a per-model bucket, not the session or
+	 * weekly window, is what runs out first: "Opus weekly runs out
+	 * first, 12% left." Null otherwise — when a main window binds,
+	 * its own bar already says so and a second line is noise.
+	 * Strictly greater: a bucket tied with a main window is not
+	 * the binding constraint on its own.
+	 */
+	function bindingCallout(usage) {
+		const mains = [windowPct(usage?.five_hour), windowPct(usage?.seven_day)]
+			.filter((p) => p !== null);
+		if (!mains.length) return null;
+		const mainMax = Math.max(...mains);
+		let best = null;
+		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
+			if (!b || typeof b.pct !== 'number' || !Number.isFinite(b.pct)) continue;
+			const pct = Math.max(0, Math.min(100, b.pct));
+			if (pct > mainMax && (!best || pct > best.pct)) best = { ...b, pct };
+		}
+		if (!best) return null;
+		const label = String(best.label || best.key || 'Model')
+			.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 40) || 'Model';
+		const sessionish = /five|5h|session/i.test(String(best.key || ''))
+			|| (typeof best.window_hours === 'number' && best.window_hours > 0 && best.window_hours <= 6);
+		return `${label} ${sessionish ? 'session' : 'weekly'} runs out first, ${Math.round(100 - best.pct)}% left.`;
 	}
 
 	/**
@@ -892,6 +921,7 @@
 		SPONSORED,
 		normalizeSettings,
 		bindingUsage,
+		bindingCallout,
 		severityFor,
 		paceVerdict,
 		paceVerdictShort,

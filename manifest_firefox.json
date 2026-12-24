@@ -51,6 +51,15 @@
     },
     "default_popup": "src/popup/popup.html"
   },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+C",
+        "mac": "Alt+Shift+C"
+      },
+      "description": "Open Claude Counter"
+    }
+  },
   "content_scripts": [
     {
       "matches": [

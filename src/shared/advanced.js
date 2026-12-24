@@ -657,7 +657,7 @@
 	}
 	function shouldSendWeeklyDigest(lastSentWeekKey, nowMs = Date.now(), settings = {}) {
 		const s = base.normalizeSettings ? base.normalizeSettings(settings) : settings;
-		if (s.weeklyDigest === false) return false;
+		if (s.weeklyDigest !== true) return false; // opt-in only
 		return new Date(nowMs).getDay() === 1 && lastSentWeekKey !== weekKey(nowMs);
 	}
 	function weeklyDigest(history, usage = null, nowMs = Date.now()) {

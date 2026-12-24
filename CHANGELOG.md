@@ -6,6 +6,27 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added (onboarding, alerts, continuity)
+- Reset alerts now work without threshold alerts (each notification
+  kind gates on its own toggle); the Monday summary notification is
+  opt-in (default off, explicit on preserved); clicking a
+  notification opens claude.ai; the alerts toggle label follows your
+  configured thresholds.
+- Settings grouped under Show / Alerts / Forecast / Advanced subheads
+  (same controls, default view unchanged), plus an Auto/Light/Dark
+  popup theme and an Alt+Shift+C keyboard shortcut
+  (`_execute_action`, Chrome + Firefox).
+- Details gains Share & backup: copy summary, copy redacted
+  diagnostics (no account id/content) with a Report-a-bug link, and
+  one-file backup export/import (settings + history + profiles,
+  validated, 2MB cap, merged through the storage contract so the
+  clear-history tombstone and sticky sponsored dismissal hold).
+- History sparkline legend (Session / Weekly); one quiet
+  binding-constraint line under the headline only when a per-model
+  bucket runs out before the session/weekly windows.
+- Welcome steps are a storage-aware checklist (pin where observable,
+  open claude.ai, alerts opt-in) that ticks finished steps.
+
 ### Changed (systems hardening)
 - Early `document_start` bridge injection with ping handshake,
   double-injection guard, and retryable failure; unused `hash` RPC

@@ -186,10 +186,12 @@ test('11. weekly digest local + Monday gate', () => {
 	assert.match(digest.markdown, /local history only/);
 	const monday = Date.parse('2026-12-21T09:00:00'); // local Monday
 	assert.equal(new Date(monday).getDay(), 1);
-	assert.ok(s.shouldSendWeeklyDigest(null, monday, {}));
-	assert.ok(!s.shouldSendWeeklyDigest(s.weekKey(monday), monday, {}));
+	// Opt-in: no explicit weeklyDigest=true, no Monday notification.
+	assert.ok(!s.shouldSendWeeklyDigest(null, monday, {}));
+	assert.ok(s.shouldSendWeeklyDigest(null, monday, { weeklyDigest: true }));
+	assert.ok(!s.shouldSendWeeklyDigest(s.weekKey(monday), monday, { weeklyDigest: true }));
 	assert.ok(!s.shouldSendWeeklyDigest(null, monday, { weeklyDigest: false }));
-	assert.ok(!s.shouldSendWeeklyDigest(null, now, {})); // Wednesday
+	assert.ok(!s.shouldSendWeeklyDigest(null, now, { weeklyDigest: true })); // Wednesday
 });
 
 test('12. streaming double-count guard', () => {
