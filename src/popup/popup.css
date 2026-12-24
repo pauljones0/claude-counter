@@ -18,6 +18,8 @@
 	/* Accent marks the tightest bar only; red only under 10% left. */
 	--status-risk: #b3261e; --status-risk-text: #b3261e;
 	--line: #c4b998;
+	/* Separators only: quieter than control borders. */
+	--hairline: #e3dccb;
 	--focus: #a34a2c;
 }
 @media (prefers-color-scheme: dark) {
@@ -34,6 +36,7 @@
 		--accent-text: #e08a6d;
 		--status-risk: #f08a80; --status-risk-text: #f08a80;
 		--line: #5a564a;
+		--hairline: #3d3a32;
 		--focus: #e08a6d;
 	}
 }
@@ -44,7 +47,7 @@
 	--faint: #b3ad9e; --track: #5d594c; --accent: #d97757; --accent-soft: #e08a6d;
 	--accent-text: #e08a6d;
 	--status-risk: #f08a80; --status-risk-text: #f08a80;
-	--line: #5a564a; --focus: #e08a6d;
+	--line: #5a564a; --hairline: #3d3a32; --focus: #e08a6d;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -70,7 +73,7 @@ h1 { font-size: 11px; font-weight: 650; letter-spacing: .16em; text-transform: u
 	display: grid; place-content: center; width: 32px; height: 32px; border: 1px solid var(--line); background: var(--surface); flex: none;
 	padding: 0; border-radius: 999px; color: var(--muted);
 }
-#refresh:hover { color: var(--accent-text); }
+#refresh:hover:not(:disabled) { color: var(--accent-text); }
 #refresh:disabled { opacity: .7; cursor: default; }
 #refresh.spinning svg { animation: cc-spin .8s linear infinite; }
 @keyframes cc-spin { to { transform: rotate(360deg); } }
@@ -114,7 +117,7 @@ h1 { font-size: 11px; font-weight: 650; letter-spacing: .16em; text-transform: u
 #hero { display: grid; gap: 3px; }
 #messages-left {
 	margin: 0; font-family: Georgia, "Times New Roman", serif;
-	font-size: 30px; font-weight: 500; line-height: 1.18; letter-spacing: -.01em;
+	font-size: 30px; font-weight: 500; line-height: 1.18; letter-spacing: -.01em; text-wrap: balance;
 	font-variant-numeric: tabular-nums;
 }
 /* Hero text is neutral: the accent belongs to the tightest bar. */
@@ -157,7 +160,7 @@ a:hover { text-decoration: underline; }
 }
 
 /* Disclosure rows: title only, strong chevron. */
-details { border-top: 1px solid var(--line); margin-top: 14px; }
+details { border-top: 1px solid var(--hairline); margin-top: 14px; }
 details + details { margin-top: 0; }
 details > summary {
 	display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -192,7 +195,7 @@ details > summary:focus-visible {
 }
 .details-body { display: grid; gap: 10px; padding: 2px 0 14px; font-size: 12.5px; line-height: 1.55; }
 .details-body > p { margin: 0; }
-.details-body > section { display: grid; gap: 8px; }
+.details-body > section { display: grid; gap: 8px; margin-top: 10px; }
 h2 {
 	font-size: 11px; font-weight: 600; letter-spacing: .09em;
 	text-transform: uppercase; color: var(--muted); margin: 0;
@@ -205,8 +208,11 @@ h2 {
 	padding: 10px 12px; background: var(--surface);
 }
 #sparkline { width: 100%; height: 44px; }
-#spark-session { stroke: var(--accent); }
-#spark-weekly { stroke: var(--accent-soft); opacity: .75; }
+/* Line colours match their legend words; strokes stay even when the
+   chart stretches. */
+#sparkline polyline { vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+#spark-session { stroke: var(--accent-text); }
+#spark-weekly { stroke: var(--muted); }
 #spark-legend { margin: 0; display: flex; gap: 12px; }
 .legend-session { color: var(--accent-text); font-weight: 600; }
 .legend-weekly { color: var(--muted); font-weight: 600; }
@@ -216,7 +222,7 @@ h2 {
 }
 .stack > div { min-width: 0; }
 .heatmap { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; }
-.heatmap > div { aspect-ratio: 1; border-radius: 2px; background: var(--track); }
+.heatmap > div { aspect-ratio: 1; border-radius: 2px; background: var(--hairline); }
 
 /* Controls */
 button {
@@ -225,11 +231,11 @@ button {
 	border: 1px solid var(--line); background: var(--surface); color: var(--fg);
 	justify-self: start; transition: border-color .15s ease, color .15s ease;
 }
-button:hover { border-color: var(--accent-text); color: var(--accent-text); }
+button:hover:not(:disabled) { border-color: var(--accent-text); color: var(--accent-text); }
 button:disabled { opacity: .45; cursor: default; }
 .button-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .import-label {
-	font-size: 12px; font-weight: 550; padding: 5px 11px; border-radius: 999px;
+	font-size: 11.5px; font-weight: 550; padding: 5px 10px; border-radius: 999px;
 	border: 1px solid var(--line); background: var(--surface); cursor: pointer;
 }
 .import-label:hover { border-color: var(--accent-text); color: var(--accent-text); }
@@ -281,7 +287,7 @@ button:disabled { opacity: .45; cursor: default; }
 }
 .num-label input, .num-label select { width: 100%; }
 /* Thresholds do nothing while alerts are off: say so visually. */
-#alert-thresholds:disabled { opacity: .45; cursor: not-allowed; }
+#alert-thresholds:disabled { cursor: not-allowed; }
 #thresholds-label:has(input:disabled) { opacity: .65; }
 select, input[type="number"], input[type="text"] {
 	font: inherit; font-size: 13px; color: var(--fg);
@@ -302,5 +308,5 @@ select { width: 100%; }
 	button, select, input { border: 1px solid ButtonText; }
 }
 @media (prefers-contrast: more) {
-	:root { --muted: var(--fg); --faint: var(--fg); --line: var(--fg); }
+	:root { --muted: var(--fg); --faint: var(--fg); --line: var(--fg); --hairline: var(--fg); }
 }

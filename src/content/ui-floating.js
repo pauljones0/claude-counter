@@ -26,10 +26,14 @@
 			const style = document.createElement('style');
 			style.textContent = [
 				':host{position:fixed;right:12px;bottom:12px;z-index:2147483000}',
-				'.pill{font:12px/1.4 system-ui,sans-serif;background:rgba(20,20,19,.92);color:#faf9f5;',
-				'border:1px solid rgba(250,249,245,.14);border-radius:999px;padding:7px 14px;font-variant-numeric:tabular-nums;',
-				'box-shadow:0 8px 28px rgba(0,0,0,.28);cursor:pointer;white-space:nowrap}',
-				'.pill:hover{border-color:rgba(250,249,245,.6)}'
+				'.pill{font:12px/1.4 system-ui,sans-serif;background:#fff;color:#201f1c;',
+				'border:1px solid #ddd6c4;border-radius:999px;padding:7px 14px;font-variant-numeric:tabular-nums;',
+				'box-shadow:0 6px 20px rgba(0,0,0,.14);cursor:pointer;white-space:nowrap}',
+				'.pill:hover{border-color:#a34a2c}',
+				'.pill:focus-visible{outline:2px solid #a34a2c;outline-offset:2px}',
+				':host([data-theme="dark"]) .pill{background:#262521;color:#f3f0e8;border-color:#5a564a;box-shadow:0 6px 20px rgba(0,0,0,.4)}',
+				':host([data-theme="dark"]) .pill:hover{border-color:#e08a6d}',
+				':host([data-theme="dark"]) .pill:focus-visible{outline-color:#e08a6d}'
 			].join('');
 			textEl = document.createElement('button');
 			textEl.type = 'button';
@@ -52,6 +56,10 @@
 			},
 			update(text) {
 				if (host && host.style.display !== 'none' && text) textEl.textContent = text;
+			},
+			/** Follow claude.ai's theme, not the OS one. */
+			setDark(isDark) {
+				if (host) host.setAttribute('data-theme', isDark ? 'dark' : 'light');
 			},
 			hide() {
 				if (host) host.style.display = 'none';
