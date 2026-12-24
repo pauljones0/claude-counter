@@ -94,6 +94,18 @@
 		return out;
 	}
 
+	/** True median: averages the middle pair on even-sized samples. */
+	function medianOf(values) {
+		if (!values.length) return null;
+		const s = [...values].sort((a, b) => a - b);
+		const mid = s.length >> 1;
+		return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+	}
+
+	// Below 2% of a window (6 min of 5h, ~3.4h of 7d) one message sets
+	// the whole average rate, so extrapolating it is a guess.
+	const MIN_PROJECTION_FRACTION = 0.02;
+
 	function windowPct(w) {
 		return w && typeof w.utilization === 'number' && Number.isFinite(w.utilization)
 			? Math.max(0, Math.min(100, w.utilization))
@@ -474,20 +486,22 @@
 	 * clock? expectedPct is where even usage would be by now;
 	 * timeOverMs expresses the gap as time ("1d 5h over pace" on the
 	 * weekly window). projectedPct extrapolates the average burn rate
-	 * to reset; etaToLimitMs is when 100% arrives at that rate.
+	 * to reset; etaToLimitMs is when 100% arrives at that rate. Both
+	 * stay null until enough of the window has elapsed to have a rate.
 	 */
 	function paceForWindow(w, nowMs = Date.now()) {
 		const pct = windowPct(w);
 		if (pct === null) return null;
 		const resetMs = parseResetMs(w.resets_at);
 		const totalMs = (typeof w.window_hours === 'number' && w.window_hours > 0 ? w.window_hours : 5) * 3600 * 1000;
-		if (!resetMs) return { pct, expectedPct: null, deltaPct: null, status: 'unknown' };
+		// Unknown reset, or a snapshot of a window that already ended.
+		if (!resetMs || resetMs <= nowMs) return { pct, expectedPct: null, deltaPct: null, status: 'unknown' };
 		const startMs = resetMs - totalMs;
 		const elapsedMs = Math.max(0, Math.min(totalMs, nowMs - startMs));
 		const remainingMs = Math.max(0, resetMs - nowMs);
 		const expectedPct = totalMs > 0 ? (elapsedMs / totalMs) * 100 : null;
 		const deltaPct = expectedPct === null ? null : pct - expectedPct;
-		const ratePerHour = elapsedMs > 60 * 1000 ? pct / (elapsedMs / 3600000) : null;
+		const ratePerHour = elapsedMs >= totalMs * MIN_PROJECTION_FRACTION ? pct / (elapsedMs / 3600000) : null;
 		const projectedPct = ratePerHour === null ? null
 			: Math.min(999, pct + ratePerHour * (remainingMs / 3600000));
 		const etaToLimitMs = pct >= 100 ? nowMs
@@ -761,9 +775,7 @@
 			if (jump > 0.05 && jump < 50 && pts[i].t - pts[i - 1].t < 6 * 3600 * 1000) jumps.push(jump);
 		}
 		if (jumps.length < 3) return null;
-		const sorted = [...jumps].sort((a, b) => a - b);
-		const median = sorted[Math.floor(sorted.length / 2)];
-		if (!median || median <= 0) return null;
+		const median = medianOf(jumps);
 		return Math.max(0, Math.floor((100 - pct) / median));
 	}
 
@@ -786,9 +798,8 @@
 		}
 		if (jumps.length < 3) return null;
 		const sorted = [...jumps].sort((a, b) => a - b);
-		const median = sorted[Math.floor(sorted.length / 2)];
+		const median = medianOf(jumps);
 		const p90 = sorted[Math.min(sorted.length - 1, Math.floor(0.9 * sorted.length))];
-		if (!median || median <= 0) return null;
 		const left = 100 - pct;
 		return {
 			low: Math.max(0, Math.floor(left / p90)),
@@ -894,6 +905,8 @@
 		DEFAULT_SETTINGS,
 		SPONSORED,
 		normalizeSettings,
+		medianOf,
+		MIN_PROJECTION_FRACTION,
 		bindingUsage,
 		bindingBucket,
 		bindingCallout,

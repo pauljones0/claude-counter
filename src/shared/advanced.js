@@ -18,8 +18,9 @@
 	'use strict';
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 	const base = CC.shared || {};
-	base.core.assertDeps('advanced.js', ['normalizeSettings', 'parseUsageBuckets']);
-	const { num, clamp100, median, quantile } = base.core;
+	base.core.assertDeps('advanced.js', ['normalizeSettings', 'medianOf', 'parseUsageBuckets']);
+	const { num, clamp100, quantile } = base.core;
+	const median = base.medianOf;
 
 	// ---------- 6. Provenance tags ----------
 	const PROVENANCE = Object.freeze({
@@ -273,7 +274,8 @@
 		const out = [];
 		for (let i = 1; i < pts.length; i++) {
 			const weighted = num(pts[i].weightedTokens);
-			if (!(weighted > 0)) continue;
+			// Over a long gap the jump is not this one message's cost.
+			if (!(weighted > 0) || pts[i].t - pts[i - 1].t >= 6 * 3600000) continue;
 			const dSession = num(pts[i].session) !== null && num(pts[i - 1].session) !== null ? pts[i].session - pts[i - 1].session : null;
 			const dWeekly = num(pts[i].weekly) !== null && num(pts[i - 1].weekly) !== null ? pts[i].weekly - pts[i - 1].weekly : null;
 			if (dSession > 0.05 && dSession < 50) out.push({ t: pts[i].t, window: 'session', weightedTokens: weighted, actualPct: dSession, model: pts[i].model || null });
@@ -298,25 +300,40 @@
 			const spread = implied.length >= 3 ? (quantile(implied, 0.75) - quantile(implied, 0.25)) / med : null;
 			return {
 				limitTokens: Math.round(med), samples: implied.length,
-				confidence: implied.length >= 30 ? 'high' : implied.length >= 8 ? 'medium' : 'low',
+				// Many samples that disagree are not a confident estimate.
+				confidence: implied.length < 8 || spread > 1 ? 'low' : implied.length < 30 || spread > 0.5 ? 'medium' : 'high',
 				spread
 			};
 		};
 		return { session: forWindow('session'), weekly: forWindow('weekly') };
 	}
-	/** Median forecast error factor: 1.68x early shrinking toward ~1.08x. */
-	function forecastAccuracy(observations) {
-		const obs = normalizeObservations(observations).filter((o) => num(o.predictedPct) > 0.01);
-		if (!obs.length) return { samples: 0, medianErrorFactor: null, uncertaintyFactor: 1.68, label: 'no forecast history yet (estimated)' };
-		const factors = obs.map((o) => Math.max(o.predictedPct, o.actualPct) / Math.min(o.predictedPct, o.actualPct));
-		const med = median(factors);
-		// Uncertainty for the next forecast: observed error, floored, and
-		// shrinking with samples toward the observed median.
-		const shrink = Math.min(1, obs.length / 100);
-		const uncertainty = Math.max(1.08, Math.min(1.68, med * (1 - shrink * 0.3)));
+	const MIN_LEARNED_SAMPLES = 3;
+	const PRIOR_UNCERTAINTY = 1.68; // assumed 80% error factor before any history
+	const PRIOR_WEIGHT = 5; // ...worth this many observations
+	/**
+	 * Past forecast error as a multiplicative factor (2 = off by 2x
+	 * either way). uncertaintyFactor is the 80th percentile of those
+	 * errors, at the split-conformal rank ceil(0.8(n+1)), blended in log
+	 * space with a wide prior that fades as history grows. It is never
+	 * below the median error and is not capped at the prior: bad
+	 * forecasts must widen the band. biasFactor > 1 means actual cost
+	 * runs above forecast. Pass a window to score only its forecasts.
+	 */
+	function forecastAccuracy(observations, window = null) {
+		const obs = normalizeObservations(observations)
+			.filter((o) => num(o.predictedPct) > 0.01 && (!window || o.window === window));
+		const n = obs.length;
+		if (!n) return { samples: 0, medianErrorFactor: null, biasFactor: null, uncertaintyFactor: PRIOR_UNCERTAINTY, label: 'no forecast history yet (estimated)' };
+		const logs = obs.map((o) => Math.log(o.actualPct / o.predictedPct));
+		const errors = logs.map(Math.abs).sort((a, b) => a - b);
+		const medLog = median(errors);
+		const q80 = errors[Math.min(n, Math.ceil(0.8 * (n + 1))) - 1];
+		const blended = (n * q80 + PRIOR_WEIGHT * Math.log(PRIOR_UNCERTAINTY)) / (n + PRIOR_WEIGHT);
+		const med = Math.exp(medLog);
 		return {
-			samples: obs.length, medianErrorFactor: med, uncertaintyFactor: uncertainty,
-			label: `forecasts off by ~${med.toFixed(2)}× median over ${obs.length} messages (local history)`
+			samples: n, medianErrorFactor: med, biasFactor: Math.exp(median(logs)),
+			uncertaintyFactor: Math.max(1.08, Math.exp(Math.max(medLog, blended))),
+			label: `forecasts off by ~${med.toFixed(2)}× median over ${n} readings (local history)`
 		};
 	}
 	function recordForecastObservation(raw, observation) {
@@ -342,7 +359,7 @@
 		if (pct === null || !resetMs || resetMs <= nowMs) return null;
 		const daysLeft = (resetMs - nowMs) / 86400000;
 		const remaining = Math.max(0, 100 - pct);
-		const perDay = remaining / daysLeft;
+		const perDay = remaining / Math.max(1, daysLeft); // last day: what is left, not a daily rate
 		return {
 			remainingPct: remaining, daysLeft, perDayPct: perDay,
 			label: `weekly budget ≈${perDay.toFixed(1)}%/day for ${daysLeft.toFixed(1)} days to finish at cap (modelled)`
@@ -393,8 +410,8 @@
 	 * weight, context re-read discounted when cache is warm, expected
 	 * reply at ~5x input weight scaled by effort, peak multiplier on
 	 * top. Converted to % via learned limit sizes when available;
-	 * otherwise via median observed jump scaling. 80% range from
-	 * forecast-accuracy uncertainty.
+	 * otherwise via median observed jump scaling. Nominal 80% range
+	 * from that window's own past forecast errors.
 	 */
 	function preSendForecast({
 		draftTokens = 0, draftChars = null, attachmentTokens = 0, attachments = null,
@@ -417,11 +434,10 @@
 		);
 		const learned = learnedLimitSizes(observations, history);
 		const accuracy = forecastAccuracy(observations);
-		const uncertainty = accuracy.uncertaintyFactor;
 		const pctFor = (window, usageWindow) => {
 			const current = num(usageWindow?.utilization);
 			let pct = null, basis = null;
-			if (learned[window]?.limitTokens) {
+			if (learned[window]?.samples >= MIN_LEARNED_SAMPLES) {
 				pct = (weightedTokens / learned[window].limitTokens) * 100;
 				basis = `learned limit ~${learned[window].limitTokens.toLocaleString()} weighted tokens (${learned[window].samples} samples)`;
 			} else if (base.messagesLeftV2 && window === 'session') {
@@ -434,6 +450,8 @@
 				}
 			}
 			if (pct === null) return null;
+			// Session and weekly errors differ; never pool their bands.
+			const uncertainty = forecastAccuracy(observations, window).uncertaintyFactor;
 			const low = pct / uncertainty, high = pct * uncertainty;
 			return {
 				window, pct, low, high, basis,
