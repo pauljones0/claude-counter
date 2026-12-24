@@ -23,6 +23,9 @@
 
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 
+	/** Drafts below this size get no in-page preview (noise). */
+	const DRAFT_PREVIEW_MIN_TOKENS = 200;
+
 	/**
 	 * Format a duration in seconds as "M:SS".
 	 * @param {number} totalSeconds
@@ -118,6 +121,7 @@
 			this.lengthTooltip = null;
 			this.lastCachedUntilMs = null;
 			this.pendingCache = false;
+			this.cachePenaltyText = '';
 
 			this.usageLine = null;
 			this.sessionUsageSpan = null;
@@ -469,7 +473,7 @@
 					this.lastUsage.seven_day?.resets_at, this.settings?.showPace,
 					this.settings?.peakMode, this.settings?.peakStartHour, this.settings?.peakEndHour,
 					this.settings?.workStartHour, this.settings?.workEndHour,
-					(this.lastUsage.buckets || []).map((b) => `${b.key}:${b.pct}`).join(',')].join('|')
+					(this.lastUsage.buckets || []).map((b) => `${b?.key}:${b?.pct}:${b?.resets_at}`).join(',')].join('|')
 				: 'none';
 			if (paceKey === this._paceKey) return;
 			this._paceKey = paceKey;
@@ -478,7 +482,15 @@
 			const pace = CC.shared.paceForecast(this.lastUsage);
 			// Show the binding window's pace: whichever is closer to cap.
 			const binding = CC.shared.bindingUsage(this.lastUsage);
-			const chosen = binding ? (pace[binding.key] || pace.seven_day || pace.five_hour) : null;
+			// A binding model cap is paced on its own numbers; borrowing
+			// the weekly window's verdict could say "On track" beside a
+			// cap that is about to run out.
+			const bucket = CC.shared.bindingBucket ? CC.shared.bindingBucket(this.lastUsage) : null;
+			const bucketPace = bucket ? CC.shared.paceForWindow({
+				utilization: bucket.pct, resets_at: bucket.resets_at,
+				window_hours: bucket.window_hours || (bucket.window === 'session' ? 5 : 168)
+			}) : null;
+			const chosen = bucketPace || (binding ? (pace[binding.key] || pace.seven_day || pace.five_hour) : null);
 			// Plain verdict + shape; precise gap in the tooltip.
 			const verdict = chosen && CC.shared.paceVerdict ? CC.shared.paceVerdict(chosen) : null;
 			const bits = verdict ? [`${verdict.shape} ${verdict.label}`] : [];
@@ -510,10 +522,17 @@
 			if (!this.preSendSpan) return;
 			const warn = forecast && ((forecast.session && forecast.session.fits === false) ||
 				(forecast.weekly && forecast.weekly.fits === false));
-			// Silent unless the draft won't fit; full forecast in popup.
-			const show = warn && (!this.settings || this.settings.showPreSendForecast !== false);
-			this.preSendSpan.textContent = show ? forecast.label : '';
-			this.preSendSpan.title = show ? 'Pre-send forecast (estimated).' : '';
+			// Full forecast when the draft won't fit; otherwise a quiet
+			// size preview for drafts big enough to matter. Short
+			// messages stay silent. Full forecast is in the tooltip.
+			const size = forecast ? (forecast.draftTokens || 0) + (forecast.attachmentTokens || 0) : 0;
+			const show = !!forecast && (warn || size >= DRAFT_PREVIEW_MIN_TOKENS)
+				&& (!this.settings || this.settings.showPreSendForecast !== false);
+			const cost = forecast?.session || forecast?.weekly;
+			const preview = `draft ~${size.toLocaleString()} tokens`
+				+ (cost ? ` \u00b7 ~${cost.pct.toFixed(1)}% of ${cost.window}` : '');
+			this.preSendSpan.textContent = !show ? '' : warn ? forecast.label : preview;
+			this.preSendSpan.title = !show ? '' : warn ? 'Pre-send forecast (estimated).' : forecast.label;
 			this.preSendSpan.classList.toggle('cc-hidden', !show);
 			this.preSendSpan.classList.toggle('cc-pace--risk', !!warn);
 		}
@@ -640,6 +659,7 @@
 
 			// Cache timer
 			const now = Date.now();
+			this.cachePenaltyText = metrics.cache?.penaltyUsd >= 0.05 ? ` (cold ≈$${metrics.cache.penaltyUsd.toFixed(2)} more)` : '';
 			if (typeof cachedUntil === 'number' && cachedUntil > now) {
 				this.lastCachedUntilMs = cachedUntil;
 				const secondsLeft = Math.max(0, Math.ceil((cachedUntil - now) / 1000));
@@ -649,15 +669,24 @@
 					textContent: formatSeconds(secondsLeft)
 				});
 				this.cacheTimeSpan.style.color = boldColor;
-				const penalty = metrics.cache?.penaltyUsd >= 0.05 ? ` (cold ≈$${metrics.cache.penaltyUsd.toFixed(2)} more)` : '';
-				this.cachedDisplay.replaceChildren(document.createTextNode('cached for\u00A0'), this.cacheTimeSpan, document.createTextNode(penalty));
+				this.cachedDisplay.replaceChildren(document.createTextNode('cached for\u00A0'), this.cacheTimeSpan, document.createTextNode(this.cachePenaltyText));
 			} else {
-				this.lastCachedUntilMs = null;
-				this.cacheTimeSpan = null;
-				this.cachedDisplay.textContent = '';
+				this._showCacheExpired(typeof cachedUntil === 'number');
 			}
 
 			this._renderHeader();
+		}
+
+		/**
+		 * Countdown over. Say so only where a cold re-read costs
+		 * something noticeable; small chats just lose the timer.
+		 */
+		_showCacheExpired(hadCache = true) {
+			this.lastCachedUntilMs = null;
+			this.cacheTimeSpan = null;
+			this.pendingCache = false;
+			this.cachedDisplay.textContent = hadCache && this.cachePenaltyText
+				? `cache expired${this.cachePenaltyText}` : '';
 		}
 
 		_renderHeader() {
@@ -810,10 +839,7 @@
 					this.cacheTimeSpan.textContent = formatSeconds(secondsLeft);
 				}
 			} else if (this.lastCachedUntilMs && this.lastCachedUntilMs <= now) {
-				this.lastCachedUntilMs = null;
-				this.cacheTimeSpan = null;
-				this.pendingCache = false;
-				this.cachedDisplay.textContent = '';
+				this._showCacheExpired();
 				this._renderHeader();
 			}
 

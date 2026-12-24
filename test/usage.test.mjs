@@ -206,7 +206,7 @@ test('history append throttles, caps, and exports CSV/JSON', () => {
 	assert.equal(shared.appendHistory(h, usage(null, null), t0 + H).length, 3);
 	assert.deepEqual(shared.normalizeHistory([{ t: 'x' }, null, { t: 1 }]), []);
 	const csv = shared.historyToCsv(h);
-	assert.match(csv, /^timestamp_iso,session_pct,weekly_pct\n/);
+	assert.match(csv, /^timestamp_iso,session_pct,weekly_pct,model,context_tokens,cache_warm,effort\n/);
 	assert.match(csv, /25\.00,8\.00/);
 	const json = JSON.parse(shared.historyToJson(h));
 	assert.equal(json.points.length, 3);

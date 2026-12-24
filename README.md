@@ -103,7 +103,8 @@ Firefox window and click **Add**.
   disclosed here, in the store listing, and in the changelog before
   that build ships.
 - **Companions:** `companion/` has a local MCP server and a statusline
-  command that read a snapshot you export from the popup. See
+  command that read a snapshot you export from the popup. The
+  statusline also works live in Claude Code, with no export. See
   [companion/README.md](./companion/README.md).
 
 Deliberately not included: webhook delivery, cross-device sync, and

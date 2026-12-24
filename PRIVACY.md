@@ -54,4 +54,5 @@ in the composer only to estimate its token cost while you type; the
 draft itself is never stored or sent anywhere, only the resulting
 forecast numbers. Snapshot/digest exports are local file downloads you
 trigger. The MCP/statusline companions read only a snapshot file you
-export; they make no network requests.
+export, or the JSON Claude Code pipes to its statusline command; they
+make no network requests.

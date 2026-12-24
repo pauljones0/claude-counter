@@ -6,6 +6,25 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added (power-user gaps)
+- Claude Code statusline: `companion/statusline.mjs -` reads the live
+  limits and context Claude Code pipes in, with reset countdowns.
+- Quiet in-page size preview for drafts of about 200 tokens or more;
+  the full warning still appears only when a draft may not fit.
+- "cache expired" replaces the finished countdown when a cold re-read
+  would cost noticeably more.
+- History CSV/JSON include model, context size, cache state, and
+  effort; JSON re-imports them. Account, chat, and project identifiers
+  are left out.
+
+### Fixed (power-user gaps)
+- Companions no longer show an old percentage for a window that has
+  reset since the export, or crash on malformed buckets.
+- "Export numbers (JSON)" moved to Share & backup, so it no longer
+  disappears when the breakdown is empty or turned off.
+- When a model cap runs out first, the in-page pace verdict uses that
+  cap's own pace instead of the weekly window's.
+
 ### Changed (quality swarm)
 - Popup, settings, welcome, in-page labels, and notifications now
   have German/French/Spanish/Portuguese/Japanese strings, not just

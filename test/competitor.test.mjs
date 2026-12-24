@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import * as lib from '../companion/lib.mjs';
 
 const require = createRequire(import.meta.url);
 require('../src/shared/core.js');
@@ -340,4 +343,168 @@ test('welcome: checklist steps are storage-aware, alerts opt-in noted', () => {
 	assert.match(js, /ccSnapshot/);
 	assert.match(js, /ccSettings/);
 	assert.doesNotMatch(js, /storage\.local\.set/); // read-only
+});
+
+// ---------- Companions: live Claude Code input + honest stale windows ----------
+const iso = (ms) => new Date(ms).toISOString();
+const runStatusline = (args, input, env = {}) => execFileSync(process.execPath,
+	[fileURLToPath(new URL('../companion/statusline.mjs', import.meta.url)), ...args],
+	{ input, encoding: 'utf8', env: { ...process.env, CC_SNAPSHOT_FILE: '/nonexistent/snapshot.json', ...env } }).trim();
+
+test('companion: a window that reset since the export never shows its old %', () => {
+	const snapshot = {
+		exported_at: iso(now - 10 * 60000),
+		usage: {
+			five_hour: { utilization: 96, resets_at: iso(now - 60000) },
+			seven_day: { utilization: 41, resets_at: iso(now + 26 * 3600000) },
+			buckets: [null, { key: 'seven_day_opus', label: 'Opus', pct: 60, resets_at: iso(now + 26 * 3600000) }]
+		}
+	};
+	assert.equal(lib.statuslineText(snapshot), 'Claude session reset · weekly 41% · Opus 60%');
+	assert.equal(s.statuslineText(snapshot), lib.statuslineText(snapshot));
+	assert.equal(lib.statuslineText(snapshot, { nowMs: now, resets: true }),
+		'Claude session reset · weekly 41% (1d 2h) · Opus 60% (1d 2h)');
+	const summary = lib.usageSummary(snapshot, now);
+	assert.equal(summary.session_5h.pct, null);
+	assert.equal(summary.session_5h.reset_since_export, true);
+	assert.equal(summary.weekly_7d.pct, 41);
+	assert.equal(summary.weekly_7d.resets_in, '1d 2h');
+	assert.equal(summary.binding.label, 'Opus'); // not the expired session
+	assert.equal(summary.buckets.length, 1);
+	assert.equal(summary.export_age_minutes, 10);
+});
+
+test('companion: Claude Code stdin is live; falls back to the export', () => {
+	const sec = Math.floor(Date.now() / 1000);
+	const input = {
+		model: { id: 'claude-opus-5-6', display_name: 'Opus' },
+		context_window: { used_percentage: 8, context_window_size: 200000 },
+		rate_limits: {
+			five_hour: { used_percentage: 23.5, resets_at: sec + 2 * 3600 + 290 },
+			seven_day: { used_percentage: 41.2, resets_at: sec + 76 * 3600 + 290 }
+		}
+	};
+	assert.equal(runStatusline(['-'], JSON.stringify(input)),
+		'Claude session 24% (2h 5m) · weekly 41% (3d 4h) · context 8%');
+	// One window absent; null context early in a session.
+	const partial = lib.fromClaudeCode({ context_window: { used_percentage: null },
+		rate_limits: { seven_day: { used_percentage: 10, resets_at: 'junk' } } });
+	assert.equal(lib.claudeCodeStatusline(partial), 'Claude weekly 10%');
+	// Before the first response there are no limits.
+	assert.equal(runStatusline(['-'], JSON.stringify({ context_window: { used_percentage: 3 } })), 'Claude context 3%');
+	const early = lib.fromClaudeCode({ context_window: { used_percentage: 3 } });
+	assert.equal(lib.claudeCodeStatusline(early, { usage: { five_hour: { utilization: 50 } } }), 'Claude session 50% · context 3%');
+	// A piped snapshot is still a snapshot; junk is harmless.
+	assert.equal(lib.fromClaudeCode({ usage: { five_hour: { utilization: 1 } } }), null);
+	assert.equal(runStatusline(['-'], JSON.stringify({ usage: { five_hour: { utilization: 73 } } })), 'Claude session 73%');
+	assert.equal(runStatusline(['-'], 'not json'), 'Claude usage unknown');
+	assert.equal(runStatusline([], ''), 'Claude usage unknown');
+});
+
+// ---------- History export ----------
+test('history exports keep model/context, drop identifiers, defuse formulas', () => {
+	const history = [{
+		t: now - 3600000, session: 10, weekly: 5, model: 'claude-opus-4', contextTokens: 50000,
+		weightedTokens: 9000, cacheWarm: true, effort: 'high', creditsBalance: 12.5,
+		accountId: 'org-secret', conversationId: 'chat-secret', project: 'proj-secret'
+	}, { t: now, session: 20, weekly: 6, model: '=HYPERLINK("x","y")' }];
+	const csv = s.historyToCsv(history).trim().split('\n');
+	assert.match(csv[1], /,10\.00,5\.00,claude-opus-4,50000,true,high$/);
+	assert.ok(csv[2].endsWith(`"'=HYPERLINK(""x"",""y"")",,,`));
+	const json = s.historyToJson(history);
+	assert.doesNotMatch(json + csv.join(), /secret/);
+	const [back] = s.parseHistoryImport(json);
+	assert.deepEqual({ ...back }, {
+		t: now - 3600000, session: 10, weekly: 5, model: 'claude-opus-4', creditsBalance: 12.5,
+		contextTokens: 50000, weightedTokens: 9000, cacheWarm: true, effort: 'high'
+	});
+});
+
+test('popup: companion export is reachable without attribution data', () => {
+	const html = read('src/popup/popup.html');
+	const at = html.indexOf('id="export-snapshot"');
+	assert.ok(at > html.indexOf('id="share-section"') && at < html.indexOf('id="export-backup"'));
+	assert.equal(html.split('id="export-snapshot"').length, 2);
+});
+
+// ---------- In-page UI (ui.js in a vm with a tiny element shim) ----------
+function makeUi() {
+	class Node {
+		constructor(text = '') { this.kids = []; this.text = text; this.classes = new Set(); this.attrs = {};
+			this.style = { setProperty() {} }; this.dataset = {}; this.tabIndex = -1;
+			this.classList = {
+				add: (c) => this.classes.add(c), remove: (c) => this.classes.delete(c),
+				contains: (c) => this.classes.has(c),
+				toggle: (c, on) => (on ? this.classes.add(c) : this.classes.delete(c))
+			}; }
+		get textContent() { return this.text + this.kids.map((k) => k.textContent).join(''); }
+		set textContent(v) { this.text = String(v); this.kids = []; }
+		set className(v) { this.classes = new Set(v.split(/\s+/)); }
+		appendChild(k) { this.kids.push(k); return k; }
+		replaceChildren(...k) { this.text = ''; this.kids = k; }
+		setAttribute(k, v) { this.attrs[k] = v; }
+		hasAttribute(k) { return k in this.attrs; }
+		addEventListener() {}
+	}
+	const context = vm.createContext({
+		console, setTimeout, clearTimeout, URL, Intl, Math, JSON, Date, navigator: { language: 'en-US' },
+		document: { documentElement: new Node(), body: new Node(), contains: () => true,
+			createElement: () => new Node(), createTextNode: (t) => new Node(t) }
+	});
+	context.window = context;
+	for (const f of ['shared/core.js', 'shared/usage.js', 'shared/i18n.js', 'shared/analytics.js',
+		'shared/advanced.js', 'shared/reliability.js', 'content/constants.js', 'content/ui.js']) {
+		vm.runInContext(read(`src/${f}`), context);
+	}
+	const ui = new context.ClaudeCounter.ui.CounterUI();
+	ui.initialize();
+	return ui;
+}
+
+test('in-page: cache countdown ends in "cache expired" only when it costs', () => {
+	const ui = makeUi();
+	const metrics = (cachedUntil, penaltyUsd) => ({ planningTokens: 90000, cachedUntil, cache: { penaltyUsd } });
+	ui.setConversationMetrics(metrics(Date.now() + 60000, 0.5));
+	assert.match(ui.cachedDisplay.textContent, /^cached for\u00a01:00 \(cold ≈\$0\.50 more\)$/);
+	ui.lastCachedUntilMs = Date.now() - 1;
+	ui.tick();
+	assert.equal(ui.cachedDisplay.textContent, 'cache expired (cold ≈$0.50 more)');
+	assert.match(ui.headerContainer.textContent, /cache expired/);
+	ui.setConversationMetrics(metrics(Date.now() - 1000, 0.01));
+	assert.equal(ui.cachedDisplay.textContent, '');
+	ui.setConversationMetrics(metrics(null, 0.5));
+	assert.equal(ui.cachedDisplay.textContent, '');
+});
+
+test('in-page: draft preview is quiet, small drafts silent, misfit warns', () => {
+	const ui = makeUi();
+	const draft = (draftTokens, fits = true) => ({ draftTokens, attachmentTokens: 0, label: 'FULL',
+		session: { window: 'session', pct: 2.34, fits } });
+	const hidden = () => ui.preSendSpan.classList.contains('cc-hidden');
+	const risk = () => ui.preSendSpan.classList.contains('cc-pace--risk');
+	ui.setPreSend(draft(50));
+	assert.ok(hidden());
+	ui.setPreSend(draft(1240));
+	assert.equal(ui.preSendSpan.textContent, 'draft ~1,240 tokens · ~2.3% of session');
+	assert.equal(ui.preSendSpan.title, 'FULL');
+	assert.ok(!hidden() && !risk());
+	ui.setPreSend(draft(50, false));
+	assert.equal(ui.preSendSpan.textContent, 'FULL');
+	assert.ok(!hidden() && risk());
+	ui.applySettings({ showPreSendForecast: false });
+	assert.ok(hidden());
+	ui.setPreSend(null);
+	assert.ok(hidden());
+});
+
+test('in-page: a binding model cap is paced on its own numbers', () => {
+	const ui = makeUi();
+	const resets = iso(Date.now() + 84 * 3600000); // halfway through the week
+	ui.setUsage({
+		five_hour: { utilization: 5, resets_at: iso(Date.now() + 3600000), window_hours: 5 },
+		seven_day: { utilization: 20, resets_at: resets, window_hours: 168 },
+		buckets: [{ key: 'seven_day_opus', label: 'Opus', pct: 88, resets_at: resets, window_hours: 168 }]
+	}, Date.now());
+	assert.match(ui.bucketSpan.textContent, /Opus 12% left · runs out first/);
+	assert.match(ui.paceSpan.textContent, /Burning too fast/); // weekly alone is on track
 });
