@@ -2,32 +2,40 @@ See how much Claude you have left, without leaving the chat.
 
 Claude Counter is an independent browser extension for claude.ai. It is not affiliated with Anthropic.
 
-The toolbar popup leads with roughly how many messages you have left, then quiet session (5-hour) and weekly (7-day) bars showing percent left and when each limit resets. If a per-model cap runs out first, it gets its own bar. On claude.ai the same numbers sit under the message box, with an approximate token count and a cache timer.
+The toolbar popup leads with roughly how many messages you have left, then quiet session (5-hour) and weekly (7-day) bars showing percent left and when each limit resets. If a per-model cap runs out first, it gets its own bar. On claude.ai the same limits sit under the message box, with an approximate token count and a cache timer.
 
-## What you get
+**What you get**
 
 - Messages-left estimate from your own recent usage (labelled as an estimate)
 - Session and weekly bars with reset times
-- Per-model caps when Claude reports them
+- Per-model caps when they are reported for your account
+- Toolbar badge with the lowest percent left, and an Alt+Shift+C shortcut
 - Approximate token count and cache countdown in the chat
+- Size estimate for long drafts before you send them
 - Optional alerts (off until you turn them on)
-- Local history, export, and backup
+- Local history, backup, and CSV/JSON export
+- Save the open chat as a Markdown file
+- Light and dark themes
 - English, German, French, Spanish, Portuguese, and Japanese
 
-## How the numbers work
+**How the numbers work**
 
-Usage bars use the percentages claude.ai already sends your browser. Token counts use a packaged general-purpose tokenizer, not Anthropic's, and are marked as approximate. Messages-left, pace, and busy-hours notes are local estimates. They can be wrong when chats are long, attachments are large, or the model changes.
+Usage bars use the percentages claude.ai already sends your browser. Some accounts, such as free plans, may report no limits; the popup then says so instead of showing zeros. Token counts use a packaged general-purpose tokenizer, not Anthropic's, and are marked as approximate. Messages-left, pace, and busy-hours notes are local estimates. They can be wrong when chats are long, attachments are large, or the model changes.
 
-## Privacy
+**Privacy**
 
 - Runs only on https://claude.ai
 - Talks only to claude.ai, using the session you already have
 - No Claude Counter servers, no tracking, no ads network
-- Settings and history stay in the browser (`storage` permission)
+- Settings and history stay in the browser
 - A background page updates the toolbar badge and optional alerts
 - Notifications are optional and requested only if you turn an alert on
 - Open source: https://github.com/pauljones0/claude-counter
 
+**For terminal users**
+
+Optional companion scripts in the source repository show your limits in a statusline or an MCP client. They run locally and are not part of this extension.
+
 Sponsored line: none is active. A disabled slot exists in the code and stays off.
 
-Independent tool, not affiliated with Anthropic.
+Questions or bugs: claudecounter@pauljones0.uk

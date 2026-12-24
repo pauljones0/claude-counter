@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# build.sh — Package Claude Counter for Chrome Web Store (.zip) and Firefox AMO (.xpi)
+# build.sh — Package Claude Counter for Chrome/Edge (.zip) and Firefox AMO (.xpi)
 #
 # Usage:
 #   ./build.sh          Build both Chrome and Firefox packages
 #   ./build.sh chrome   Build Chrome package only
+#   ./build.sh edge     Same as chrome: Edge Add-ons takes the same .zip
 #   ./build.sh firefox  Build Firefox package only
 #
 # Output:
@@ -115,6 +116,13 @@ build_chrome() {
     cp "$f" "$STAGING/$f"
   done
 
+  # Chrome lists pt_BR and pt_PT as supported locales, not plain pt, and
+  # ignores unsupported ones. Ship the one translation under both names.
+  for loc in pt_BR pt_PT; do
+    mkdir -p "$STAGING/_locales/$loc"
+    cp _locales/pt/messages.json "$STAGING/_locales/$loc/messages.json"
+  done
+
   # Use Chrome-specific manifest (no gecko settings)
   cp manifest_chrome.json "$STAGING/manifest.json"
 
@@ -122,6 +130,7 @@ build_chrome() {
   create_archive "$STAGING" "$OUT"
 
   rm -rf "$STAGING"
+  BUILT+=("$OUT")
   echo "  -> $OUT"
 }
 
@@ -146,13 +155,15 @@ build_firefox() {
   create_archive "$STAGING" "$OUT"
 
   rm -rf "$STAGING"
+  BUILT+=("$OUT")
   echo "  -> $OUT"
 }
 
 TARGET="${1:-all}"
+BUILT=() # archives from this run; leftovers in dist/ are never attested
 
 case "$TARGET" in
-  chrome)
+  chrome|edge)
     build_chrome
     ;;
   firefox)
@@ -163,7 +174,7 @@ case "$TARGET" in
     build_firefox
     ;;
   *)
-    echo "Usage: $0 [chrome|firefox|all]"
+    echo "Usage: $0 [chrome|edge|firefox|all]"
     exit 1
     ;;
 esac
@@ -174,7 +185,7 @@ esac
 verify_archive() {
   local archive="$1"
   python3 - "$archive" <<'PY'
-import json, sys, zipfile
+import json, os, sys, zipfile
 archive = sys.argv[1]
 with zipfile.ZipFile(archive) as zf:
     names = set(zf.namelist())
@@ -189,7 +200,7 @@ for cs in manifest.get("content_scripts", []):
 for war in manifest.get("web_accessible_resources", []):
     refs += war.get("resources", [])
 # Beyond manifest refs: locales, welcome page, popup subresources.
-for loc in ["en", "de", "es", "fr", "ja", "pt"]:
+for loc in sorted(os.listdir("_locales")):
     refs.append(f"_locales/{loc}/messages.json")
 refs += ["src/welcome/welcome.html", "src/welcome/welcome.js", "src/welcome/welcome.css"]
 import re
@@ -205,14 +216,12 @@ PY
 
 CHECKSUMS="${DIST_DIR}/SHA256SUMS.txt"
 : > "$CHECKSUMS"
-for archive in "${DIST_DIR}/claude-counter-${VERSION}-chrome.zip" "${DIST_DIR}/claude-counter-${VERSION}-firefox.xpi"; do
-  if [ -f "$archive" ]; then
-    verify_archive "$archive"
-    if command -v sha256sum &>/dev/null; then
-      (cd "$DIST_DIR" && sha256sum "$(basename "$archive")") >> "$CHECKSUMS"
-    else
-      (cd "$DIST_DIR" && shasum -a 256 "$(basename "$archive")") >> "$CHECKSUMS"
-    fi
+for archive in "${BUILT[@]}"; do
+  verify_archive "$archive"
+  if command -v sha256sum &>/dev/null; then
+    (cd "$DIST_DIR" && sha256sum "$(basename "$archive")") >> "$CHECKSUMS"
+  else
+    (cd "$DIST_DIR" && shasum -a 256 "$(basename "$archive")") >> "$CHECKSUMS"
   fi
 done
 echo "  -> $CHECKSUMS"

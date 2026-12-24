@@ -4,6 +4,16 @@ Local-only helpers that read a snapshot exported from the extension, or
 the usage JSON Claude Code pipes to its statusline command.
 No network, no credentials, no Claude account access.
 
+They are not part of the browser package. You need Node.js 20 or newer
+and a copy of this repository; there is nothing to `npm install`:
+
+```bash
+git clone https://github.com/pauljones0/claude-counter.git
+```
+
+They work with exports from the Chrome, Edge, and Firefox extension
+alike.
+
 ## 1. Export a snapshot
 
 (Skip this if you only want the Claude Code statusline below.)
@@ -22,6 +32,29 @@ CC_SNAPSHOT_FILE=/path/snapshot.json node companion/mcp-server.mjs
 ```
 
 Register it with any MCP client as a stdio server running that command.
+In Claude Code:
+
+```bash
+claude mcp add claude-counter -- node /path/to/claude-counter/companion/mcp-server.mjs
+```
+
+Clients configured with JSON usually take this form:
+
+```json
+{
+  "mcpServers": {
+    "claude-counter": {
+      "command": "node",
+      "args": ["/path/to/claude-counter/companion/mcp-server.mjs"],
+      "env": { "CC_SNAPSHOT_FILE": "/path/to/snapshot.json" }
+    }
+  }
+}
+```
+
+Use absolute paths; `~` is not expanded inside JSON. `env` is only
+needed when the snapshot is not at the default path.
+
 Tools:
 
 - `get_usage` — session/weekly percentages, per-model buckets, credits,
