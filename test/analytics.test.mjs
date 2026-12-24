@@ -54,11 +54,78 @@ test('composition, turns-to-full, compaction, tier', () => {
 
 test('cache economics + api-equivalent cost', () => {
 	const cache = s.cacheEconomics({ contextTokens: 150000, model: 'opus', cachedUntilMs: now + 30000, nowMs: now });
-	assert.ok(cache.penaltyUsd > 2 && cache.warn);
+	assert.ok(Math.abs(cache.penaltyUsd - 0.72) < 1e-9 && cache.warn); // 150k x $4/M x (1.25 - 0.05)
 	assert.ok(cache.coldUsd > cache.warmUsd * 10);
 	const cost = s.apiEquivalentCost({ inputTokens: 100000, outputTokens: 10000, model: 'sonnet' });
 	assert.ok(cost.usd > 0 && /not billed/.test(cost.label));
-	assert.ok(s.apiEquivalentCost({ inputTokens: 300000, model: 'sonnet' }).longContextTier);
+	// 1M context is billed at the standard rate; only Haiku 5.5 is tiered.
+	const long = s.apiEquivalentCost({ inputTokens: 300000, model: 'sonnet' });
+	assert.ok(!long.longContextTier && Math.abs(long.usd - 0.6) < 1e-9);
+	const haiku = (inputTokens) => s.apiEquivalentCost({ inputTokens, model: 'claude-haiku-5-5' });
+	assert.ok(Math.abs(haiku(100000).usd - 0.01) < 1e-9 && !haiku(100000).longContextTier);
+	assert.ok(Math.abs(haiku(200000).usd - 0.1) < 1e-9 && haiku(200000).longContextTier);
+});
+
+test('pricing resolves the model version, flags unknown models', () => {
+	const rate = (m) => { const p = s.pricingFor(m); return [p.input, p.output, Math.round(p.cacheRead * 1000) / 1000]; };
+	assert.deepEqual(rate('claude-opus-5-6'), [4, 20, 0.2]);
+	assert.deepEqual(rate('claude-opus-5'), [5, 25, 0.5]);
+	assert.deepEqual(rate('claude-opus-4-5-20251101'), [5, 25, 0.5]);
+	assert.deepEqual(rate('claude-opus-4-1-20250805'), [15, 75, 1.5]);
+	assert.deepEqual(rate('claude-opus-4-20250514'), [15, 75, 1.5]);
+	assert.deepEqual(rate('claude-sonnet-5'), [2, 10, 0.2]);
+	assert.deepEqual(rate('claude-3-5-sonnet-20241022'), [3, 15, 0.3]);
+	assert.deepEqual(rate('claude-sonnet-4-6[1m]'), [3, 15, 0.3]);
+	assert.deepEqual(rate('claude-haiku-4-5'), [1, 5, 0.1]);
+	assert.deepEqual(rate('claude-fable-5-2'), [8, 40, 0.2]);
+	assert.deepEqual(rate('claude-fable-5-1'), [10, 50, 0.25]);
+	assert.match(s.apiEquivalentCost({ inputTokens: 1000 }).label, /model unknown/);
+	assert.match(s.cacheEconomics({ contextTokens: 1000 }).label, /model unknown/);
+});
+
+test('session forecast: time-weighted rate, coherent band, refuses thin data', () => {
+	const usage = (pct, leftH) => ({ five_hour: { utilization: pct, resets_at: new Date(now + leftH * H).toISOString(), window_hours: 5 } });
+	const at = (min, session) => ({ t: now + min * 60000, session, weekly: 1 });
+	// 4 points in one minute, then idle: not 240 points an hour.
+	const burst = [at(-120, 0), at(-61, 0), at(-60, 4), at(-30, 4)];
+	const f = s.sessionForecast(burst, usage(4, 3), now);
+	assert.ok(f.slopePerHour > 1 && f.slopePerHour < 4, `slope ${f.slopePerHour}`);
+	// Early in the window the point must still sit inside its band.
+	const early = s.sessionForecast([at(-24, 2), at(-12, 5), at(0, 8)], usage(8, 4.6), now);
+	assert.ok(early.range.low >= 8 && early.range.low <= early.projectedFinishPct && early.projectedFinishPct <= early.range.high);
+	assert.equal(early.willHitLimit, early.projectedFinishPct > 100);
+	// Refusals: one interval, minutes of data, previous window, ended window.
+	for (const [h, u] of [
+		[[at(-60, 5), at(0, 10)], usage(10, 2)],
+		[[at(-4, 1), at(-2, 5), at(0, 9)], usage(9, 2)],
+		[[at(-600, 5), at(-540, 20), at(-480, 40)], usage(3, 4)],
+		[burst, usage(4, -1)]
+	]) {
+		const r = s.sessionForecast(h, u, now);
+		assert.equal(r.projectedFinishPct, null);
+		assert.equal(r.label, undefined);
+	}
+});
+
+test('weekly forecast: refuses early, never projects below spent, shape is normalized', () => {
+	const usage = (pct, leftD) => ({ seven_day: { utilization: pct, resets_at: new Date(now + leftD * D).toISOString(), window_hours: 168 } });
+	const early = s.weeklyForecast([], usage(2, 6.95), now);
+	assert.equal(early.projectedFinishPct, null);
+	assert.equal(early.etaToLimitMs, null);
+	assert.equal(s.wasteMath(usage(2, 6.95), {}, early), null); // no projection, no waste claim
+	assert.equal(s.weeklyForecast([], usage(50, -1), now).status, 'unknown');
+	const late = s.weeklyForecast([], usage(90, 0.5), now);
+	assert.ok(late.range.low >= 90);
+	assert.equal(late.requiredPerDay, 10); // half a day left: 10 points, not 20/day
+	// Even usage around the clock: the learned shape is flat, so it must
+	// agree with straight-line instead of drifting from it.
+	const history = [];
+	for (let h = 28 * 24; h >= 0; h -= 2) history.push({ t: now - h * H, session: 1, weekly: ((28 * 24 - h) % 168) * 0.5 });
+	const shaped = s.weeklyForecast(history, usage(40, 3), now);
+	assert.equal(shaped.method, 'activity-shaped');
+	assert.ok(Math.abs(shaped.projectedFinishPct - 70) < 3, `projected ${shaped.projectedFinishPct}`);
+	const over = s.weeklyForecast(history, usage(80, 3), now);
+	assert.ok(over.willHitLimit && over.projectedFinishPct > 100 && over.etaToLimitMs > now);
 });
 
 test('split forecast: EWMA session + weekly required/resume', () => {
@@ -86,8 +153,13 @@ test('waste math uses user-entered price only; plan fit', () => {
 	assert.equal(noPrice.monthlyWaste, null); assert.equal(noPrice.unusedPct, 60);
 	const priced = s.wasteMath(usage, { planPrice: 100, planCurrency: 'cad' }, { projectedFinishPct: 40 });
 	assert.equal(priced.yearlyWaste, 720); assert.equal(priced.currency, 'CAD');
-	const history = Array.from({ length: 12 }, (_, i) => ({ t: now + i * H, session: 10, weekly: 20 + i }));
+	const history = Array.from({ length: 12 }, (_, i) => ({ t: now - (12 - i) * D, session: 10, weekly: 20 + i }));
 	assert.equal(s.planFit(history).advice, 'downgrade-candidate');
+	// Twelve hours is not a week; one long stay at the cap is one hit.
+	assert.equal(s.planFit(history.map((p, i) => ({ ...p, t: now - (12 - i) * H }))), null);
+	const capped = history.map((p, i) => ({ ...p, weekly: i < 6 ? 60 : 100 }));
+	assert.equal(s.planFit(capped).advice, 'fits');
+	assert.equal(s.planFit(capped.map((p, i) => ({ ...p, weekly: i % 6 < 3 ? 60 : 100 }))).advice, 'upgrade-or-credits');
 });
 
 test('messages-left per-model, this vs fresh', () => {
@@ -102,9 +174,10 @@ test('messages-left per-model, this vs fresh', () => {
 
 test('credits burn, drain anomaly', () => {
 	const history = Array.from({ length: 6 }, (_, i) => ({
-		t: now + i * D, session: 10, weekly: 10, creditsBalance: 100 - i * 5, creditsSpent: i * 5
+		t: now - (5 - i) * D, session: 10, weekly: 10, creditsBalance: 100 - i * 5, creditsSpent: i * 5
 	}));
-	const burn = s.creditsBurn(history, { balance: 75, spent: 25, limit: 40, currency: 'USD' }, now + 5 * D);
+	const burn = s.creditsBurn(history, { balance: 75, spent: 25, limit: 40, currency: 'USD' }, now);
+	assert.equal(s.creditsBurn(history.slice(0, 2), { balance: 95 }, now).perDay, null); // one interval is not a rate
 	assert.ok(Math.abs(burn.perDay - 5) < 0.01 && Math.abs(burn.daysLeft - 15) < 0.1);
 	const drainHistory = [
 		...Array.from({ length: 10 }, (_, i) => ({ t: now - 20 * H + i * 2 * H, session: i * 2, weekly: i })),
