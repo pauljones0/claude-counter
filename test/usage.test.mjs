@@ -99,13 +99,18 @@ test('staleness and age formatting', () => {
 
 test('sponsored slot needs config, opt-in, and a reached limit', () => {
 	const sponsor = { enabled: true, text: 'Example' };
-	assert.equal(shared.shouldShowSponsored(usage(100, 10), null, sponsor), true);
-	assert.equal(shared.shouldShowSponsored(usage(99.9, 10), null, sponsor), false);
-	assert.equal(shared.shouldShowSponsored(usage(100, 10), { showSponsored: false }, sponsor), false);
-	assert.equal(shared.shouldShowSponsored(usage(100, 10), { sponsoredDismissed: true }, sponsor), false);
+	const at = (pct, resetInMs) => ({ five_hour: { utilization: pct, resets_at: new Date(Date.now() + resetInMs).toISOString() }, seven_day: null });
+	const full = at(100, 3600000);
+	assert.equal(shared.shouldShowSponsored(full, null, sponsor), true);
+	assert.equal(shared.shouldShowSponsored(at(99.9, 3600000), null, sponsor), false);
+	assert.equal(shared.shouldShowSponsored(at(100, -1000), null, sponsor), false, 'limit already reset');
+	assert.equal(shared.shouldShowSponsored(usage(100, 10), null, sponsor), false, 'reset unknown');
+	assert.equal(shared.shouldShowSponsored({ buckets: [{ pct: 100, resets_at: full.five_hour.resets_at }] }, null, sponsor), true);
+	assert.equal(shared.shouldShowSponsored(full, { showSponsored: false }, sponsor), false);
+	assert.equal(shared.shouldShowSponsored(full, { sponsoredDismissed: true }, sponsor), false);
 	// Shipped config is disabled: placeholder never renders for users.
 	assert.equal(shared.SPONSORED.enabled, false);
-	assert.equal(shared.shouldShowSponsored(usage(100, 100), null), false);
+	assert.equal(shared.shouldShowSponsored(full, null), false);
 });
 
 test('crossedThresholds fires once per crossing', () => {

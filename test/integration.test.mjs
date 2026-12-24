@@ -240,7 +240,7 @@ test('bridge events: every type has its own shape check', () => {
 	const error = { type: 'rate_limit_error' };
 	assert.equal(ok('cc:limit_refused', { error, status: null, orgId: null }), true);
 	assert.equal(ok('cc:limit_refused', { error, status: 429, orgId: 'o' }), true);
-	for (const bad of [{}, { error: 5 }, { error, status: 'x' }, { error, orgId: '../x' }]) {
+	for (const bad of [{}, { error: 5 }, { error, status: 'x' }, { error, orgId: '../x' }, { error, resetsAtMs: 8e15 }]) {
 		assert.equal(ok('cc:limit_refused', bad), false);
 	}
 	assert.equal(ok('cc:message_limit', { windows: {}, orgId: ['o'] }), false);

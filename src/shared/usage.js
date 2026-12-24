@@ -215,14 +215,15 @@
 
 	/**
 	 * Sponsored line shows only when a sponsor is configured, the user has
-	 * not turned it off or dismissed it, and a limit is actually reached.
+	 * not turned it off or dismissed it, and a limit is used up right now:
+	 * its reset must be known and still ahead, so an old reading never counts.
 	 */
-	function shouldShowSponsored(usage, settings, sponsored = SPONSORED) {
+	function shouldShowSponsored(usage, settings, sponsored = SPONSORED, nowMs = Date.now()) {
 		if (sponsored?.enabled !== true || !sponsoredText(sponsored)) return false;
 		const s = normalizeSettings(settings);
 		if (!s.showSponsored || s.sponsoredDismissed) return false;
-		const binding = bindingUsage(usage);
-		return !!binding && binding.pct >= 100;
+		return [usage?.five_hour, usage?.seven_day, ...(Array.isArray(usage?.buckets) ? usage.buckets : [])]
+			.some((w) => (w?.utilization ?? w?.pct) >= 100 && parseResetMs(w.resets_at) > nowMs);
 	}
 
 	const HISTORY_MAX_POINTS = 2000;
@@ -735,6 +736,7 @@
 		shouldShowSponsored,
 		sponsoredText,
 		HISTORY_MAX_POINTS,
+		HISTORY_MAX_AGE_MS,
 		formatDurationMs,
 		formatDurationPrecise,
 		resetLabel,

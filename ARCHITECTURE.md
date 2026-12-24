@@ -42,6 +42,10 @@ The background is the single writer: content tabs and popup send
 `cc:storage-write` runtime messages and the background merges on one
 serialized chain. `validateStorageWrite` holds the message contract
 (writable keys, shape per key, 2MB cap); the sender is checked first.
+Every merge, `replace: true` included, ends in `enforcePrivacy`:
+no organization names, no profiles or chat IDs the user turned off,
+and a sticky sponsored dismissal. Once a day at worker start the
+background also drops history older than 90 days.
 The reply is `{ok: true, merged}` or `{ok: false, error}`. This
 exists because Web Locks are origin-scoped — content (claude.ai)
 and extension contexts cannot lock against each other. Senders share

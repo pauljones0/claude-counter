@@ -92,20 +92,8 @@
 		}
 		const plan = raw.plan || raw.tier || raw.subscription_tier || raw.organization?.plan || raw.org?.plan;
 		if (typeof plan === 'string' && plan) out.plan = plan.slice(0, 60);
-		const org = raw.organization || raw.org;
-		if (org && typeof org === 'object' && (org.name || org.uuid || org.id)) {
-			out.org = { name: typeof org.name === 'string' ? org.name.slice(0, 80) : null, id: org.uuid || org.id || null };
-		}
+		// raw.organization's name is ignored: it is often an email address.
 		return Object.keys(out).length ? out : null;
-	}
-	/** Parse an organizations-list-shaped payload if one is ever supplied. */
-	function parseOrganizations(raw) {
-		const list = Array.isArray(raw) ? raw : Array.isArray(raw?.organizations) ? raw.organizations : null;
-		if (!list) return null;
-		return list.filter((o) => o && (o.uuid || o.id)).map((o) => ({
-			id: o.uuid || o.id, name: typeof o.name === 'string' ? o.name : null,
-			plan: typeof (o.plan || o.tier) === 'string' ? (o.plan || o.tier) : null
-		}));
 	}
 	/** Tiered polling: core usage frequent, credits/routines ~30min. */
 	function pollIntervalMs(kind) { return kind === 'credits' || kind === 'routines' ? 30 * 60000 : 5 * 60000; }
@@ -670,7 +658,7 @@
 	}
 
 	Object.assign(base, {
-		parseUsageBuckets, parseOrganizations, pollIntervalMs, shouldPoll, backoffDelayMs,
+		parseUsageBuckets, pollIntervalMs, shouldPoll, backoffDelayMs,
 		shouldClearOnAccountChange, CALIBRATION, modelFamily, calibrateTokens, measuredInputTokens,
 		contextComposition, turnsToFull, detectCompaction, inferContextTier,
 		PRICING, PRICING_VERSION, pricingFor, apiEquivalentCost, cacheEconomics,

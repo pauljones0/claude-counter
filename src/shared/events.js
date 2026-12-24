@@ -305,7 +305,24 @@
 		};
 	}
 
-	const api = { csvCell, paceVerdictShort, badgeText, badgeColor, crossedThresholds, historyToCsv, historyToJson, trendSummary, estimateMessagesLeft, estimateMessagesRange, detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
+	/** Stored history, profile histories, and forecasts without points
+	 * older than cutoffMs. Only the keys that change are returned. */
+	function expiredHistoryPatch({ ccHistory, ccProfiles, ccForecastLog } = {}, cutoffMs = 0) {
+		const old = (pt) => !(pt?.t >= cutoffMs);
+		const expired = (list) => Array.isArray(list) && list.some(old);
+		const keep = (list) => list.filter((pt) => !old(pt));
+		const patch = {};
+		if (expired(ccHistory)) patch.ccHistory = keep(ccHistory);
+		if (expired(ccForecastLog)) patch.ccForecastLog = keep(ccForecastLog);
+		const profiles = Object.entries(ccProfiles || {});
+		if (profiles.some(([, p]) => expired(p?.history))) {
+			patch.ccProfiles = Object.fromEntries(profiles.map(([id, p]) =>
+				[id, expired(p?.history) ? { ...p, history: keep(p.history) } : p]));
+		}
+		return patch;
+	}
+
+	const api = { expiredHistoryPatch, csvCell, paceVerdictShort, badgeText, badgeColor, crossedThresholds, historyToCsv, historyToJson, trendSummary, estimateMessagesLeft, estimateMessagesRange, detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
 	CC.events = api;
 	// Merge into shared so popup/content can use one namespace.
 	Object.assign(base, api);

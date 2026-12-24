@@ -61,6 +61,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The disabled sponsored slot is plain text only; its link option is
   removed. It remains disabled.
 - Rewrote the privacy policy in plain English and added a threat model.
+- Account and organization names are no longer saved, and are removed from
+  existing data. Accounts are listed by ID code instead.
+- Turning off "Keep each account separate" now deletes the saved account
+  records. With history off, chat IDs are no longer saved with cost
+  estimates or chat context.
+- History older than 90 days is removed even when nothing new is recorded.
+- Storage writes check nested values, refuse null where it would wipe
+  settings, and refuse senders with no address. An account switch can no
+  longer undo a sponsored-line dismissal.
+- Reset times in limit-refused events are read only from the error itself.
+- The disabled sponsored line also requires a reset that is still ahead.
+- Extension pages no longer allow inline styles, and the popup and welcome
+  page link to the privacy policy.
 
 ### Changed (quality swarm)
 - Popup, settings, welcome, in-page labels, and notifications now

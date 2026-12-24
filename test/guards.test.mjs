@@ -14,16 +14,18 @@ function jsFiles(dir) {
 	return out;
 }
 
-test('security guard: no eval / Function / innerHTML / document.write in shipped JS', () => {
+test('security guard: no code-running or HTML-parsing sinks in shipped JS', () => {
 	const files = jsFiles('src').filter((f) => !f.includes('src/vendor/'));
 	assert.ok(files.length > 10);
 	for (const file of files) {
 		const src = read(file);
 		assert.doesNotMatch(src, /\beval\s*\(/, `${file}: eval()`);
 		assert.doesNotMatch(src, /new\s+Function\s*\(/, `${file}: new Function()`);
-		assert.doesNotMatch(src, /\.innerHTML\s*=/, `${file}: innerHTML assignment`);
-		assert.doesNotMatch(src, /document\.write\s*\(/, `${file}: document.write`);
-		assert.doesNotMatch(src, /insertAdjacentHTML/, `${file}: insertAdjacentHTML`);
+		assert.doesNotMatch(src, /document\.write(ln)?\s*\(/, `${file}: document.write`);
+		assert.doesNotMatch(src, /set(Timeout|Interval)\s*\(\s*['"`]/, `${file}: string timer`);
+		// Any mention, so +=, ["innerHTML"], and aliases are caught too.
+		const sink = src.match(/\b(innerHTML|outerHTML|insertAdjacentHTML|srcdoc|DOMParser|(set|parse)HTMLUnsafe|createContextualFragment)\b/);
+		assert.equal(sink, null, `${file}: ${sink?.[0]}`);
 	}
 });
 

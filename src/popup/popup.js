@@ -234,7 +234,6 @@
 		}
 		if (usage?.routines) bits.push(tr('routinesLine', { count: `${usage.routines.used ?? '—'}${usage.routines.limit ? ` / ${usage.routines.limit}` : ''}` }));
 		if (usage?.plan) bits.push(tr('planLine', { plan: usage.plan }));
-		if (usage?.org?.name) bits.push(tr('orgLine', { name: usage.org.name }));
 		bucketsEl.hidden = !bits.length;
 		bucketsEl.replaceChildren(...bits.map((t) => { const d = document.createElement('div'); d.className = 'row'; d.textContent = t; return d; }));
 
@@ -805,7 +804,7 @@
 		if (demo) { refreshTimer = setTimeout(() => { stopRefreshing(); renderFreshness(); }, 600); return; }
 		// Timer first: it is also the re-entry guard across the await.
 		refreshTimer = setTimeout(() => stopRefreshing(tr('noTabAnswered')), 5000);
-		await ext.storage.local.set({ ccRefreshRequest: Date.now() });
+		try { await storeWrite({ ccRefreshRequest: Date.now() }); } catch { stopRefreshing(tr('fetchFailed')); }
 	});
 	/** A claude.ai tab reported on the fetch. */
 	function onFetchStatus() {

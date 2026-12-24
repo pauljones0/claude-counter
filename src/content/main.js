@@ -131,6 +131,7 @@
 	// Guarded: userscript builds have no extension APIs and skip this.
 	const ext = globalThis.browser || globalThis.chrome;
 	let currentSettings = CC.shared ? CC.shared.normalizeSettings(null) : null;
+	const keepsProfiles = () => !currentSettings || currentSettings.keepAccountProfiles !== false;
 	let storedReady = null;
 	if (ext?.storage?.local && CC.shared) {
 		storedReady = ext.storage.local.get(['ccSettings', 'ccSnapshot', 'ccHistory', 'ccHistoryClearedAt', 'ccProfiles', 'ccForecastLog', 'ccContext', 'ccQueueReminder']).then((stored) => {
@@ -173,6 +174,7 @@
 			if (changes.ccSettings) {
 				currentSettings = CC.shared.normalizeSettings(changes.ccSettings.newValue);
 				ui.applySettings(currentSettings);
+				if (!keepsProfiles()) profilesState = {}; // deleted from storage too
 			}
 			// Adopt other tabs' newer state instead of clobbering it on
 			// our next write. Own-write echoes are no-ops by timestamp.
@@ -192,6 +194,7 @@
 				// cannot resurrect cleared points.
 				historyState = CC.shared.applyClearTombstone(historyState, changes.ccHistoryClearedAt.newValue);
 				observationsState = observationsState.filter((o) => o.t > changes.ccHistoryClearedAt.newValue);
+				profilesState = CC.shared.clearProfiles(profilesState, changes.ccHistoryClearedAt.newValue);
 			}
 			const hist = changes.ccHistory?.newValue;
 			if (Array.isArray(hist) && hist.length === 0 && historyState.length) {
@@ -284,8 +287,6 @@
 		if (merged.ccProfiles && profilesState === write.ccProfiles) profilesState = merged.ccProfiles;
 		if (merged.ccForecastLog && observationsState === write.ccForecastLog) observationsState = merged.ccForecastLog;
 	}
-
-	const keepsProfiles = () => !currentSettings || currentSettings.keepAccountProfiles !== false;
 
 	/** Make the current in-memory org the stored one. Live keys are
 	 * replaced; profiles are merged, because this tab's copy may lack
@@ -638,7 +639,7 @@
 				// still recorded as such (Retry-After backoff is kept).
 				const refused = CC.shared?.parseLimitRefused
 					? CC.shared.parseLimitRefused(raw.body, raw.status) : null;
-				if (refused?.refused) handleLimitRefused({ error: raw.body, status: raw.status, resetsAtMs: refused.resetsAtMs });
+				if (refused?.refused) handleLimitRefused({ error: raw.body, status: raw.status });
 				if (usageState) ui.setUsage(usageState, lastUsageUpdateMs);
 				return !retryable;
 			}
@@ -767,8 +768,7 @@
 		if (!isEventForCurrentOrg(payload?.orgId)) return;
 		const refused = CC.shared?.parseLimitRefused
 			? CC.shared.parseLimitRefused(payload?.error ?? payload, payload?.status ?? null)
-			: { refused: true, resetsAtMs: payload?.resetsAtMs ?? null };
-		const resetsAtMs = payload?.resetsAtMs ?? refused.resetsAtMs;
+			: { refused: true, resetsAtMs: null };
 		if (ext?.storage?.local) {
 			// Keep last good usage; record refused state + reset floor.
 			// updatedAt stays the age of the numbers: a refusal carries
@@ -776,7 +776,7 @@
 			const now = Date.now();
 			persistWrite({ ccSnapshot: {
 				usage: usageState, state: 'limit-refused', source: 'sse', orgId: currentOrgId,
-				updatedAt: (usageState && lastUsageUpdateMs) || now, fetchedAt: now, resetsAtMs
+				updatedAt: (usageState && lastUsageUpdateMs) || now, fetchedAt: now, resetsAtMs: refused.resetsAtMs
 			} });
 		}
 		if (usageState) ui.setUsage(usageState, lastUsageUpdateMs);

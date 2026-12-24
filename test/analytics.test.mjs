@@ -23,10 +23,10 @@ test('buckets: per-model/credits/routines/plan parsed, absent stays absent', () 
 	assert.equal(u.credits.pct, 24);
 	assert.equal(u.routines.pct, 30);
 	assert.equal(u.plan, 'Max 20x');
+	assert.equal('org' in u, false); // organization names are never kept
 	assert.equal(s.bindingUsage(u).key, 'seven_day_opus'); // binding cap wins
 	assert.equal(s.badgeText(u, {}), 'O5'); // Opus binds, % left
 	assert.equal(s.parseUsageBuckets({ five_hour: { utilization: 1 } }), null);
-	assert.equal(s.parseOrganizations([{ uuid: 'a', name: 'A' }])[0].id, 'a');
 	assert.ok(s.shouldPoll('credits', now - 31 * 60000, now));
 	assert.ok(!s.shouldPoll('credits', now - 5 * 60000, now));
 	assert.equal(s.backoffDelayMs(3), 120000);

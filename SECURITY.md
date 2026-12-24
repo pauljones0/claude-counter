@@ -13,7 +13,10 @@ Ordinary bugs belong in
 ## Design notes
 
 - No remote code, no `eval`, no remotely fetched configuration. The
-  shipped package is this repo's source, unminified.
+  shipped package is this repo's source, unminified. The one exception
+  is outside the package: the legacy userscript has its userscript
+  manager download the tokenizer from `unpkg.com`, pinned by a SHA-256
+  hash. It receives no fixes, so use the extension instead.
 - The injected page bridge (`src/injected/bridge.js`) only reads
   claude.ai's own responses and answers `postMessage` RPC with two fixed
   claude.ai GET endpoints; it sends conversation content to no server.
@@ -23,15 +26,23 @@ Ordinary bugs belong in
   turn on usage alerts in the popup.
 - Storage writes from the popup or a claude.ai tab go through the
   background page. The background accepts those messages only from
-  this extension, and only from an extension page or `https://claude.ai`.
+  this extension, and only from an extension page or `https://claude.ai`;
+  a sender with no address is refused. Each key has a shape check that
+  covers its main nested fields. A refused write is dropped. Only when
+  the background cannot be reached does the sender write directly, after
+  the same checks.
+- Your privacy settings are applied to every write in one place
+  (`enforcePrivacy` in `src/shared/storage.js`), so a tab with older
+  settings cannot undo them.
 - Page-world usage events cannot be fully authenticated. They are
   schema-checked, size-capped, and rate-limited, and a sudden all-zero
   reading does not replace a good one before the reset time.
 - Extension pages (popup, welcome) run under an explicit
   `default-src 'none'` content security policy: packaged scripts only, no
-  remote connections. Inline *styles* are allowed (welcome-page mock).
+  remote connections, no inline scripts or inline styles.
 - Page data reaches the DOM only as text, never as HTML. A test bans
-  `innerHTML`, `eval`, and similar sinks.
+  `innerHTML`, `outerHTML`, `srcdoc`, `DOMParser`, `eval`, and the other
+  HTML-parsing and code-running calls listed in `test/guards.test.mjs`.
 - Sponsored content is disabled. If ever enabled, it is one hardcoded
   plain-text labelled line, with no link field and no tracking; see
   PRIVACY.md.
@@ -43,6 +54,6 @@ Ordinary bugs belong in
 | A page script forges or floods bridge messages | Same-window and exact-origin checks, schema and size limits, random request IDs, rate limits | Scripts on claude.ai can observe requests and forge plausible replies, so the counter could show wrong numbers. |
 | A page script uses the bridge to fetch data | Two fixed claude.ai GET endpoints, validated IDs, rate limits | None beyond what a claude.ai script can already fetch itself. |
 | Chat data is exposed by the bridge | Messages target claude.ai's own origin only | Anything already running in the claude.ai page, including other extensions there, can see them. It can also read the page directly. |
-| Another site or extension writes to our storage | Sender ID and URL checks, key allowlist, type and size checks | None known. |
+| Another site or extension writes to our storage | Sender ID and URL checks, key allowlist, shape and size checks | Code running as this extension on claude.ai is trusted. Shape checks do not prove the numbers are true. |
 | HTML injected through a chat, model, or project name | Text-only rendering, extension-page policy | None known. |
 | Someone with access to your browser profile | Chat text is never stored | Usage history, IDs, and project names are not encrypted by the extension. |

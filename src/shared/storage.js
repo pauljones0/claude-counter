@@ -26,15 +26,36 @@
 	 */
 	const MIGRATIONS = Object.freeze([
 		// 0 -> 1: adopts pre-versioning stores; no shape changed.
-		() => ({})
+		() => ({}),
+		// 1 -> 2: organization names (often an email address) are no
+		// longer kept, nor profiles left from before they were turned off.
+		(stored) => ({
+			...dropOrgNames(stored),
+			...(stored.ccProfiles && stored.ccSettings?.keepAccountProfiles === false ? { ccProfiles: {} } : {})
+		})
 	]);
 	const SCHEMA_VERSION = MIGRATIONS.length;
 	const STORAGE_KEYS = Object.freeze([
 		'ccSchemaVersion', 'ccSettings', 'ccSnapshot', 'ccHistory',
 		'ccHistoryClearedAt', 'ccProfiles', 'ccForecastLog', 'ccContext',
 		'ccDraft', 'ccQueueReminder', 'ccDigestLastWeek', 'ccRefreshRequest',
-		'ccFetchStatus'
+		'ccFetchStatus', 'ccPrunedAt'
 	]);
+
+	/** The snapshot and profiles in `values`, without account names. */
+	function dropOrgNames({ ccSnapshot, ccProfiles }) {
+		const without = (o, key) => (o?.[key] === undefined ? o
+			: Object.fromEntries(Object.entries(o).filter(([k]) => k !== key)));
+		const clean = (r) => (r && typeof r === 'object' ? {
+			...without(r, 'label'),
+			...(r.usage && { usage: without(r.usage, 'org') }),
+			...(r.previousUsage && { previousUsage: without(r.previousUsage, 'org') })
+		} : r);
+		return {
+			...(ccSnapshot && { ccSnapshot: clean(ccSnapshot) }),
+			...(ccProfiles && { ccProfiles: Object.fromEntries(Object.entries(ccProfiles).map(([id, p]) => [id, clean(p)])) })
+		};
+	}
 
 	/** Patch needed to bring stored state to the current schema. */
 	function migrateStored(stored, steps = MIGRATIONS) {
@@ -56,26 +77,43 @@
 
 	// ---------- cc:storage-write message contract ----------
 	const STORAGE_MESSAGE_MAX_CHARS = 2 * 1024 * 1024;
-	const isObject = (v) => typeof v === 'object' && !Array.isArray(v);
+	const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+	const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 	const isTimestamp = (v) => typeof v === 'number' && Number.isFinite(v);
+	const optional = (check) => (v) => v === undefined || v === null || check(v);
+	const isTime = optional(isTimestamp);
+	const isPlain = (v) => v === null || (typeof v === 'string' ? v.length <= 200 : typeof v !== 'object');
+	/** Records with a time and plain values only (history, forecasts). */
+	const isPoints = (v, max) => Array.isArray(v) && v.length <= max
+		&& v.every((pt) => isObject(pt) && isTimestamp(pt.t) && Object.values(pt).every(isPlain));
+	const isWindow = optional((w) => isObject(w) && isTimestamp(w.utilization));
+	const isUsage = optional((u) => isObject(u) && isWindow(u.five_hour) && isWindow(u.seven_day)
+		&& optional(Array.isArray)(u.buckets));
+	const isDated = (v) => isObject(v) && isTime(v.updatedAt);
 	/** Keys other contexts may write by message, with the shape each
-	 * must have (null always means "clear"). Background-owned keys
-	 * (ccSchemaVersion, ccDigestLastWeek) are deliberately absent. */
+	 * must have. Background-owned keys (ccSchemaVersion,
+	 * ccDigestLastWeek, ccPrunedAt) are deliberately absent. */
 	const MESSAGE_KEY_SHAPES = Object.freeze({
-		ccSettings: isObject,
-		ccSnapshot: isObject,
-		ccHistory: (v) => Array.isArray(v) && v.length <= 5000,
+		ccSettings: (v) => isObject(v) && Object.values(v).every((x) => isPlain(x)
+			|| (Array.isArray(x) && x.length <= 100 && x.every(isTimestamp))),
+		ccSnapshot: (v) => isDated(v) && isUsage(v.usage) && isUsage(v.previousUsage) && isTime(v.resetsAtMs)
+			&& optional((id) => typeof id === 'string' && ID_RE.test(id))(v.orgId),
+		ccHistory: (v) => isPoints(v, 5000),
 		ccHistoryClearedAt: isTimestamp,
-		ccProfiles: isObject,
-		ccForecastLog: (v) => Array.isArray(v) && v.length <= 1000,
-		ccContext: isObject,
-		ccDraft: isObject,
-		ccQueueReminder: isObject,
+		ccProfiles: (v) => isObject(v) && Object.values(v).every(optional((p) => isDated(p)
+			&& isUsage(p.usage) && optional((h) => isPoints(h, 5000))(p.history))),
+		ccForecastLog: (v) => isPoints(v, 1000),
+		ccContext: isDated,
+		ccDraft: isDated,
+		ccQueueReminder: (v) => isObject(v) && isTime(v.resetMs),
 		ccRefreshRequest: isTimestamp,
 		// {state: ok | checking | signed-out | error, at, retryAtMs}:
 		// how the last usage fetch went, so the popup can say why.
-		ccFetchStatus: isObject
+		ccFetchStatus: (v) => isObject(v) && Object.values(v).every(isPlain) && isTime(v.at) && isTime(v.retryAtMs)
 	});
+	/** Only these may be cleared with null. A null must not wipe the
+	 * settings or the clear-history marker. */
+	const NULLABLE_KEYS = Object.freeze(['ccSnapshot', 'ccContext', 'ccDraft', 'ccQueueReminder']);
 
 	/**
 	 * Validate a cc:storage-write runtime message.
@@ -84,12 +122,12 @@
 	function validateStorageWrite(message) {
 		const refuse = (error) => ({ ok: false, error });
 		const write = message?.write;
-		if (!write || !isObject(write)) return refuse('write must be an object');
+		if (!isObject(write)) return refuse('write must be an object');
 		const keys = Object.keys(write);
 		if (!keys.length) return refuse('empty write');
 		for (const key of keys) {
 			if (!Object.prototype.hasOwnProperty.call(MESSAGE_KEY_SHAPES, key)) return refuse(`key not writable: ${key.slice(0, 64)}`);
-			if (write[key] !== null && !MESSAGE_KEY_SHAPES[key](write[key])) return refuse(`bad shape: ${key}`);
+			if (write[key] === null ? !NULLABLE_KEYS.includes(key) : !MESSAGE_KEY_SHAPES[key](write[key])) return refuse(`bad shape: ${key}`);
 		}
 		try {
 			if (JSON.stringify(write).length > STORAGE_MESSAGE_MAX_CHARS) return refuse('write too large');
@@ -101,15 +139,16 @@
 			opts: {
 				replace: message.replace === true,
 				allowSponsoredReset: message.allowSponsoredReset === true,
-				orgId: typeof orgId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(orgId) ? orgId : null
+				orgId: typeof orgId === 'string' && ID_RE.test(orgId) ? orgId : null
 			}
 		};
 	}
 
 	/** Stored keys a merge needs to see: the written ones, the clear
-	 * tombstone, and for a context the snapshot naming the live org. */
+	 * tombstone, the settings in force, and for a context the snapshot
+	 * naming the live org. */
 	function storageReadKeys(write) {
-		return [...new Set([...Object.keys(write), 'ccHistoryClearedAt',
+		return [...new Set([...Object.keys(write), 'ccHistoryClearedAt', 'ccSettings',
 			...(write.ccContext ? ['ccSnapshot'] : [])])];
 	}
 
@@ -135,13 +174,40 @@
 	 * @param {Object} write - proposed key/value pairs
 	 * @param {{orgId?: string|null, replace?: boolean}} [opts]
 	 *   replace=true is for org-switch/clear: values win wholesale,
-	 *   no union-merge. The clear tombstone still applies.
+	 *   no union-merge. The clear tombstone and the privacy rules
+	 *   (enforcePrivacy) still apply.
 	 * The result never carries ccSchemaVersion: only migrateStored
 	 * stamps it, so a write cannot skip or downgrade a migration.
 	 * @returns {Object} the object to pass to storage.local.set
 	 */
-	function mergeStorageWrite(stored, write, { orgId = null, replace = false, allowSponsoredReset = false } = {}) {
+	function mergeStorageWrite(stored, write, opts = {}) {
 		stored = stored && typeof stored === 'object' ? stored : {};
+		return enforcePrivacy(stored, mergeValues(stored, write, opts), opts);
+	}
+
+	/** User choices that hold for every write, replace included, and
+	 * whatever a tab with older settings still has in memory. */
+	function enforcePrivacy(stored, merged, { allowSponsoredReset = false }) {
+		Object.assign(merged, dropOrgNames(merged));
+		// Dismissal is sticky against stale-tab settings writes; the
+		// popup reset opts in explicitly via allowSponsoredReset.
+		if (merged.ccSettings && stored.ccSettings?.sponsoredDismissed && !allowSponsoredReset) {
+			merged.ccSettings = { ...merged.ccSettings, sponsoredDismissed: true };
+		}
+		const settings = merged.ccSettings || stored.ccSettings;
+		if (settings?.keepAccountProfiles === false && (merged.ccProfiles || merged.ccSettings)) merged.ccProfiles = {};
+		if (settings?.recordHistory === false) {
+			const noChat = (o) => (o?.conversationId ? { ...o, conversationId: null } : o);
+			if (merged.ccContext) merged.ccContext = noChat(merged.ccContext);
+			if (Array.isArray(merged.ccForecastLog)) merged.ccForecastLog = merged.ccForecastLog.map(noChat);
+			for (const [id, p] of Object.entries(merged.ccProfiles || {})) {
+				if (p?.context) merged.ccProfiles[id] = { ...p, context: noChat(p.context) };
+			}
+		}
+		return merged;
+	}
+
+	function mergeValues(stored, write, { orgId = null, replace = false }) {
 		const merged = { ...write };
 		delete merged.ccSchemaVersion;
 
@@ -212,11 +278,6 @@
 				}
 			}
 			merged.ccForecastLog = [...byKey.values()].sort((a, b) => a.t - b.t).slice(-200);
-		}
-		// Dismissal is sticky against stale-tab settings writes; the
-		// popup reset opts in explicitly via allowSponsoredReset.
-		if (write.ccSettings && stored.ccSettings?.sponsoredDismissed && !allowSponsoredReset) {
-			merged.ccSettings = { ...write.ccSettings, sponsoredDismissed: true };
 		}
 		return merged;
 	}
@@ -359,8 +420,8 @@
 		if (plan) out.plan = plan;
 		return out.five_hour || out.seven_day || buckets.length ? out : null;
 	}
-	/** Profiles reduced to what continuity needs: identity key, label,
-	 * last usage, history. Context (chat-derived) is dropped. */
+	/** Profiles reduced to what continuity needs: identity key, last
+	 * usage, history. Context (chat-derived) is dropped. */
 	function cleanProfiles(raw) {
 		if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
 		const out = {};
@@ -369,7 +430,6 @@
 			if (!p || typeof p !== 'object' || Array.isArray(p)) continue;
 			out[id.slice(0, 128)] = {
 				accountId: id.slice(0, 128),
-				label: cleanText(p.label, 80),
 				usage: cleanUsage(p.usage),
 				history: base.normalizeHistory
 					? base.normalizeHistory(Array.isArray(p.history) ? p.history.slice(-2000) : [])
@@ -484,7 +544,7 @@
 
 	Object.assign(base, {
 		SCHEMA_VERSION, STORAGE_KEYS, migrateStored, validateStorageWrite,
-		applyClearTombstone, mergeStorageWrite, trimProfilesForQuota,
+		applyClearTombstone, clearProfiles, mergeStorageWrite, trimProfilesForQuota,
 		isQuotaError, quotaFallbackWrites, setWithQuotaRecovery,
 		applyStorageWrite, sendStorageWrite,
 		BACKUP_KIND, BACKUP_MAX_BYTES, buildBackup, parseBackup,

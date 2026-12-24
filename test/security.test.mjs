@@ -53,6 +53,7 @@ test('background: storage writes accepted only from our pages and claude.ai', as
 	assert.equal((await send(write, { id: 'self', origin: 'https://claude.ai' }))?.ok, true);
 	for (const sender of [
 		undefined,
+		{ id: 'self' },
 		{ id: 'other', url: POPUP.url },
 		{ id: 'self', url: 'chrome-extension://other/popup.html' },
 		{ id: 'self', url: 'https://claude.ai.evil.test/' },
@@ -66,7 +67,12 @@ test('background: unknown keys and wrong-typed values are refused', async () => 
 	for (const write of [
 		{ evil: 1 }, {}, { ccSettings: [] }, { ccHistory: {} },
 		{ ccForecastLog: Array(1001).fill({}) }, { ccHistoryClearedAt: NaN },
-		{ ccRefreshRequest: 'x' }, { ccDigestLastWeek: { a: 1 } }, { ccDigestLastWeek: 'x'.repeat(41) }
+		{ ccRefreshRequest: 'x' }, { ccDigestLastWeek: { a: 1 } }, { ccDigestLastWeek: 'x'.repeat(41) },
+		{ ccSettings: null }, { ccHistory: null }, { ccHistoryClearedAt: null }, { ccPrunedAt: 1 },
+		{ ccSettings: { theme: { nested: 1 } } }, { ccHistory: [{ session: 1 }] }, { ccHistory: [{ t: 1, model: {} }] },
+		{ ccSnapshot: { usage: 'x' } }, { ccSnapshot: { usage: { five_hour: { utilization: '9' } } } },
+		{ ccSnapshot: { orgId: '../x' } }, { ccSnapshot: { resetsAtMs: 'soon' } },
+		{ ccProfiles: { a: 'x' } }, { ccProfiles: { a: { history: {} } } }, { ccFetchStatus: { at: 'x' } }
 	]) {
 		const res = await send(write, POPUP);
 		assert.ok(res === undefined || res?.ok === false);
@@ -79,8 +85,35 @@ test('background: only an extension page can undo a sponsored dismissal', async 
 	const write = { ccSettings: { sponsoredDismissed: false } };
 	await send(write, TAB, { allowSponsoredReset: true });
 	assert.equal(stored.ccSettings.sponsoredDismissed, true);
+	await send(write, TAB, { allowSponsoredReset: true, replace: true });
+	assert.equal(stored.ccSettings.sponsoredDismissed, true, 'replace is no way around it');
 	await send(write, POPUP, { allowSponsoredReset: true });
 	assert.equal(stored.ccSettings.sponsoredDismissed, false);
+});
+
+test('background: privacy settings hold against writes from a tab with older settings', async () => {
+	const t = Date.now();
+	const usage = { five_hour: { utilization: 5, resets_at: null }, seven_day: null, org: { name: 'me@example.com' } };
+	const write = {
+		ccSnapshot: { updatedAt: t, orgId: 'org-a', usage },
+		ccForecastLog: [{ t, window: 'session', conversationId: 'chat-1' }],
+		ccContext: { updatedAt: t, orgId: 'org-a', conversationId: 'chat-1' },
+		ccProfiles: { 'org-a': { updatedAt: t, usage, history: [], context: { conversationId: 'chat-1' } } }
+	};
+	for (const replace of [false, true]) {
+		const noHistory = loadBackground({ ccSettings: { recordHistory: false } });
+		assert.equal((await noHistory.send(write, TAB, { replace })).ok, true);
+		assert.doesNotMatch(JSON.stringify(noHistory.stored), /chat-1|example\.com/);
+		assert.ok(noHistory.stored.ccProfiles['org-a']);
+
+		const noProfiles = loadBackground({ ccSettings: { keepAccountProfiles: false } });
+		await noProfiles.send(write, TAB, { replace });
+		assert.equal(JSON.stringify(noProfiles.stored.ccProfiles), '{}');
+		assert.equal(noProfiles.stored.ccContext.conversationId, 'chat-1');
+	}
+	const turnedOff = loadBackground({ ccProfiles: write.ccProfiles });
+	await turnedOff.send({ ccSettings: { keepAccountProfiles: false } }, POPUP);
+	assert.equal(JSON.stringify(turnedOff.stored.ccProfiles), '{}');
 });
 
 /** Load bridge-client.js with a capturable message channel. */
@@ -156,9 +189,12 @@ test('CSP: every manifest ships the same strict extension-page policy', () => {
 	assert.equal(directives['default-src'], "'none'");
 	assert.equal(directives['script-src'], "'self'");
 	assert.equal(directives['connect-src'], "'self'");
-	assert.doesNotMatch(policies[0], /https?:|\*|unsafe-eval/);
+	assert.equal(directives['style-src'], "'self'");
+	assert.doesNotMatch(policies[0], /https?:|\*|unsafe-/);
 	for (const page of ['src/popup/popup.html', 'src/welcome/welcome.html']) {
 		assert.doesNotMatch(read(page), /<script(?![^>]*\bsrc=)|\son[a-z]+\s*=/i, `${page}: inline script`);
+		assert.doesNotMatch(read(page), /<style|\sstyle\s*=/i, `${page}: inline style`);
+		assert.match(read(page), /href="https:\/\/github\.com\/pauljones0\/claude-counter\/blob\/main\/PRIVACY\.md"/, `${page}: policy link`);
 	}
 });
 
