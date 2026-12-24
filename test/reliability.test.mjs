@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
+require('../src/shared/core.js');
 require('../src/shared/usage.js');
 require('../src/shared/analytics.js');
 require('../src/shared/advanced.js');
@@ -179,8 +180,12 @@ test('bridge boundary validation', () => {
 	assert.equal(s.validateBridgeRequest({ cc: 'Evil', type: 'cc:request', requestId: '1', kind: 'usage', payload: {} }).ok, false);
 	assert.equal(s.validateBridgeRequest({ cc: 'ClaudeCounter', type: 'cc:request', requestId: '1', kind: 'eval', payload: {} }).ok, false);
 	assert.equal(s.validateBridgeRequest(null).ok, false);
-	assert.equal(s.validateBridgeRequest({ cc: 'ClaudeCounter', type: 'cc:request', requestId: '1', kind: 'hash', payload: { text: 'x'.repeat(2000001) } }).ok, false);
-	assert.equal(s.validateBridgeEvent({ cc: 'ClaudeCounter', type: 'cc:message_limit', payload: {} }).ok, true);
+	assert.equal(s.validateBridgeRequest({ cc: 'ClaudeCounter', type: 'cc:request', requestId: '1', kind: 'hash', payload: { text: 'x' } }).ok, false);
+	assert.equal(s.validateBridgeEvent({ cc: 'ClaudeCounter', type: 'cc:message_limit', payload: {} }).ok, false);
+	assert.equal(s.validateBridgeEvent({ cc: 'ClaudeCounter', type: 'cc:message_limit', payload: { five_hour: { utilization: 0.5 } } }).ok, true);
+	assert.equal(s.validateBridgeEvent({ cc: 'ClaudeCounter', type: 'cc:conversation', payload: { orgId: '../x', conversationId: 'c1', data: {} } }).ok, false);
+	assert.equal(s.validateBridgeEvent({ cc: 'ClaudeCounter', type: 'cc:measured_usage', payload: { input_tokens: 1e12 } }).ok, false);
+	assert.equal(s.validateBridgeRequest({ cc: 'ClaudeCounter', type: 'cc:request', requestId: '1', kind: 'ping', payload: {} }).ok, true);
 	assert.equal(s.validateBridgeEvent({ cc: 'ClaudeCounter', type: 'cc:response', requestId: '1', ok: true }).ok, true);
 	assert.equal(s.validateBridgeEvent({ cc: 'ClaudeCounter', type: 'cc:response', requestId: '1', ok: 'yes' }).ok, false);
 	assert.equal(s.validateBridgeEvent({ cc: 'ClaudeCounter', type: 'cc:unknown', payload: {} }).ok, false);

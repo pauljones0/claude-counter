@@ -47,7 +47,12 @@ test('security guard: permission allowlist (storage + optional notifications onl
 		assert.deepEqual(m.permissions, ['storage'], `${name}: permissions widened`);
 		assert.deepEqual(m.optional_permissions || [], ['notifications'], `${name}: optional permissions widened`);
 		assert.equal(m.host_permissions, undefined, `${name}: host_permissions must stay absent`);
-		assert.deepEqual(m.content_scripts.map((cs) => cs.matches), [['https://claude.ai/*']], `${name}: content matches`);
+		// Two entries, both claude.ai-only: document_start early bridge
+		// injector + document_idle main bundle. No other origin, ever.
+		assert.deepEqual(m.content_scripts.map((cs) => cs.matches),
+			[['https://claude.ai/*'], ['https://claude.ai/*']], `${name}: content matches`);
+		assert.equal(m.content_scripts[0].run_at, 'document_start', `${name}: early bridge timing`);
+		assert.deepEqual(m.content_scripts[0].js, ['src/content/early-bridge.js'], `${name}: early entry is injector only`);
 	}
 });
 
@@ -115,4 +120,25 @@ test('guard: background scripts load shared modules before background.js in ever
 			assert.ok(scripts.indexOf(shared) < bg, `${name}: ${shared} must load before background.js`);
 		}
 	}
+});
+
+test('guard: shared load order identical in every inventory', () => {
+	const order = ['core', 'usage', 'analytics', 'advanced', 'reliability', 'storage', 'events']
+		.map((n) => `src/shared/${n}.js`);
+	for (const name of ['manifest.json', 'manifest_chrome.json', 'manifest_firefox.json']) {
+		const m = JSON.parse(read(name));
+		const main = m.content_scripts.flatMap((cs) => cs.js || [])
+			.filter((f) => f.startsWith('src/shared/'));
+		assert.deepEqual(main, order, `${name} content load order`);
+		const bg = (m.background?.scripts || []).filter((f) => f.startsWith('src/shared/'));
+		if (bg.length) assert.deepEqual(bg, order, `${name} background load order`);
+	}
+	const popup = read('src/popup/popup.html');
+	const popupOrder = [...popup.matchAll(/shared\/(\w+)\.js/g)].map((m) => `src/shared/${m[1]}.js`);
+	assert.deepEqual(popupOrder, order, 'popup load order');
+	const bgLine = read('src/background.js').split('\n').find((l) => l.includes('importScripts('));
+	const bgOrder = [...bgLine.matchAll(/shared\/(\w+)\.js/g)].map((m) => `src/shared/${m[1]}.js`);
+	assert.deepEqual(bgOrder, order, 'background importScripts order');
+	const build = read('build.sh');
+	for (const f of order) assert.ok(build.includes(f), `build.sh missing ${f}`);
 });

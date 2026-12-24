@@ -28,17 +28,17 @@
 			if (v === null || typeof v !== 'object') return v;
 			if (typeof v === 'bigint') return v.toString();
 			if (seen.has(v)) return '[Circular]';
+			// DAG-safe: shared references are emitted once, then as a
+			// marker — re-expanding them is exponential on crafted
+			// structured-clone payloads. Fingerprint only needs
+			// change detection, not a faithful serialization.
 			seen.add(v);
-			try {
-				if (Array.isArray(v)) return v.map(normalize);
-				const out = {};
-				for (const key of Object.keys(v).sort()) {
-					out[key] = normalize(v[key]);
-				}
-				return out;
-			} finally {
-				seen.delete(v); // shared (non-circular) refs count each time
+			if (Array.isArray(v)) return v.slice(0, 512).map(normalize);
+			const out = {};
+			for (const key of Object.keys(v).sort().slice(0, 128)) {
+				out[key] = normalize(v[key]);
 			}
+			return out;
 		};
 
 		try {
@@ -227,6 +227,11 @@
 		}
 		const shared = CC.shared || {};
 		let trunk = buildTrunk(conversation);
+		// Hostile/huge payload budget: tokenizing is synchronous main-
+		// thread work. Cap messages and yield so a forged or enormous
+		// conversation cannot freeze the tab.
+		const MAX_TRUNK_MESSAGES = 4000;
+		if (trunk.length > MAX_TRUNK_MESSAGES) trunk = trunk.slice(-MAX_TRUNK_MESSAGES);
 		// Compaction: context restarts from the summary — pre-summary
 		// history no longer occupies the window.
 		const compactionEarly = shared.detectCompaction ? shared.detectCompaction(trunk) : null;
@@ -251,7 +256,11 @@
 		}
 		totalTokens += compositionRaw.project;
 
+		let msgIndex = 0;
+		let charBudget = 4000000; // global tokenization budget
 		for (const msg of trunk) {
+			if (charBudget <= 0) break;
+			if (++msgIndex % 200 === 0) await new Promise((r) => setTimeout(r, 0));
 			if (msg?.sender === 'assistant' && msg?.created_at) {
 				const msgMs = Date.parse(msg.created_at);
 				if (!lastAssistantMs || msgMs > lastAssistantMs) lastAssistantMs = msgMs;
@@ -262,6 +271,13 @@
 				: shared.measuredInputTokens ? shared.measuredInputTokens(msg) : null;
 			if (m) { measured = m; tokensAfterMeasured = 0; }
 			const { parts: cats, attachmentTokens } = categorizeMessage(msg, model);
+			for (const key of Object.keys(cats)) {
+				cats[key] = cats[key].map((t) => {
+					const slice = t.slice(0, Math.max(0, charBudget));
+					charBudget -= slice.length;
+					return slice;
+				});
+			}
 			const tokenizerLoaded = !!(CC.tokenizer?.isLoaded());
 			const fp = msg?.uuid ? hashTexts([...cats.history, ...cats.tools, ...cats.files, `att:${attachmentTokens}|model:${model || ''}`]) : null;
 			let cached = fp ? tokenCache.get(msg.uuid, fp, tokenizerLoaded) : null;

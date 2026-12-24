@@ -1,0 +1,175 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+require('../src/shared/core.js');
+require('../src/shared/usage.js');
+require('../src/shared/analytics.js');
+require('../src/shared/advanced.js');
+require('../src/shared/reliability.js');
+const s = require('../src/shared/storage.js');
+
+const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
+
+// ---------- Storage merge: the multi-writer contract ----------
+
+test('storage merge: clear-history tombstone cannot be resurrected by a stale tab', () => {
+	const clearedAt = Date.now() - 60_000;
+	const stored = { ccHistory: [], ccHistoryClearedAt: clearedAt };
+	// Stale tab still holds pre-clear points and union-merges on write.
+	const staleWrite = { ccHistory: [{ t: clearedAt - 1000, session: 50 }, { t: clearedAt + 1000, session: 55 }] };
+	const merged = s.mergeStorageWrite(stored, staleWrite, { orgId: 'org-a' });
+	assert.deepEqual(merged.ccHistory.map((p) => p.t), [clearedAt + 1000]);
+	assert.equal(merged.ccSchemaVersion, s.SCHEMA_VERSION);
+});
+
+test('storage merge: newer snapshot wins, replace bypasses union (org switch)', () => {
+	const stored = {
+		ccSnapshot: { usage: { five_hour: { utilization: 80 } }, updatedAt: 2000 },
+		ccHistory: [{ t: Date.now() - 120000, session: 10 }]
+	};
+	const merged = s.mergeStorageWrite(stored, {
+		ccSnapshot: { usage: { five_hour: { utilization: 5 } }, updatedAt: 1000 },
+		ccHistory: [{ t: Date.now() - 60000, session: 20 }]
+	});
+	assert.equal(merged.ccSnapshot, undefined); // older write dropped
+	assert.equal(merged.ccHistory.length, 2); // union
+	const replaced = s.mergeStorageWrite(stored, { ccHistory: [] }, { replace: true });
+	assert.deepEqual(replaced.ccHistory, []); // org switch: no resurrection
+});
+
+test('storage schema: migration stamps version, quota trim bounds profiles', () => {
+	assert.deepEqual(s.migrateStored({}), { ccSchemaVersion: s.SCHEMA_VERSION });
+	assert.deepEqual(s.migrateStored({ ccSchemaVersion: s.SCHEMA_VERSION }), {});
+	const profiles = {};
+	for (let i = 0; i < 15; i++) {
+		profiles[`org-${i}`] = { updatedAt: i, history: Array.from({ length: 500 }, (_, t) => ({ t })) };
+	}
+	const trimmed = s.trimProfilesForQuota(profiles);
+	assert.equal(Object.keys(trimmed).length, 10);
+	assert.equal(trimmed['org-14'].history.length, 200);
+});
+
+// ---------- Bridge: page-world integration harness ----------
+
+function makeBridgeContext(fetchImpl) {
+	const posted = [];
+	const listeners = {};
+	const context = vm.createContext({
+		console, setTimeout, clearTimeout, TextEncoder, TextDecoder, URL, Request, CustomEvent, AbortController,
+		location: { origin: 'https://claude.ai' },
+		history: { pushState() {}, replaceState() {} },
+		fetch: fetchImpl,
+		postMessage: (msg) => posted.push(msg),
+		addEventListener: (type, fn) => { listeners[type] = fn; },
+		dispatchEvent: () => true
+	});
+	context.window = context;
+	context.globalThis = context;
+	vm.runInContext(read('src/injected/bridge.js'), context);
+	return { context, posted, listeners };
+}
+
+const sseResponse = (chunks) => {
+	let i = 0;
+	const body = {
+		getReader: () => ({
+			read: async () => (i < chunks.length
+				? { done: false, value: new TextEncoder().encode(chunks[i++]) }
+				: { done: true }),
+			cancel: async () => {}
+		})
+	};
+	const res = {
+		ok: true, status: 200,
+		headers: { get: (h) => (h === 'content-type' ? 'text/event-stream' : null) },
+		body, clone: () => res
+	};
+	return res;
+};
+
+test('bridge: SSE message_limit extracted, oversized event dropped, double-inject guarded', async () => {
+	const limit = JSON.stringify({ message_limit: { five_hour: { utilization: 0.5 } } });
+	const huge = `data: ${'x'.repeat(300000)}\n\n`;
+	const { context, posted } = makeBridgeContext(async () => sseResponse([`data: ${limit}\n\n`, huge]));
+	// Second injection must be a no-op (guard flag), not stack wrappers.
+	vm.runInContext(read('src/injected/bridge.js'), context);
+	await context.fetch('https://claude.ai/api/organizations/o/chat_conversations/c/completion', { method: 'POST' });
+	await new Promise((r) => setTimeout(r, 20));
+	const limits = posted.filter((m) => m.type === 'cc:message_limit');
+	assert.equal(limits.length, 1);
+	assert.equal(limits[0].payload.five_hour.utilization, 0.5);
+});
+
+test('bridge RPC: conversation payload delivered exactly once (response only)', async () => {
+	const conversation = { uuid: 'c1', chat_messages: [] };
+	const { context, posted, listeners } = makeBridgeContext(async () => ({
+		ok: true, status: 200,
+		headers: { get: () => null },
+		body: { getReader: () => {
+			let sent = false;
+			return { read: async () => {
+				if (sent) return { done: true };
+				sent = true;
+				return { done: false, value: new TextEncoder().encode(JSON.stringify(conversation)) };
+			}, cancel: async () => {} };
+		} },
+		clone() { return this; }
+	}));
+	await listeners.message({
+		source: vm.runInContext('window', context), origin: 'https://claude.ai',
+		data: { cc: 'ClaudeCounter', type: 'cc:request', requestId: 'rc1', kind: 'conversation',
+			payload: { orgId: 'org1', conversationId: 'c1' } }
+	});
+	const responses = posted.filter((m) => m.type === 'cc:response' && m.requestId === 'rc1');
+	assert.equal(responses.length, 1);
+	assert.equal(responses[0].payload.uuid, 'c1');
+	assert.equal(posted.filter((m) => m.type === 'cc:conversation').length, 0);
+});
+
+test('bridge RPC validation: forged kinds and traversal ids get no fetch', async () => {
+	let fetches = 0;
+	const { context, posted, listeners } = makeBridgeContext(async () => {
+		fetches++;
+		return { ok: true, status: 200, headers: { get: () => null }, body: null, clone() { return this; } };
+	});
+	const handler = listeners.message;
+	const fire = (data) => handler({ source: vm.runInContext('window', context), origin: 'https://claude.ai', data });
+	await fire({ cc: 'ClaudeCounter', type: 'cc:request', requestId: 'r1', kind: 'hash', payload: { text: 'x' } });
+	await fire({ cc: 'ClaudeCounter', type: 'cc:request', requestId: 'r2', kind: 'usage', payload: { orgId: '../etc' } });
+	assert.equal(fetches, 0);
+	await fire({ cc: 'ClaudeCounter', type: 'cc:request', requestId: 'r3', kind: 'ping', payload: {} });
+	const pong = posted.find((m) => m.type === 'cc:response' && m.requestId === 'r3');
+	assert.equal(pong.ok, true);
+	assert.equal(pong.payload.bridgeVersion, 1);
+	// Replay of same requestId is refused.
+	await fire({ cc: 'ClaudeCounter', type: 'cc:request', requestId: 'r3', kind: 'ping', payload: {} });
+	const replay = posted.filter((m) => m.requestId === 'r3').at(-1);
+	assert.equal(replay.ok, false);
+});
+
+test('storage merge: sponsored reset opt-in, future tombstone clamped, junk forecast tolerated', () => {
+	const stored = { ccSettings: { sponsoredDismissed: true }, ccForecastLog: 'junk' };
+	const write = { ccSettings: { sponsoredDismissed: false }, ccForecastLog: [{ t: Date.now(), window: 'session' }] };
+	assert.equal(s.mergeStorageWrite(stored, write).ccSettings.sponsoredDismissed, true);
+	assert.equal(s.mergeStorageWrite(stored, write, { allowSponsoredReset: true }).ccSettings.sponsoredDismissed, false);
+	const future = s.mergeStorageWrite({}, { ccHistoryClearedAt: Date.now() + 10 * 365 * 86400000 });
+	assert.ok(future.ccHistoryClearedAt <= Date.now() + 300000);
+	assert.equal(s.migrateStored({ ccSchemaVersion: 99 }).ccSchemaVersion, undefined);
+});
+
+test('bridge validator: deep/oversized payloads rejected', () => {
+	let deep = { leaf: 1 };
+	for (let i = 0; i < 200; i++) deep = { child: deep };
+	assert.equal(s.validateBridgeEvent({
+		cc: 'ClaudeCounter', type: 'cc:conversation',
+		payload: { orgId: 'o1', conversationId: 'c1', data: deep }
+	}).ok, false);
+	assert.equal(s.validateBridgeEvent({
+		cc: 'ClaudeCounter', type: 'cc:response', requestId: 'r', ok: true,
+		payload: { blob: 'x'.repeat(2000000) }
+	}).ok, false);
+});

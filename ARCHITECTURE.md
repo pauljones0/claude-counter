@@ -1,0 +1,109 @@
+# Architecture
+
+Claude Counter is a local-only MV3 extension (Chrome + Firefox, plain
+JS, no build step for development). This file records the invariants
+the code is held to; `test/guards.test.mjs` and
+`test/integration.test.mjs` enforce the mechanical ones.
+
+## Contexts and state ownership
+
+Four execution contexts share `storage.local`:
+
+| Context | Owns | Writes |
+|---|---|---|
+| Content script (per claude.ai tab) | Ingestion, forecasting, in-page UI | Snapshot, history, profiles, context, draft, settings (dismissal) |
+| Popup | Settings, clear/import history, refresh request | Settings, history (clear/import), refresh flag |
+| Background (SW / event page) | Badge, notifications, digest, queue reminder | Digest week, queue reminder |
+| Page world (injected bridge) | fetch/SSE interception, usage/conversation RPC | Nothing (postMessage only) |
+
+Merge semantics for every shared key live in one pure module,
+`src/shared/storage.js` (`mergeStorageWrite`): history/profiles
+union-merge, snapshot/context/draft newer-wins (future timestamps
+clamped), forecast log dedupe-by-key, sponsored dismissal sticky,
+and a clear-history tombstone (`ccHistoryClearedAt`) so a stale
+tab's union-merge can never resurrect cleared points. Org switch
+and clear use `replace: true` (wholesale, no union).
+
+The background is the single writer: content tabs and popup send
+`cc:storage-write` runtime messages (key allowlist, 2MB cap, sender
+checked) and the background merges on one serialized chain. This
+exists because Web Locks are origin-scoped — content (claude.ai)
+and extension contexts cannot lock against each other. Direct
+merged write is only a fallback if the worker is unreachable.
+Popup refresh uses a leader lock so N tabs produce one `/usage`
+fetch. Unauthenticated bridge events are token-bucket rate-limited
+in the client and identical readings skip persistence entirely.
+Stored state carries `ccSchemaVersion`; `migrateStored` produces the
+upgrade patch. Quota failure sheds profile histories and retries
+once, then logs — never silent.
+
+## Trust boundary
+
+The page world is untrusted: any claude.ai script can postMessage.
+Therefore:
+
+- RPC responses are matched by 128-bit random request IDs; request
+  kinds are allowlisted (`usage`, `conversation`, `ping`) with
+  validated IDs, replay dedupe, and per-kind rate limits in the
+  bridge. There is no hash/eval/arbitrary-URL kind.
+- Unsolicited events (`cc:message_limit`, `cc:conversation`, …)
+  cannot be authenticated, so they get strict per-type schema
+  validation (`validateBridgeEvent`), byte budgets in the bridge
+  (256KB SSE event, 1MB usage, 16MB conversation, streaming reads),
+  clamped parsers, and the snapshot-integrity merge
+  (`mergeSnapshot`): an implausible all-zero reading never overwrites
+  a good one before its reset time.
+- Rendering is `textContent`-only; no `innerHTML`/`eval`/`Function`
+  anywhere in shipped JS (guard-tested). Permissions are `storage`
+  plus optional `notifications`; content scripts match only
+  `https://claude.ai/*`.
+
+## Bridge lifecycle
+
+`src/content/early-bridge.js` runs at `document_start` and injects
+`src/injected/bridge.js` before the framework caches
+`window.fetch`/`history`. The bridge guards against double
+injection. `bridge-client.js` proves liveness with a `ping`
+handshake (timeout, retryable) before RPCs; a dead bridge is
+re-injected on the next call instead of timing out forever.
+Conversation RPC returns its payload once, as the response — never
+also as an event.
+
+## Module rules
+
+Shared pure logic loads in one fixed order everywhere (manifests,
+popup, background `importScripts`, tests):
+
+```
+core -> usage -> analytics -> advanced -> reliability -> storage -> events
+```
+
+`core.js` owns the primitives (`num`, `clamp100`, `median`,
+`quantile`, `sliceStr`) and `assertDeps`; each module asserts its
+dependencies at load and merges into `ClaudeCounter.shared` —
+never overwrites it. A wrong order throws immediately instead of
+silently degrading parsing. Guard tests assert the order is
+identical in every inventory and that `build.sh` packages every
+manifest-referenced file.
+
+## Failure contract
+
+- Failed/empty/zero refresh keeps the last good reading, labelled
+  stale — never zeros, never blank.
+- 429/5xx backs off exponentially with jitter, honoring
+  `Retry-After`; bridge rate-limit refusals do not count as upstream
+  failures.
+- Tick, background alert/digest/queue paths are error-isolated; one
+  throw cannot kill a loop or vanish as an unhandled rejection.
+- Absent payload fields stay absent (hidden), never shown as 0.
+  Modelled numbers are labelled estimated/modelled at the call site.
+
+## Known limits
+
+- The background store is a merge serializer, not a database:
+  whole-object values, no per-org keying or CAS versions yet.
+- Page-world events remain forgeable in principle; the mitigations
+  bound the damage (schema, caps, integrity merge) rather than
+  authenticate the sender.
+- The userscript under `userscript/` is a legacy, unsupported fork
+  (see its header); the extension is the supported install.

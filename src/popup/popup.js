@@ -26,6 +26,25 @@
 	let draft = demo?.draft || null;
 	let observations = demo?.observations || [];
 
+	/** All popup writes go through the background single-writer store
+	 * (merge + serialization across origins); direct set is fallback. */
+	async function storeWrite(write, opts = {}) {
+		if (demo) return;
+		if (ext.runtime?.sendMessage) {
+			try {
+				const res = await ext.runtime.sendMessage({ type: 'cc:storage-write', write, ...opts });
+				if (res?.ok) return res.merged;
+			} catch { /* fall through to direct */ }
+		}
+		// Fallback still merges (tombstone/newer-wins/sticky rules);
+		// a raw set would bypass the contract exactly when it matters.
+		const keys = [...new Set([...Object.keys(write), 'ccHistoryClearedAt'])];
+		const stored = await ext.storage.local.get(keys);
+		const merged = shared.mergeStorageWrite(stored, write, opts);
+		await ext.storage.local.set(merged);
+		return merged;
+	}
+
 	applyLocale();
 
 	function resetText(w) {
@@ -376,7 +395,7 @@
 
 	async function saveSettings() {
 		if (demo) return;
-		await ext.storage.local.set({ ccSettings: settings });
+		await storeWrite({ ccSettings: settings });
 	}
 
 	function download(filename, text, type) {
@@ -397,8 +416,17 @@
 	$('clear-history').addEventListener('click', async () => {
 		history = [];
 		observations = [];
-		if (profiles) for (const p of Object.values(profiles)) if (p) p.history = [];
-		if (!demo) await ext.storage.local.set({ ccHistory: [], ccForecastLog: [], ccProfiles: profiles || {} });
+		if (profiles) for (const p of Object.values(profiles)) if (p) { p.history = []; p.context = null; }
+		// Clear means clear: history, forecast, profile histories,
+		// context and draft go; snapshot/settings stay (live state,
+		// not history). Tombstone stops stale tabs resurrecting it.
+		context = null;
+		draft = null;
+		await storeWrite({
+			ccHistory: [], ccForecastLog: [], ccProfiles: profiles || {},
+			ccContext: null, ccDraft: null,
+			ccHistoryClearedAt: Date.now()
+		}, { replace: true });
 		render();
 	});
 	for (const input of document.querySelectorAll('[data-setting]')) {
@@ -424,7 +452,7 @@
 	});
 	$('sponsored-reset').addEventListener('click', async () => {
 		settings = { ...settings, sponsoredDismissed: false };
-		await saveSettings();
+		await storeWrite({ ccSettings: settings }, { allowSponsoredReset: true });
 		render();
 	});
 
@@ -459,7 +487,7 @@
 		const imported = shared.parseHistoryImport(await file.text());
 		if (!imported) return;
 		history = shared.mergeHistory(history, imported);
-		if (!demo) await ext.storage.local.set({ ccHistory: history });
+		await storeWrite({ ccHistory: history });
 		render();
 	});
 	$('language').addEventListener('change', async () => { settings = { ...settings, language: $('language').value }; await saveSettings(); render(); });

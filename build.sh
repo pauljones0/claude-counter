@@ -40,6 +40,7 @@ COMMON_FILES=(
   src/content/bridge-client.js
   src/content/constants.js
   src/content/dom-watch.js
+  src/content/early-bridge.js
   src/content/main.js
   src/content/tokenizer-loader.js
   src/content/tokens.js
@@ -50,10 +51,12 @@ COMMON_FILES=(
   src/popup/popup.css
   src/popup/popup.html
   src/popup/popup.js
+  src/shared/core.js
   src/shared/usage.js
   src/shared/analytics.js
   src/shared/advanced.js
   src/shared/reliability.js
+  src/shared/storage.js
   src/shared/events.js
   src/welcome/welcome.css
   src/welcome/welcome.html
@@ -75,9 +78,12 @@ COMMON_FILES=(
 create_archive() {
   local staging_dir="$1"
   local output_path="$2"
+  # Reproducible archives: normalize mtimes so SHA256SUMS attests
+  # content, not build time.
+  find "$staging_dir" -exec touch -t 202001010000 {} +
 
   if command -v zip &>/dev/null; then
-    (cd "$staging_dir" && zip -r -q "$(cd "$SCRIPT_DIR" && pwd)/$output_path" .)
+    (cd "$staging_dir" && find . -type f | LC_ALL=C sort | zip -X -q "$(cd "$SCRIPT_DIR" && pwd)/$output_path" -@)
   else
     # Cross-platform fallback using Python's zipfile (guarantees forward slashes)
     python3 -c "
@@ -86,7 +92,8 @@ staging = sys.argv[1]
 output = sys.argv[2]
 with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as zf:
     for root, dirs, files in os.walk(staging):
-        for f in files:
+        dirs.sort()
+        for f in sorted(files):
             abs_path = os.path.join(root, f)
             arc_name = os.path.relpath(abs_path, staging).replace(os.sep, '/')
             zf.write(abs_path, arc_name)
@@ -171,6 +178,7 @@ archive = sys.argv[1]
 with zipfile.ZipFile(archive) as zf:
     names = set(zf.namelist())
     manifest = json.loads(zf.read("manifest.json"))
+    popup_html = zf.read(manifest["action"]["default_popup"]).decode()
 refs = list(manifest.get("icons", {}).values())
 refs.append(manifest["action"]["default_popup"])
 bg = manifest.get("background", {})
@@ -179,6 +187,14 @@ for cs in manifest.get("content_scripts", []):
     refs += cs.get("js", []) + cs.get("css", [])
 for war in manifest.get("web_accessible_resources", []):
     refs += war.get("resources", [])
+# Beyond manifest refs: locales, welcome page, popup subresources.
+for loc in ["en", "de", "es", "fr", "ja", "pt"]:
+    refs.append(f"_locales/{loc}/messages.json")
+refs += ["src/welcome/welcome.html", "src/welcome/welcome.js", "src/welcome/welcome.css"]
+import re
+popup = popup_html
+for src in re.findall(r'<script src="([^"]+)"', popup):
+    refs.append("src/popup/" + src if not src.startswith("../") else "src/" + src[3:])
 missing = [r for r in refs if r not in names]
 if missing:
     sys.exit(f"{archive}: manifest references missing from package: {missing}")

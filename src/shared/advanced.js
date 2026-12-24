@@ -18,10 +18,8 @@
 	'use strict';
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 	const base = CC.shared || {};
-	const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-	const clamp100 = (v) => Math.max(0, Math.min(100, v));
-	const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
-	const quantile = (a, q) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(q * s.length))]; };
+	base.core.assertDeps('advanced.js', ['normalizeSettings', 'parseUsageBuckets']);
+	const { num, clamp100, median, quantile } = base.core;
 
 	// ---------- 6. Provenance tags ----------
 	const PROVENANCE = Object.freeze({
@@ -49,8 +47,8 @@
 
 	// ---------- 1. Modern limits[] array + no-5h plans ----------
 	function limitKind(entry) {
-		const raw = String(entry?.type ?? entry?.kind ?? entry?.name ?? entry?.id ?? entry?.key ?? '').toLowerCase();
-		const model = String(entry?.model ?? entry?.model_family ?? '').toLowerCase();
+		const raw = String(entry?.type ?? entry?.kind ?? entry?.name ?? entry?.id ?? entry?.key ?? '').slice(0, 128).toLowerCase();
+		const model = String(entry?.model ?? entry?.model_family ?? '').slice(0, 64).toLowerCase();
 		// Model check first: five_hour_opus is a model bucket, not the
 		// session window.
 		const earlyModel = model || (raw.match(/(opus|sonnet|haiku|fable|design)/) || [])[1] || '';
@@ -512,7 +510,8 @@
 			updatedAt: nowMs
 		};
 		// Cap stored profiles so storage stays bounded.
-		const entries = Object.entries(profiles).sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0));
+		const entries = Object.entries(profiles).filter(([, v]) => v && typeof v === 'object')
+			.sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0));
 		return Object.fromEntries(entries.slice(0, 10));
 	}
 	/** Merge two profile maps (multi-tab): per account, newer updatedAt
@@ -524,7 +523,7 @@
 			if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
 			for (const [k, v] of Object.entries(raw)) {
 				if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-				if (v && typeof v === 'object') out[k] = v;
+				if (v && typeof v === 'object') out[k] = { ...v, history: Array.isArray(v.history) ? v.history.slice(-600) : [] };
 			}
 			return out;
 		};
@@ -567,7 +566,7 @@
 			const limit = num(o.limit) ?? num(o.org_limit) ?? num(o.monthly_limit) ?? num(o.cap);
 			if (spent === null && limit === null) return null;
 			return {
-				spent, limit, currency: typeof o.currency === 'string' ? o.currency.toUpperCase() : 'USD',
+				spent, limit, currency: typeof o.currency === 'string' ? o.currency.slice(0, 8).toUpperCase() : 'USD',
 				pct: spent !== null && limit > 0 ? clamp100((spent / limit) * 100) : null,
 				provenance: 'official'
 			};
@@ -762,6 +761,7 @@
 			if (!b || typeof b.pct !== 'number') continue;
 			parts.push(`${String(b.label || b.key || 'Limit').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 60)} ${Math.round(clamp100(b.pct))}%`);
 		}
+		if (num(usage?.credits?.pct) !== null) parts.push(`credits ${Math.round(clamp100(usage.credits.pct))}%`);
 		const exportedMs = Date.parse(snapshot?.exported_at || '');
 		const age = Number.isFinite(exportedMs) && Date.now() - exportedMs > 3600000
 			? ` (export ${Math.round((Date.now() - exportedMs) / 3600000)}h old)` : '';

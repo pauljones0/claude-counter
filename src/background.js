@@ -11,11 +11,64 @@
 'use strict';
 
 if (typeof importScripts === 'function' && !globalThis.ClaudeCounter?.shared) {
-	importScripts('shared/usage.js', 'shared/analytics.js', 'shared/advanced.js', 'shared/reliability.js', 'shared/events.js');
+	importScripts('shared/core.js', 'shared/usage.js', 'shared/analytics.js', 'shared/advanced.js', 'shared/reliability.js', 'shared/storage.js', 'shared/events.js');
 }
 
 const shared = globalThis.ClaudeCounter.shared;
 const ext = globalThis.browser || globalThis.chrome;
+if (!shared?.mergeStorageWrite) throw new Error('Claude Counter: shared modules failed to load');
+
+/**
+ * Single-writer storage store. Content tabs (claude.ai origin) and
+ * popup/background (extension origin) cannot serialize with each
+ * other via Web Locks (origin-scoped), so all merge writes funnel
+ * here via runtime messages and run on one promise chain. The
+ * message wakes the service worker; senders fall back to a direct
+ * merged write only if this handler is unreachable.
+ */
+let storeChain = Promise.resolve();
+function storeWrite(write, { replace = false, orgId = null, allowSponsoredReset = false } = {}) {
+	const run = async () => {
+		const keys = [...new Set([...Object.keys(write), 'ccHistoryClearedAt'])];
+		const stored = await ext.storage.local.get(keys);
+		const merged = shared.mergeStorageWrite(stored, write, { orgId, replace, allowSponsoredReset });
+		if (Object.keys(merged).length) await ext.storage.local.set(merged);
+		return merged;
+	};
+	storeChain = storeChain.then(run, run);
+	return storeChain;
+}
+function lockedWrite(values) {
+	return storeWrite(values);
+}
+const swallow = (label) => (err) => console.warn(`Claude Counter ${label}`, err);
+
+ext.runtime.onMessage?.addListener((message, sender, sendResponse) => {
+	if (message?.type !== 'cc:storage-write' || sender?.id !== ext.runtime.id) return undefined;
+	const write = message.write;
+	if (!write || typeof write !== 'object' || Array.isArray(write)) return undefined;
+	const keys = Object.keys(write);
+	if (!keys.length || keys.some((k) => !shared.STORAGE_KEYS.includes(k))) return undefined;
+	// Per-key shape validation: the store is an authority, not a
+	// pass-through for arbitrary shapes that poison later merges.
+	const ARRAY_KEYS = ['ccHistory', 'ccForecastLog'];
+	const OBJECT_KEYS = ['ccSettings', 'ccSnapshot', 'ccProfiles', 'ccContext', 'ccDraft', 'ccQueueReminder'];
+	for (const k of keys) {
+		const v = write[k];
+		if (v === null) continue;
+		if (ARRAY_KEYS.includes(k) && !Array.isArray(v)) return undefined;
+		if (OBJECT_KEYS.includes(k) && (typeof v !== 'object' || Array.isArray(v))) return undefined;
+		if (k === 'ccHistory' && v.length > 5000) return undefined;
+		if (k === 'ccHistoryClearedAt' && typeof v !== 'number') return undefined;
+	}
+	try {
+		if (JSON.stringify(write).length > 2097152) return undefined;
+	} catch { return undefined; }
+	storeWrite(write, { replace: !!message.replace, orgId: message.orgId || null, allowSponsoredReset: !!message.allowSponsoredReset })
+		.then((merged) => sendResponse({ ok: true, merged }))
+		.catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
+	return true; // async response
+});
 
 let badgeSeq = 0;
 let lastBadge = '';
@@ -96,7 +149,7 @@ async function maybeWeeklyDigestNow() {
 		title: 'Claude Counter weekly digest',
 		message: `${digest.totalPoints.toFixed(1)}pt of weekly quota burned last week (local history). Open the popup for the full digest.`
 	});
-	await ext.storage.local.set({ ccDigestLastWeek: digest.weekKey });
+	await lockedWrite({ ccDigestLastWeek: digest.weekKey });
 }
 
 /**
@@ -113,7 +166,7 @@ async function maybeQueueResetNotify() {
 	if (!settings.queueReminder) {
 		// Clear armed state on disable so re-enabling later doesn't
 		// fire for a long-past reset.
-		if (stored.ccQueueReminder) await ext.storage.local.set({ ccQueueReminder: null });
+		if (stored.ccQueueReminder) await lockedWrite({ ccQueueReminder: null });
 		return;
 	}
 	const result = shared.queueReminderState(stored.ccSnapshot?.usage || null, settings, stored.ccQueueReminder || null);
@@ -123,7 +176,7 @@ async function maybeQueueResetNotify() {
 	}
 	if (!result.shouldNotify) {
 		if (JSON.stringify(result.armed) !== JSON.stringify(stored.ccQueueReminder || null)) {
-			await ext.storage.local.set({ ccQueueReminder: result.armed });
+			await lockedWrite({ ccQueueReminder: result.armed });
 		}
 		return;
 	}
@@ -135,12 +188,12 @@ async function maybeQueueResetNotify() {
 		title: 'Claude limit reset',
 		message: 'Your queued work can go now — Claude Counter never sends it for you.'
 	});
-	await ext.storage.local.set({ ccQueueReminder: result.armed });
+	await lockedWrite({ ccQueueReminder: result.armed });
 }
 ext.runtime.onMessage?.addListener((message, sender) => {
 	// Only our own content script (same extension id) may trigger this.
 	if (message?.type === 'cc:queue-reset' && sender?.id === ext.runtime.id) {
-		maybeQueueResetNotify();
+		maybeQueueResetNotify().catch(swallow('queue'));
 	}
 });
 
@@ -148,8 +201,8 @@ ext.storage.onChanged.addListener((changes, area) => {
 	if (area !== 'local') return;
 	if (changes.ccSnapshot || changes.ccSettings) refreshBadge();
 	if (changes.ccSnapshot) {
-		maybeAlert(changes.ccSnapshot.oldValue, changes.ccSnapshot.newValue);
-		maybeQueueResetNotify();
+		maybeAlert(changes.ccSnapshot.oldValue, changes.ccSnapshot.newValue).catch(swallow('alert'));
+		maybeQueueResetNotify().catch(swallow('queue'));
 	}
 });
 
@@ -159,6 +212,6 @@ ext.runtime.onInstalled.addListener((details) => {
 		ext.tabs?.create({ url: ext.runtime.getURL('src/welcome/welcome.html') }).catch?.(() => {});
 	}
 });
-ext.runtime.onStartup?.addListener(() => { refreshBadge(); maybeWeeklyDigest(); maybeQueueResetNotify(); });
+ext.runtime.onStartup?.addListener(() => { refreshBadge(); maybeWeeklyDigest().catch(swallow('digest')); maybeQueueResetNotify().catch(swallow('queue')); });
 refreshBadge();
-maybeWeeklyDigest();
+maybeWeeklyDigest().catch(swallow('digest'));

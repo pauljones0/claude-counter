@@ -4,7 +4,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const ev = require('../src/shared/events.js');
-const usage = require('../src/shared/usage.js');
+const usage = require('../src/shared/core.js');
+require('../src/shared/usage.js');
 
 test('detectEvents: possible free reset before reset time', () => {
 	const prev = { five_hour: { utilization: 90, resets_at: '2026-12-24T10:00:00Z' } };

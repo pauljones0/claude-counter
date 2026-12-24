@@ -190,8 +190,10 @@ Install from [Firefox Add-ons (AMO)](https://addons.mozilla.org/en-CA/firefox/ad
 1. Download the latest `claude-counter-*-firefox.xpi` from [GitHub Releases](https://github.com/pauljones0/claude-counter/releases/latest)
 2. Drag it into any Firefox window and click **Add**
 
-**Userscript**
-1. Install the userscript from [`claude-counter.user.js`](./userscript/claude-counter.user.js)
+**Userscript (legacy, unsupported)**
+The userscript in [`userscript/`](./userscript/claude-counter.user.js)
+is a frozen 0.4.x fork kept for reference; it does not receive fixes.
+Use the Chrome/Firefox packages above.
 
 ## Building from Source
 
@@ -219,27 +221,33 @@ The extension intercepts Claude's own API traffic (read-only) to extract the dat
 
 ## Architecture
 
+State ownership, trust boundary, and failure contract: [ARCHITECTURE.md](./ARCHITECTURE.md).
+
 ```
 src/
-  shared/
-    usage.js          # Pure helpers: badge, pace, history, export, i18n (tested)
-    analytics.js      # Buckets, calibration, context, cache, forecasting (tested)
-    advanced.js       # limits[], pre-send, profiles, attribution, digest (tested)
-    reliability.js    # snapshot contract, backoff, free-plan parsing, Pacific peak, working pace (tested)
-  popup/              # Toolbar popup: usage, pace, history, settings
+  shared/             # Pure logic, fixed load order, all tested
+    core.js           # primitives + load-order asserts
+    usage.js          # badge, pace, history, export, i18n
+    analytics.js      # buckets, calibration, context, cache, forecasting
+    advanced.js       # limits[], pre-send, profiles, attribution, digest
+    reliability.js    # snapshot contract, backoff, bridge validation
+    storage.js        # schema version + multi-writer merge contract
+    events.js         # event inbox, attribution summary, locales
+  popup/              # Toolbar popup
   welcome/            # First-install guide page
-  background.js       # Toolbar badge + optional 80%/95% notifications
+  background.js       # Single-writer store, badge, notifications
   content/
-    constants.js      # DOM selectors, timing constants, color tokens
-    bridge-client.js   # Content-script RPC client (postMessage)
-    tokens.js          # Token counting, conversation tree walking, caching
-    ui.js              # All DOM creation, rendering, tooltips, theme support
-    main.js            # Orchestrator: URL changes, SSE events, refresh logic
-  injected/
-    bridge.js          # Page-context fetch wrapper, SSE parser, RPC server
-  styles.css           # cc-prefixed styles with CSS custom properties
-  vendor/
-    o200k_base.js      # Vendored tokenizer (MIT, gpt-tokenizer)
+    early-bridge.js   # document_start bridge injector
+    constants.js      # DOM selectors, timing constants
+    bridge-client.js  # RPC client (handshake, event rate limits)
+    dom-watch.js      # One throttled scoped MutationObserver
+    tokenizer-loader.js # Lazy o200k load, estimate fallback
+    tokens.js         # Token counting, conversation metrics
+    ui.js / ui-floating.js # In-page UI + floating-pill fallback
+    main.js           # Orchestrator: ingestion, refresh, draft forecast
+  injected/bridge.js  # Page-context fetch wrapper, SSE parser, RPC server
+  styles.css
+  vendor/o200k_base.js # Vendored tokenizer (MIT, gpt-tokenizer)
 ```
 
 ## Privacy

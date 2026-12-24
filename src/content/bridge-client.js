@@ -4,8 +4,8 @@
  * Claude Counter needs to intercept fetch() calls that happen in the PAGE
  * context (not the content-script sandbox). This module provides a
  * request/response RPC layer over window.postMessage so the content script
- * can ask the injected bridge (bridge.js) to fetch usage data, conversation
- * trees, and compute SHA-256 hashes — all using the page's origin cookies.
+ * can ask the injected bridge (bridge.js) to fetch usage data and
+ * conversation trees using the page's origin cookies.
  *
  * It also exposes an event emitter (bridge.on) so other modules can react
  * to real-time SSE events like message_limit updates and generation starts.
@@ -44,10 +44,13 @@
 				const data = event.data;
 				// Runtime validation at the postMessage boundary
 				// (shared/reliability.js validateBridgeEvent).
-				const verdict = CC.shared?.validateBridgeEvent
-					? CC.shared.validateBridgeEvent(data)
-					: (data && data.cc === 'ClaudeCounter' ? { ok: true } : { ok: false });
+				// Fail closed: no validator, no events. Load order is
+				// asserted in core/shared; a missing validator is a
+				// broken build, not a reason to trust the page.
+				if (!CC.shared?.validateBridgeEvent) return;
+				const verdict = CC.shared.validateBridgeEvent(data);
 				if (!verdict.ok) return;
+				if (data.type !== 'cc:response' && !this._admitEvent(data.type)) return;
 
 				if (data.type === 'cc:response') {
 					const { requestId, ok, payload, error } = data;
@@ -63,6 +66,28 @@
 				// Events
 				this._emit(data.type, data.payload);
 			});
+		}
+
+		/** Per-type token bucket for unauthenticated events: a forged
+		 * flood cannot amplify into storage writes/notifications. */
+		_admitEvent(type) {
+			const LIMITS = {
+				'cc:message_limit': [2, 2000], // burst, refill ms (persisted writes)
+				'cc:measured_usage': [4, 500],
+				'cc:conversation': [2, 1000],
+				'cc:limit_refused': [2, 5000],
+				'cc:generation_start': [4, 500]
+			};
+			const [burst, refillMs] = LIMITS[type] || [2, 1000];
+			const now = Date.now();
+			this._buckets = this._buckets || new Map();
+			const bucket = this._buckets.get(type) || { tokens: burst, at: now };
+			bucket.tokens = Math.min(burst, bucket.tokens + (now - bucket.at) / refillMs);
+			bucket.at = now;
+			if (bucket.tokens < 1) { this._buckets.set(type, bucket); return false; }
+			bucket.tokens -= 1;
+			this._buckets.set(type, bucket);
+			return true;
 		}
 
 		_emit(type, payload) {
@@ -112,13 +137,13 @@
 			return this.request('conversation', { orgId, conversationId }, { timeoutMs: 20000 });
 		}
 
-		async requestHash(text) {
-			return this.request('hash', { text }, { timeoutMs: 5000 });
-		}
 	}
 
 	let bridgeReadyPromise = null;
 
+	/** Inject the page bridge and prove it answers (handshake ping),
+	 * with a timeout. Failure clears the cached promise so the next
+	 * caller retries instead of awaiting a dead bridge forever. */
 	function injectBridgeOnce() {
 		if (bridgeReadyPromise) return bridgeReadyPromise;
 
@@ -126,18 +151,49 @@
 		if (!runtime) return Promise.resolve(false);
 
 		const existing = document.getElementById(CC.DOM.BRIDGE_SCRIPT_ID);
-		if (existing && existing.src === runtime.getURL('src/injected/bridge.js')) {
-			return Promise.resolve(true);
+		if (existing && existing.src !== runtime.getURL('src/injected/bridge.js')) {
+			existing.remove(); // page-planted element, not ours
 		}
-		if (existing) existing.remove(); // page-planted element, not ours
 
-		bridgeReadyPromise = new Promise((resolve) => {
-			const script = document.createElement('script');
-			script.id = CC.DOM.BRIDGE_SCRIPT_ID;
-			script.src = runtime.getURL('src/injected/bridge.js');
-			script.onload = () => resolve(true);
-			script.onerror = () => { bridgeReadyPromise = null; script.remove(); resolve(false); };
-			(document.head || document.documentElement).appendChild(script);
+		bridgeReadyPromise = (async () => {
+			if (!document.getElementById(CC.DOM.BRIDGE_SCRIPT_ID)) {
+				const loaded = await new Promise((resolve) => {
+					const script = document.createElement('script');
+					script.id = CC.DOM.BRIDGE_SCRIPT_ID;
+					script.src = runtime.getURL('src/injected/bridge.js');
+					const timer = setTimeout(() => { script.remove(); resolve(false); }, 5000);
+					script.onload = () => { clearTimeout(timer); resolve(true); };
+					script.onerror = () => { clearTimeout(timer); script.remove(); resolve(false); };
+					(document.head || document.documentElement).appendChild(script);
+				});
+				if (!loaded) return false;
+			}
+			const ping = async () => {
+				try {
+					const pong = await CC.bridge.request('ping', {}, { timeoutMs: 3000 });
+					return pong?.bridgeVersion === 1;
+				} catch { return false; }
+			};
+			if (await ping()) return true;
+			// Element present but bridge dead (blocked, forged guard
+			// flag, stale version): remove and inject fresh once.
+			document.getElementById(CC.DOM.BRIDGE_SCRIPT_ID)?.remove();
+			const loaded = await new Promise((resolve) => {
+				const script = document.createElement('script');
+				script.id = CC.DOM.BRIDGE_SCRIPT_ID;
+				script.src = runtime.getURL('src/injected/bridge.js');
+				const timer = setTimeout(() => { script.remove(); resolve(false); }, 5000);
+				script.onload = () => { clearTimeout(timer); resolve(true); };
+				script.onerror = () => { clearTimeout(timer); script.remove(); resolve(false); };
+				(document.head || document.documentElement).appendChild(script);
+			});
+			return loaded && ping();
+		})().then((ok) => {
+			if (!ok) bridgeReadyPromise = null; // retryable
+			return ok;
+		}).catch(() => {
+			bridgeReadyPromise = null; // rejection is retryable too
+			return false;
 		});
 
 		return bridgeReadyPromise;

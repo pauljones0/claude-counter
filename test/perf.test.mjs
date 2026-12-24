@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const shared = require('../src/shared/usage.js');
+const shared = require('../src/shared/core.js');
+require('../src/shared/usage.js');
 
 const usage = (session, weekly) => ({
 	five_hour: { utilization: session, resets_at: null },

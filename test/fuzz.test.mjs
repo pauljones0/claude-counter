@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
+require('../src/shared/core.js');
 require('../src/shared/usage.js');
 require('../src/shared/analytics.js');
 require('../src/shared/advanced.js');
@@ -79,7 +80,7 @@ test('fuzz: settings/history/events/bridge validation never throw', () => {
 });
 
 test('mergeHistory keeps same-ms points from different accounts', () => {
-	const t = 1_800_000_000_000;
+	const t = Date.now() - 60000;
 	const a = [{ t, session: 10, weekly: 5, accountId: 'org-a' }];
 	const b = [{ t, session: 80, weekly: 40, accountId: 'org-b' }];
 	const merged = s.mergeHistory(a, b);
@@ -89,7 +90,7 @@ test('mergeHistory keeps same-ms points from different accounts', () => {
 });
 
 test('mergeProfiles unions histories, newer usage wins, proto keys dropped', () => {
-	const t = 1_800_000_000_000;
+	const t = Date.now() - 120000;
 	const a = { 'org-a': { accountId: 'org-a', updatedAt: t, usage: { plan: 'old' },
 		history: [{ t, session: 10, weekly: 5, accountId: 'org-a' }] } };
 	const b = { 'org-a': { accountId: 'org-a', updatedAt: t + 1000, usage: { plan: 'new' },

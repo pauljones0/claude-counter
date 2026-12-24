@@ -15,10 +15,8 @@
 	'use strict';
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 	const base = CC.shared || {};
-	const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-	const clamp100 = (v) => Math.max(0, Math.min(100, v));
-	const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
-	const quantile = (a, q) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(q * s.length))]; };
+	base.core.assertDeps('analytics.js', ['normalizeSettings']);
+	const { num, clamp100, median, quantile } = base.core;
 
 	// ---------- 1. Buckets: per-model / credits / routines / plan / org ----------
 	const MODEL_LABELS = { opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku', fable: 'Fable', design: 'Design' };

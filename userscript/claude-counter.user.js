@@ -8,6 +8,9 @@
 // @grant        none
 // @require      https://unpkg.com/gpt-tokenizer@2.9.0/dist/o200k_base.js
 // ==/UserScript==
+// LEGACY / UNSUPPORTED: frozen 0.4.x fork, kept for reference only.
+// It does not receive bug or security fixes and has diverged from the
+// extension. Use the Chrome/Firefox packages from GitHub Releases.
 
 (() => {
 	'use strict';

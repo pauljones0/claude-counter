@@ -4,11 +4,13 @@
 import { readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const ev = require('../src/shared/events.js');
+require('../src/shared/core.js');
 const usage = require('../src/shared/usage.js');
+const ev = require('../src/shared/events.js');
 
 const manifest = JSON.parse(readFileSync(new URL('../manifest_chrome.json', import.meta.url), 'utf8'));
-const pageFiles = manifest.content_scripts[0].js.concat(manifest.content_scripts[0].css || []);
+// Measure every content-script entry (early injector + main bundle).
+const pageFiles = manifest.content_scripts.flatMap((cs) => [...(cs.js || []), ...(cs.css || [])]);
 const measurements = pageFiles.map((f) => ({ name: f, bytes: statSync(new URL(`../${f}`, import.meta.url)).size, ms: 0 }));
 
 function timeit(name, fn, n = 2000) {

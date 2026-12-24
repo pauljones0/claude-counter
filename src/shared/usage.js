@@ -479,14 +479,15 @@
 	// by length + endpoint identity catches in-place pushes/replaces.
 	const normalizeCache = new WeakMap();
 	const historyBytes = new WeakMap(); // normalized array -> exact JSON length
-	function normalizeHistory(raw) {
+	function normalizeHistory(raw, nowMs = Date.now()) {
 		if (!Array.isArray(raw)) return [];
+		nowMs = Math.floor(nowMs / 86400000) * 86400000; // day-bucket for memo cache
 		const hit = normalizeCache.get(raw);
-		if (hit && hit.length === raw.length && hit.first === raw[0] && hit.last === raw[raw.length - 1] && hit.mid === raw[Math.floor(raw.length / 2)]) {
+		if (hit && hit.nowMs === nowMs && hit.length === raw.length && hit.first === raw[0] && hit.last === raw[raw.length - 1] && hit.mid === raw[Math.floor(raw.length / 2)]) {
 			return hit.out;
 		}
 		const out = raw
-			.filter((pt) => pt && typeof pt.t === 'number' && Number.isFinite(pt.t) && pt.t > 0 && pt.t < 8.64e15)
+			.filter((pt) => pt && typeof pt.t === 'number' && Number.isFinite(pt.t) && pt.t > 0 && pt.t <= nowMs + 86400000)
 			.map((pt) => ({
 				t: pt.t,
 				session: typeof pt.session === 'number' && Number.isFinite(pt.session) ? Math.min(100, Math.max(0, pt.session)) : null,
@@ -504,10 +505,10 @@
 			}))
 			.filter((pt) => pt.session !== null || pt.weekly !== null)
 			.sort((a, b) => a.t - b.t);
-		normalizeCache.set(raw, { length: raw.length, first: raw[0], last: raw[raw.length - 1], mid: raw[Math.floor(raw.length / 2)], out });
+		normalizeCache.set(raw, { nowMs, length: raw.length, first: raw[0], last: raw[raw.length - 1], mid: raw[Math.floor(raw.length / 2)], out });
 		// Already-normalized arrays are a fixed point: seed their entry
 		// so appendHistory's compact(normalized) path stays O(1) here.
-		normalizeCache.set(out, { length: out.length, first: out[0], last: out[out.length - 1], mid: out[Math.floor(out.length / 2)], out });
+		normalizeCache.set(out, { nowMs, length: out.length, first: out[0], last: out[out.length - 1], mid: out[Math.floor(out.length / 2)], out });
 		return out;
 	}
 
@@ -520,7 +521,7 @@
 	 * always kept.
 	 */
 	function compactHistory(rawHistory, nowMs = Date.now(), byteCap = HISTORY_BYTE_CAP) {
-		const pts = normalizeHistory(rawHistory).filter((pt) => pt.t >= nowMs - HISTORY_MAX_AGE_MS);
+		const pts = normalizeHistory(rawHistory, nowMs).filter((pt) => pt.t >= nowMs - HISTORY_MAX_AGE_MS);
 		const material = [];
 		for (const pt of pts) {
 			const last = material[material.length - 1];
@@ -558,7 +559,7 @@
 			if (drop) out = out.slice(drop);
 			historyBytes.set(out, total);
 		}
-		normalizeCache.set(out, { length: out.length, first: out[0], last: out[out.length - 1], mid: out[Math.floor(out.length / 2)], out });
+		normalizeCache.set(out, { nowMs, length: out.length, first: out[0], last: out[out.length - 1], mid: out[Math.floor(out.length / 2)], out });
 		return out;
 	}
 
@@ -569,7 +570,7 @@
 	 * normalized input if skipped.
 	 */
 	function appendHistory(rawHistory, usage, nowMs = Date.now(), meta = {}) {
-		const history = normalizeHistory(rawHistory);
+		const history = normalizeHistory(rawHistory, nowMs);
 		const point = {
 			t: nowMs,
 			session: windowPct(usage?.five_hour),
@@ -613,7 +614,7 @@
 			for (let i = 0; i < start; i++) bytes -= JSON.stringify(history[i]).length + 1;
 			if (bytes <= HISTORY_BYTE_CAP) {
 				historyBytes.set(out, bytes);
-				normalizeCache.set(out, { length: out.length, first: out[0], last: out[out.length - 1], mid: out[Math.floor(out.length / 2)], out });
+				normalizeCache.set(out, { nowMs, length: out.length, first: out[0], last: out[out.length - 1], mid: out[Math.floor(out.length / 2)], out });
 				return out;
 			}
 		}
@@ -645,7 +646,7 @@
 
 	/** Sparkline-ready summary: normalized 0-100 series + 24h delta. */
 	function trendSummary(rawHistory, nowMs = Date.now()) {
-		const history = normalizeHistory(rawHistory);
+		const history = normalizeHistory(rawHistory, nowMs);
 		const series = (key) => history.filter((pt) => pt[key] !== null).map((pt) => ({ t: pt.t, pct: pt[key] }));
 		const delta = (key) => {
 			const pts = series(key);
@@ -928,6 +929,7 @@
 	};
 
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
-	CC.shared = api;
+	// Merge, never overwrite: core.js loaded first and owns CC.shared.core.
+	CC.shared = Object.assign(CC.shared || {}, api);
 	if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

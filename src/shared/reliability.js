@@ -13,8 +13,8 @@
 	'use strict';
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 	const base = CC.shared || {};
-	const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-	const clamp100 = (v) => Math.max(0, Math.min(100, v));
+	base.core.assertDeps('reliability.js', ['normalizeSettings']);
+	const { num } = base.core;
 
 	/**
 	 * @typedef {Object} UsageWindow
@@ -38,7 +38,7 @@
 	// ---------- Stale / error contract ----------
 	/** Build a stored snapshot with provenance. */
 	function makeSnapshot({ usage = null, state = 'ok', source = 'usage', orgId = null, nowMs = Date.now() } = {}) {
-		return { usage, state, updatedAt: nowMs, fetchedAt: nowMs, source, orgId: orgId || null };
+		return { usage, state, updatedAt: nowMs, fetchedAt: nowMs, source, orgId: typeof orgId === 'string' ? orgId.slice(0, 128) : null };
 	}
 
 	function hasUsableUsage(usage) {
@@ -395,14 +395,14 @@
 	 * @property {'ClaudeCounter'} cc
 	 * @property {'cc:request'} type
 	 * @property {string} requestId
-	 * @property {'usage'|'conversation'|'hash'} kind
+	 * @property {'usage'|'conversation'|'ping'} kind
 	 * @property {Object} payload
 	 * @typedef {Object} BridgeMessage
 	 * @property {'ClaudeCounter'} cc
 	 * @property {string} type
 	 * @property {Object} [payload]
 	 */
-	const BRIDGE_KINDS = Object.freeze(['usage', 'conversation', 'hash']);
+	const BRIDGE_KINDS = Object.freeze(['usage', 'conversation', 'ping']);
 	const BRIDGE_EVENT_TYPES = Object.freeze([
 		'cc:response', 'cc:generation_start', 'cc:conversation',
 		'cc:message_limit', 'cc:measured_usage', 'cc:limit_refused'
@@ -422,13 +422,29 @@
 			&& (!ID_RE.test(String(payload.orgId || '')) || !ID_RE.test(String(payload.conversationId || '')))) {
 			return { ok: false, error: 'bad orgId/conversationId' };
 		}
-		if (data.kind === 'hash' && (typeof payload.text !== 'string' || payload.text.length > 2000000)) {
-			return { ok: false, error: 'bad hash text' };
-		}
 		return { ok: true, requestId: data.requestId, kind: data.kind, payload };
 	}
 
-	/** Validate an inbound bridge event/response (content-script side). */
+	/** Iterative node/depth budget for untrusted payloads. */
+	function withinBudget(root, maxNodes = 200000, maxDepth = 64) {
+		let nodes = 0;
+		const stack = [[root, 0]];
+		while (stack.length) {
+			const [value, depth] = stack.pop();
+			if (++nodes > maxNodes || depth > maxDepth) return false;
+			if (value && typeof value === 'object') {
+				for (const child of Object.values(value)) stack.push([child, depth + 1]);
+			} else if (typeof value === 'string' && value.length > 1048576) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Validate an inbound bridge event/response (content-script side).
+	 * Page-world events cannot be authenticated, so each type gets a
+	 * strict shape + size check and consumers treat them as untrusted
+	 * (parsers clamp; snapshot merge rejects implausible readings). */
 	function validateBridgeEvent(data) {
 		if (!data || typeof data !== 'object' || Array.isArray(data)) return { ok: false, error: 'not an object' };
 		if (data.cc !== 'ClaudeCounter') return { ok: false, error: 'bad marker' };
@@ -436,11 +452,36 @@
 		if (data.type === 'cc:response') {
 			if (typeof data.requestId !== 'string' || data.requestId.length > 128) return { ok: false, error: 'bad requestId' };
 			if (typeof data.ok !== 'boolean') return { ok: false, error: 'bad ok flag' };
-		} else if (data.payload !== undefined
-			&& (typeof data.payload !== 'object' || data.payload === null || Array.isArray(data.payload))) {
+			if (!withinBudget(data.payload ?? null)) return { ok: false, error: 'response over budget' };
+			return { ok: true, type: data.type, payload: data.payload ?? null };
+		}
+		const payload = data.payload;
+		if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
 			return { ok: false, error: 'bad payload' };
 		}
-		return { ok: true, type: data.type, payload: data.payload ?? null };
+		if (!withinBudget(payload)) return { ok: false, error: 'payload over budget' };
+		if (data.type === 'cc:conversation') {
+			if (!ID_RE.test(String(payload.orgId || '')) || !ID_RE.test(String(payload.conversationId || ''))) {
+				return { ok: false, error: 'bad conversation ids' };
+			}
+			if (!payload.data || typeof payload.data !== 'object' || Array.isArray(payload.data)) {
+				return { ok: false, error: 'bad conversation data' };
+			}
+		}
+		if (data.type === 'cc:message_limit') {
+			const keys = Object.keys(payload);
+			if (keys.length > 64) return { ok: false, error: 'limit payload too wide' };
+			const shaped = payload.windows || payload.limits || payload.five_hour || payload.seven_day
+				|| payload.ml || payload.limit;
+			if (!shaped || typeof shaped !== 'object') return { ok: false, error: 'unshaped limit payload' };
+		}
+		if (data.type === 'cc:measured_usage') {
+			const tokens = payload.input_tokens;
+			if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens < 0 || tokens > 10000000) {
+				return { ok: false, error: 'bad measured tokens' };
+			}
+		}
+		return { ok: true, type: data.type, payload };
 	}
 
 	Object.assign(base, {
@@ -449,7 +490,6 @@
 		parseLimitRefused, extractStreamLimit, applyUsageFloor,
 		pacificPeakInfo, workingPace, queueReminderState, nextTickDelayMs,
 		validateBridgeRequest, validateBridgeEvent, BRIDGE_KINDS, BRIDGE_EVENT_TYPES,
-		clamp100
 	});
 	CC.shared = base;
 	if (typeof module !== 'undefined' && module.exports) module.exports = base;

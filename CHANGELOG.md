@@ -6,6 +6,34 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (systems hardening)
+- Early `document_start` bridge injection with ping handshake,
+  double-injection guard, and retryable failure; unused `hash` RPC
+  kind removed; conversation RPC payload sent once, not twice.
+- Byte budgets at the page trust boundary (SSE/usage/conversation),
+  strict per-event bridge schema validation, snapshot-integrity
+  merge wired into production (implausible zero never overwrites a
+  good reading), bounded persisted strings, capped/yielding
+  tokenization.
+- Storage schema version + pure merge contract in
+  `src/shared/storage.js`: clear-history tombstone (stale tabs can
+  no longer resurrect cleared history), org-switch replace writes,
+  quota trim-and-retry instead of silent loss, leader-elected popup
+  refresh. `core.js` owns shared primitives; wrong module load
+  order now throws instead of silently degrading.
+- Integration tests for bridge SSE/RPC/forgery and storage races;
+  CI lint hard-fails via `npm ci`. Userscript marked legacy.
+  See ARCHITECTURE.md.
+- Background is now the single storage writer (runtime-message RPC,
+  serialized merge chain; Web Locks cannot span origins). Bridge
+  events are token-bucket rate-limited, identical readings skip
+  persistence, bridge client fails closed without its validator,
+  dead bridges re-inject, cookie org IDs are validated, future
+  timestamps are clamped/dropped, clear erases context/draft too,
+  tokenization has a global char budget and single-flight compute,
+  archives are reproducible and verification covers locales,
+  welcome, and popup subresources.
+
 ### Changed (editorial sentence hero)
 - Blind A/B of four concepts (dark ring, editorial sentence,
   Swiss % used, soft cards) picked editorial/cards; shipped the

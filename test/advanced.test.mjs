@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
+require('../src/shared/core.js');
 require('../src/shared/usage.js');
 require('../src/shared/analytics.js');
 const s = require('../src/shared/advanced.js');

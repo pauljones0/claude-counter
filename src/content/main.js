@@ -23,12 +23,17 @@
 		return match ? match[1] : null;
 	}
 
+	const ORG_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 	function getOrgIdFromCookie() {
 		try {
-			return document.cookie
+			// Cookie is page-writable: only a well-formed ID may drive
+			// org-switch state replacement.
+			const raw = document.cookie
 				.split('; ')
 				.find((row) => row.startsWith('lastActiveOrg='))
 				?.split('=')[1] || null;
+			const decoded = raw ? decodeURIComponent(raw) : null;
+			return decoded && ORG_ID_RE.test(decoded) ? decoded : null;
 		} catch {
 			return null;
 		}
@@ -101,6 +106,9 @@
 	let lastProfileWriteMs = 0;
 	let tickTimer = null;
 	let conversationSeq = 0;
+	let conversationInFlight = false;
+	let pendingOrgReplace = null; // cookie org awaiting endpoint confirmation
+	let conversationPending = null;
 	let lastDraftHash = '';
 	const rolloverHandledForResetMs = { five_hour: null, seven_day: null };
 
@@ -116,12 +124,14 @@
 	const ext = globalThis.browser || globalThis.chrome;
 	let currentSettings = CC.shared ? CC.shared.normalizeSettings(null) : null;
 	if (ext?.storage?.local && CC.shared) {
-		ext.storage.local.get(['ccSettings', 'ccSnapshot', 'ccHistory', 'ccProfiles', 'ccForecastLog', 'ccContext', 'ccQueueReminder']).then((stored) => {
+		ext.storage.local.get(['ccSchemaVersion', 'ccSettings', 'ccSnapshot', 'ccHistory', 'ccHistoryClearedAt', 'ccProfiles', 'ccForecastLog', 'ccContext', 'ccQueueReminder']).then((stored) => {
+			const patch = CC.shared.migrateStored ? CC.shared.migrateStored(stored) : {};
+			if (Object.keys(patch).length) ext.storage.local.set(patch).catch(() => {});
 			currentSettings = CC.shared.normalizeSettings(stored.ccSettings);
 			ui.applySettings(currentSettings);
 			// Show last known usage immediately, marked stale if old,
 			// instead of blank bars until the first fetch lands.
-			if (!historyState.length) historyState = CC.shared.normalizeHistory(stored.ccHistory);
+			if (!historyState.length) historyState = CC.shared.applyClearTombstone(CC.shared.normalizeHistory(stored.ccHistory), stored.ccHistoryClearedAt);
 			if (!Object.keys(profilesState).length) profilesState = stored.ccProfiles || {};
 			if (!observationsState.length) observationsState = CC.shared.normalizeObservations ? CC.shared.normalizeObservations(stored.ccForecastLog) : [];
 			if (!contextState) contextState = stored.ccContext || null;
@@ -156,6 +166,13 @@
 				lastUsageUpdateMs = snap.updatedAt || 0;
 				ui.setUsage(usageState, lastUsageUpdateMs);
 			}
+			if (typeof changes.ccHistoryClearedAt?.newValue === 'number') {
+				// Clear-history tombstone from popup/another tab: drop
+				// everything at/before it so our next union-merge write
+				// cannot resurrect cleared points.
+				historyState = CC.shared.applyClearTombstone(historyState, changes.ccHistoryClearedAt.newValue);
+				observationsState = observationsState.filter((o) => o.t > changes.ccHistoryClearedAt.newValue);
+			}
 			const hist = changes.ccHistory?.newValue;
 			if (Array.isArray(hist) && hist.length === 0 && historyState.length) {
 				historyState = []; // popup clear-history: don't resurrect
@@ -175,7 +192,14 @@
 			// Popup refresh button: storage flag, no extra permission.
 			// Backoff inside refreshUsage still applies.
 			if (typeof changes.ccRefreshRequest?.newValue === 'number') {
-				refreshUsage({ force: true });
+				// Leader election: every tab sees the flag, only the
+				// lock winner fetches (no thundering herd on /usage).
+				if (navigator.locks?.request) {
+					navigator.locks.request('claude-counter-refresh', { ifAvailable: true },
+						(lock) => (lock ? refreshUsage({ force: true }) : undefined)).catch(() => {});
+				} else {
+					refreshUsage({ force: true });
+				}
 			}
 		});
 		ui.onSponsoredDismiss = () => {
@@ -191,56 +215,90 @@
 	// the others. Writes now re-read + merge inside a Web Lock (when
 	// available; same-origin tabs share it) so concurrent tabs union
 	// history/profiles and never overwrite a newer snapshot/context.
-	function persistWrite(write) {
+	let coalescedWrite = null;
+	let coalesceTimer = null;
+	function persistWrite(write, opts = {}) {
+		// Coalesce high-frequency snapshot/history/profile writes
+		// (SSE bursts, forged-event floods) into one store RPC/sec.
+		// Settings/clear/replace/context writes are immediate.
+		const coalescable = !opts.replace
+			&& Object.keys(write).every((k) => ['ccSnapshot', 'ccHistory', 'ccProfiles', 'ccForecastLog'].includes(k));
+		if (!coalescable) {
+			if (coalescedWrite) {
+				const pending = coalescedWrite;
+				coalescedWrite = null;
+				clearTimeout(coalesceTimer);
+				persistWriteNow(pending, {});
+			}
+			return persistWriteNow(write, opts);
+		}
+		coalescedWrite = { ...(coalescedWrite || {}), ...write };
+		if (!coalesceTimer) {
+			coalesceTimer = setTimeout(() => {
+				coalesceTimer = null;
+				const pending = coalescedWrite;
+				coalescedWrite = null;
+				if (pending) persistWriteNow(pending, {});
+			}, 1000);
+		}
+		return Promise.resolve();
+	}
+
+	function persistWriteNow(write, { replace = false } = {}) {
 		if (!ext?.storage?.local) return Promise.resolve();
-		const doWrite = async () => {
-			try {
-				const stored = await ext.storage.local.get(Object.keys(write));
-				const merged = { ...write };
-				if (write.ccHistory && stored.ccHistory && CC.shared?.mergeHistory) {
-					let union = CC.shared.mergeHistory(stored.ccHistory, write.ccHistory);
-					if (currentOrgId) union = union.filter((pt) => !pt.accountId || pt.accountId === currentOrgId);
-					merged.ccHistory = union;
-					historyState = union;
-				}
-				if (write.ccProfiles && stored.ccProfiles && CC.shared?.mergeProfiles) {
-					merged.ccProfiles = CC.shared.mergeProfiles(stored.ccProfiles, write.ccProfiles);
-					profilesState = merged.ccProfiles;
-				}
-				if (write.ccSnapshot && stored.ccSnapshot
-					&& (stored.ccSnapshot.updatedAt || 0) > (write.ccSnapshot.updatedAt || 0)) {
-					delete merged.ccSnapshot; // a newer tab already wrote
-				}
-				if (write.ccContext && stored.ccContext
-					&& (stored.ccContext.updatedAt || 0) > (write.ccContext.updatedAt || 0)) {
-					delete merged.ccContext;
-				}
-				if (write.ccDraft && stored.ccDraft
-					&& (stored.ccDraft.updatedAt || 0) > (write.ccDraft.updatedAt || 0)) {
-					delete merged.ccDraft;
-				}
-				if (write.ccForecastLog && stored.ccForecastLog) {
-					const byKey = new Map();
-					for (const o of [...stored.ccForecastLog, ...write.ccForecastLog]) {
-						if (o && typeof o.t === 'number') byKey.set(`${o.t}|${o.window || ''}`, o);
-					}
-					merged.ccForecastLog = [...byKey.values()].sort((a, b) => a.t - b.t).slice(-200);
-					observationsState = merged.ccForecastLog;
-				}
-				if (write.ccSettings && stored.ccSettings?.sponsoredDismissed) {
-					merged.ccSettings = { ...write.ccSettings, sponsoredDismissed: true };
-				}
-				if (Object.keys(merged).length) await ext.storage.local.set(merged);
-			} catch { /* storage is best-effort */ }
+		const adopt = (merged) => {
+			if (!merged) return;
+			if (merged.ccHistory) historyState = merged.ccHistory;
+			if (merged.ccProfiles) profilesState = merged.ccProfiles;
+			if (merged.ccForecastLog) observationsState = merged.ccForecastLog;
 		};
-		try {
-			if (navigator.locks?.request) return navigator.locks.request('claude-counter-storage', doWrite);
-		} catch { /* fall through */ }
+		const directWrite = async () => {
+			const keys = [...new Set([...Object.keys(write), 'ccHistoryClearedAt'])];
+			const stored = await ext.storage.local.get(keys);
+			const merged = CC.shared.mergeStorageWrite(stored, write, { orgId: currentOrgId, replace });
+			adopt(merged);
+			if (Object.keys(merged).length) await ext.storage.local.set(merged);
+		};
+		const doWrite = async () => {
+			// Single-writer: background owns merge serialization across
+			// origins. Direct write is only a fallback if the worker
+			// is unreachable (e.g. mid-update).
+			if (ext.runtime?.sendMessage) {
+				try {
+					const res = await ext.runtime.sendMessage({
+						type: 'cc:storage-write', write, replace, orgId: currentOrgId
+					});
+					if (res?.ok) { adopt(res.merged); return; }
+					throw new Error(res?.error || 'storage RPC refused');
+				} catch (err) {
+					console.warn('Claude Counter: storage RPC failed, direct write', err);
+				}
+			}
+			try {
+				await directWrite();
+			} catch (err) {
+				if (!/quota/i.test(String(err?.message || err))) {
+					console.warn('Claude Counter: storage write failed', err);
+					return;
+				}
+				// Quota: shed bulkiest optional state, retry once.
+				console.warn('Claude Counter: storage quota, retrying trimmed', err);
+				try {
+					const trimmed = { ccSchemaVersion: CC.shared.SCHEMA_VERSION };
+					if (write.ccSnapshot) trimmed.ccSnapshot = write.ccSnapshot;
+					if (write.ccSettings) trimmed.ccSettings = write.ccSettings;
+					trimmed.ccProfiles = CC.shared.trimProfilesForQuota(profilesState);
+					await ext.storage.local.set(trimmed);
+				} catch (retryErr) {
+					console.warn('Claude Counter: storage unavailable', retryErr);
+				}
+			}
+		};
 		return doWrite();
 	}
 
 	// Bridge must be ready before we can make requests
-	const bridgeReady = CC.injectBridgeOnce();
+	let bridgeReady = CC.injectBridgeOnce();
 
 	function applyUsageUpdate(normalized, source, rawForClassify) {
 		if (!normalized) {
@@ -257,6 +315,42 @@
 			return;
 		}
 		const now = Date.now();
+		if (source === 'usage' && pendingOrgReplace && pendingOrgReplace === currentOrgId) {
+			pendingOrgReplace = null;
+			persistWrite({
+				ccProfiles: profilesState, ccHistory: historyState,
+				ccContext: contextState, ccDraft: null
+			}, { replace: true });
+		}
+		// Snapshot integrity: an implausible all-zero reading (forged
+		// event, partial payload, upstream glitch) never overwrites a
+		// good one before its reset time. mergeSnapshot was tested
+		// but unwired; this is its production call site.
+		if (usageState && CC.shared?.mergeSnapshot && CC.shared?.makeSnapshot) {
+			const prevSnap = CC.shared.makeSnapshot({
+				usage: usageState, state: 'ok', source, orgId: currentOrgId, nowMs: lastUsageUpdateMs || now
+			});
+			const nextSnap = CC.shared.makeSnapshot({
+				usage: normalized, state: 'ok', source, orgId: currentOrgId, nowMs: now
+			});
+			if (CC.shared.mergeSnapshot(prevSnap, nextSnap, now).usage === usageState
+				&& normalized !== usageState) {
+				ui.setUsage(usageState, lastUsageUpdateMs); // stale, not zero
+				return;
+			}
+		}
+		// Identical reading: refresh UI clock only. Replayed/forged
+		// events must not rewrite storage or keep a dead snapshot
+		// looking fresh via updatedAt.
+		if (usageState
+			&& normalized.five_hour?.utilization === usageState.five_hour?.utilization
+			&& normalized.seven_day?.utilization === usageState.seven_day?.utilization
+			&& normalized.five_hour?.resets_at === usageState.five_hour?.resets_at
+			&& normalized.seven_day?.resets_at === usageState.seven_day?.resets_at
+			&& !pendingForecast) {
+			ui.setUsage(usageState, lastUsageUpdateMs);
+			return;
+		}
 		// Forecast-error feedback: compare the pre-send prediction made
 		// at generation start with the actual usage jump.
 		if (pendingForecast && now - pendingForecast.t < 10 * 60 * 1000 && CC.shared?.recordForecastObservation) {
@@ -404,11 +498,18 @@
 					lastConversationData = null;
 					ui.setUsage(usageState, target?.updatedAt || 0);
 					if (ext?.storage?.local) {
-						ext.storage.local.set({
-							ccProfiles: profilesState,
-							ccSnapshot: usageState ? { usage: usageState, state: 'ok', updatedAt: target?.updatedAt || Date.now(), source: 'profile', orgId: newOrgId } : null,
-							ccHistory: historyState, ccContext: contextState, ccDraft: null
-						}).catch(() => {});
+						// Cookie is page-writable: an unknown org does not
+						// authorize a destructive replace until the usage
+						// endpoint confirms it (applyUsageUpdate flushes).
+						if (target || !currentOrgId) {
+							persistWrite({
+								ccProfiles: profilesState,
+								ccSnapshot: usageState ? { usage: usageState, state: 'ok', updatedAt: target?.updatedAt || Date.now(), source: 'profile', orgId: newOrgId } : null,
+								ccHistory: historyState, ccContext: contextState, ccDraft: null
+							}, { replace: true });
+						} else {
+							pendingOrgReplace = newOrgId;
+						}
 					}
 				} else {
 					usageState = null;
@@ -418,7 +519,11 @@
 					lastConversationData = null;
 					ui.setUsage(null);
 					if (ext?.storage?.local) {
-						ext.storage.local.set({ ccSnapshot: null, ccHistory: [], ccContext: null, ccProfiles: {}, ccDraft: null }).catch(() => {});
+						if (!currentOrgId) {
+							persistWrite({ ccSnapshot: null, ccHistory: [], ccContext: null, ccProfiles: {}, ccDraft: null }, { replace: true });
+						} else {
+							pendingOrgReplace = newOrgId;
+						}
 					}
 				}
 				lastDraftForecast = null;
@@ -434,6 +539,7 @@
 	}
 
 	async function refreshUsage({ force = false } = {}) {
+		if (!(await bridgeReady)) bridgeReady = CC.injectBridgeOnce();
 		await bridgeReady;
 		const orgId = currentOrgId || getOrgIdFromCookie();
 		if (!orgId) return false;
@@ -493,6 +599,7 @@
 	}
 
 	async function refreshConversation() {
+		if (!(await bridgeReady)) bridgeReady = CC.injectBridgeOnce();
 		await bridgeReady;
 		if (!currentConversationId) {
 			ui.setConversationMetrics();
@@ -504,7 +611,8 @@
 		updateOrgIdIfNeeded(orgId);
 
 		try {
-			await CC.bridge.requestConversation(orgId, currentConversationId);
+			const data = await CC.bridge.requestConversation(orgId, currentConversationId);
+			await handleConversationPayload({ orgId, conversationId: currentConversationId, data });
 		} catch {
 			// ignore
 		}
@@ -522,7 +630,24 @@
 		}
 	}
 
-	async function handleConversationPayload({ orgId, conversationId, data }) {
+	async function handleConversationPayload(payload) {
+		// Single-flight: concurrent payloads queue latest-only instead
+		// of running concurrent tokenizations that discard each other.
+		if (conversationInFlight) { conversationPending = payload; return; }
+		conversationInFlight = true;
+		try {
+			await handleConversationPayloadNow(payload);
+			while (conversationPending) {
+				const next = conversationPending;
+				conversationPending = null;
+				await handleConversationPayloadNow(next);
+			}
+		} finally {
+			conversationInFlight = false;
+		}
+	}
+
+	async function handleConversationPayloadNow({ orgId, conversationId, data }) {
 		if (!conversationId || conversationId !== currentConversationId) return;
 		if (orgId && currentOrgId && orgId !== currentOrgId) return; // stale org
 		updateOrgIdIfNeeded(orgId);
@@ -559,8 +684,8 @@
 			// Keep last good usage; record refused state + reset floor.
 			const snap = CC.shared?.makeSnapshot
 				? { ...CC.shared.makeSnapshot({ usage: usageState, state: 'limit-refused', source: 'sse', orgId: currentOrgId }),
-					updatedAt: lastUsageUpdateMs || Date.now(), resetsAtMs }
-				: { usage: usageState, state: 'limit-refused', updatedAt: lastUsageUpdateMs, resetsAtMs };
+					usageUpdatedAt: lastUsageUpdateMs || null, resetsAtMs }
+				: { usage: usageState, state: 'limit-refused', updatedAt: Date.now(), usageUpdatedAt: lastUsageUpdateMs || null, resetsAtMs };
 			persistWrite({ ccSnapshot: snap });
 		}
 		if (usageState) ui.setUsage(usageState, lastUsageUpdateMs);
@@ -751,8 +876,9 @@
 	handleUrlChange();
 
 	function tick() {
-		ui.tick();
-		checkQueueReminder();
+		// Error-isolated: one throwing section must not kill the loop.
+		try { ui.tick(); } catch (err) { console.warn('Claude Counter tick', err); }
+		try { checkQueueReminder(); } catch (err) { console.warn('Claude Counter queue', err); }
 
 		// Refresh usage when a window ends (5h / 7d). SSE won't fire at rollover unless a message is sent.
 		const now = Date.now();
@@ -791,10 +917,10 @@
 			})
 			: (document.hidden ? null : 1000);
 		if (delay === null) return; // hidden: visibilitychange re-arms
-		tickTimer = setTimeout(() => { tick(); scheduleTick(); }, delay);
+		tickTimer = setTimeout(() => { try { tick(); } finally { scheduleTick(); } }, delay);
 	}
 	document.addEventListener('visibilitychange', () => {
-		if (!document.hidden) { tick(); }
+		if (!document.hidden) { try { tick(); } catch { /* scheduleTick below */ } }
 		scheduleTick();
 	});
 	scheduleTick();

@@ -8,8 +8,8 @@
  *   2. Wrap history.pushState/replaceState to fire cc:urlchange events,
  *      since claude.ai is a SPA and doesn't trigger normal navigation.
  *   3. Handle RPC requests from the content script (via postMessage)
- *      to fetch /usage data and compute SHA-256 hashes — operations
- *      that need the page's origin cookies or crypto.subtle access.
+ *      to fetch /usage and conversation data — operations that need
+ *      the page's origin cookies.
  *
  * Communication protocol:
  *   Content script -> bridge:  { cc: 'ClaudeCounter', type: 'cc:request', requestId, kind, payload }
@@ -19,7 +19,17 @@
 (() => {
 	'use strict';
 
+	// Double-injection guard: extension reload/reinjection must not
+	// stack duplicate fetch wrappers or RPC responders.
+	if (window.__claudeCounterBridgeV1) return;
+	window.__claudeCounterBridgeV1 = true;
+
 	const CC_MARKER = 'ClaudeCounter';
+	// Byte budgets at the trust boundary: a hostile or broken page
+	// payload must never make us clone/parse/postMessage unbounded data.
+	const MAX_SSE_EVENT_BYTES = 262144;
+	const MAX_USAGE_BYTES = 1048576;
+	const MAX_CONVERSATION_BYTES = 16777216;
 
 	// Capture original fetch before anyone else can wrap it
 	const originalFetch = window.fetch;
@@ -28,15 +38,16 @@
 	const originalPushState = history.pushState.bind(history);
 	const originalReplaceState = history.replaceState.bind(history);
 
+	// Fail-open: an interceptor must never break the host page.
 	history.pushState = function (...args) {
 		const result = originalPushState(...args);
-		window.dispatchEvent(new CustomEvent('cc:urlchange'));
+		try { window.dispatchEvent(new CustomEvent('cc:urlchange')); } catch { /* host first */ }
 		return result;
 	};
 
 	history.replaceState = function (...args) {
 		const result = originalReplaceState(...args);
-		window.dispatchEvent(new CustomEvent('cc:urlchange'));
+		try { window.dispatchEvent(new CustomEvent('cc:urlchange')); } catch { /* host first */ }
 		return result;
 	};
 
@@ -48,13 +59,16 @@
 
 		// Detect generation start (completion requests, claude.ai only)
 		if (sameOrigin && method === 'POST' && (url.includes('/completion') || url.includes('/retry_completion'))) {
-			post('cc:generation_start', {});
+			try { post('cc:generation_start', {}); } catch { /* host first */ }
 		}
 
 		const response = await originalFetch.apply(window, args);
 
 		const contentType = response.headers.get('content-type') || '';
-		if (sameOrigin && contentType.includes('event-stream')) {
+		// Only completion streams carry message_limit; teeing every
+		// event-stream on the origin wastes CPU and connection.
+		if (sameOrigin && contentType.includes('event-stream')
+			&& (url.includes('/completion') || url.includes('/retry_completion'))) {
 			handleEventStream(response);
 		}
 
@@ -103,12 +117,35 @@
 		return match ? { orgId: match[1], conversationId: match[2] } : null;
 	}
 
+	/** Read a response body as JSON with a hard byte cap (streaming,
+	 * so an oversized body is abandoned, not buffered whole). */
+	async function readJsonCapped(response, maxBytes) {
+		const declared = Number(response.headers.get('content-length'));
+		if (Number.isFinite(declared) && declared > maxBytes) return null;
+		const reader = response.body?.getReader?.();
+		if (!reader) {
+			const text = await response.text();
+			return text.length > maxBytes ? null : JSON.parse(text);
+		}
+		const decoder = new TextDecoder();
+		let text = '';
+		let bytes = 0;
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			bytes += value.byteLength;
+			if (bytes > maxBytes) { try { await reader.cancel(); } catch { /* gone */ } return null; }
+			text += decoder.decode(value, { stream: true });
+		}
+		text += decoder.decode();
+		return JSON.parse(text);
+	}
+
 	async function handleConversationResponse({ orgId, conversationId }, response) {
 		if (!response.ok) return; // error body is not a conversation
 		try {
-			const cloned = response.clone();
-			const data = await cloned.json();
-			post('cc:conversation', { orgId, conversationId, data });
+			const data = await readJsonCapped(response.clone(), MAX_CONVERSATION_BYTES);
+			if (data) post('cc:conversation', { orgId, conversationId, data });
 		} catch {
 			// ignore parse failures
 		}
@@ -122,10 +159,12 @@
 			const decoder = new TextDecoder();
 			let buffer = '';
 			let dataLines = [];
+			let dataBytes = 0;
 			const flushEvent = () => {
 				if (!dataLines.length) return;
-				const raw = dataLines.join('\n').trim();
+				const raw = dataBytes > MAX_SSE_EVENT_BYTES ? '' : dataLines.join('\n').trim();
 				dataLines = [];
+				dataBytes = 0;
 				if (raw) handleSseData(raw);
 			};
 			function handleSseData(raw) {
@@ -153,17 +192,23 @@
 				const { done, value } = await reader.read();
 				if (done) break;
 				buffer += decoder.decode(value, { stream: true });
-				if (buffer.length > 1048576) buffer = buffer.slice(-1048576); // cap runaway line
-				if (dataLines.length > 4096) dataLines = dataLines.slice(-4096); // cap runaway event
+				if (buffer.length > MAX_SSE_EVENT_BYTES) buffer = ''; // drop runaway line
+				if (dataLines.length > 4096) { dataLines = []; dataBytes = 0; } // drop runaway event
 				const lines = buffer.split(/\r\n|\r|\n/);
 				buffer = lines.pop() || '';
 				for (const line of lines) {
 					if (line === '') { flushEvent(); continue; }
-					if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+					if (line.startsWith('data:')) {
+						const chunk = line.slice(5).trim();
+						dataBytes += chunk.length;
+						if (dataBytes <= MAX_SSE_EVENT_BYTES) dataLines.push(chunk);
+					}
 				}
 			}
 			buffer += decoder.decode(); // flush decoder at EOF
-			if (buffer.startsWith('data:')) dataLines.push(buffer.slice(5).trim());
+			if (buffer.startsWith('data:') && buffer.length <= MAX_SSE_EVENT_BYTES) {
+				dataLines.push(buffer.slice(5).trim());
+			}
 			flushEvent();
 		} catch {
 			// best-effort; don't break claude.ai
@@ -175,7 +220,7 @@
 	 * @property {'ClaudeCounter'} cc
 	 * @property {'cc:request'} type
 	 * @property {string} requestId
-	 * @property {'usage'|'conversation'|'hash'} kind
+	 * @property {'usage'|'conversation'|'ping'} kind
 	 * @property {Object} payload
 	 * Runtime mirror of shared/reliability.js validateBridgeRequest
 	 * (the page world cannot load extension shared code). Keep in sync.
@@ -185,25 +230,29 @@
 		if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
 		if (data.cc !== CC_MARKER || data.type !== 'cc:request') return null;
 		if (typeof data.requestId !== 'string' || data.requestId.length > 128) return null;
-		if (!['usage', 'conversation', 'hash'].includes(data.kind)) return null;
+		if (!['usage', 'conversation', 'ping'].includes(data.kind)) return null;
 		const payload = data.payload;
 		if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
 		if (data.kind === 'usage' && !ID_RE.test(String(payload.orgId || ''))) return null;
 		if (data.kind === 'conversation'
 			&& (!ID_RE.test(String(payload.orgId || '')) || !ID_RE.test(String(payload.conversationId || '')))) return null;
-		if (data.kind === 'hash' && (typeof payload.text !== 'string' || payload.text.length > 2000000)) return null;
 		return data;
 	}
 
 	/** fetch + JSON body under one hard timeout (headers alone
 	 * resolving used to let a hung body outlive the client timeout). */
-	async function fetchJsonWithTimeout(url, opts = {}, timeoutMs = 10000) {
+	async function fetchJsonWithTimeout(url, opts = {}, timeoutMs = 10000, maxBytes = MAX_USAGE_BYTES) {
 		const controller = new AbortController();
 		const timer = setTimeout(() => controller.abort(), timeoutMs);
 		try {
 			const res = await originalFetch(url, { ...opts, signal: controller.signal });
-			const json = await res.json().catch(() => null);
-			return { res, json };
+			let json = null;
+			let bodyError = false;
+			try {
+				json = await readJsonCapped(res, maxBytes);
+				if (json === null && res.ok) bodyError = true; // oversized/unparseable
+			} catch { bodyError = true; }
+			return { res, json, bodyError };
 		} finally {
 			clearTimeout(timer);
 		}
@@ -215,8 +264,8 @@
 	// flooded requests could hammer those endpoints with the user's
 	// cookies — dedupe requestIds and rate-limit per kind.
 	const seenRequestIds = new Map(); // requestId -> expiry ms
-	const lastRequestAt = { usage: 0, conversation: 0, hash: 0 };
-	const MIN_INTERVAL_MS = { usage: 1500, conversation: 750, hash: 100 };
+	const lastRequestAt = { usage: 0, conversation: 0, ping: 0 };
+	const MIN_INTERVAL_MS = { usage: 1500, conversation: 750, ping: 250 };
 	function admitRequest(data) {
 		const now = Date.now();
 		for (const [id, exp] of seenRequestIds) if (exp < now) seenRequestIds.delete(id);
@@ -240,28 +289,20 @@
 
 		const { requestId, kind, payload } = data;
 		try {
-			if (kind === 'hash') {
-				const text = typeof payload?.text === 'string' ? payload.text : '';
-				if (!text || !crypto?.subtle?.digest) {
-					postResponse(requestId, false, null, 'Hash unavailable');
-					return;
-				}
-				const buffer = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-				const bytes = new Uint8Array(buffer);
-				const hash = Array.from(bytes.slice(0, 8), (b) => b.toString(16).padStart(2, '0')).join('');
-				postResponse(requestId, true, { hash }, null);
+			if (kind === 'ping') {
+				postResponse(requestId, true, { bridgeVersion: 1 }, null);
 				return;
 			}
 
 			if (kind === 'usage') {
 				const orgId = payload?.orgId;
 				if (!orgId) throw new Error('Missing orgId');
-				const { res, json } = await fetchJsonWithTimeout(`https://claude.ai/api/organizations/${orgId}/usage`, {
+				const { res, json, bodyError } = await fetchJsonWithTimeout(`https://claude.ai/api/organizations/${orgId}/usage`, {
 					method: 'GET',
 					credentials: 'include'
 				});
 				const retryAfter = Number(res.headers.get('retry-after')) || null;
-				postResponse(requestId, true, { status: res.status, body: json, retryAfterSec: retryAfter }, null);
+				postResponse(requestId, true, { status: bodyError && res.ok ? 502 : res.status, body: json, retryAfterSec: retryAfter }, null);
 				return;
 			}
 
@@ -274,10 +315,12 @@
 				const { res, json } = await fetchJsonWithTimeout(url, {
 					method: 'GET',
 					credentials: 'include'
-				}, 20000);
+				}, 20000, MAX_CONVERSATION_BYTES);
 				if (!res.ok) throw new Error(`Conversation fetch ${res.status}`);
-				if (!json) throw new Error('Conversation fetch: bad JSON');
-				post('cc:conversation', { orgId, conversationId, data: json });
+				if (!json) throw new Error('Conversation fetch: bad or oversized JSON');
+				// Response only: the caller owns it. (This used to also
+				// post a cc:conversation event, cloning the whole tree
+				// through postMessage twice.)
 				postResponse(requestId, true, json, null);
 				return;
 			}
