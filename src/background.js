@@ -270,6 +270,11 @@ ext.storage.onChanged.addListener((changes, area) => {
 	if (changes.ccSnapshot || changes.ccSettings) maybeQueueResetNotify().catch(swallow('queue'));
 });
 
+// Readings age without any storage change. With no alarms permission,
+// switching tabs is the wake-up that lets an old badge turn grey. The
+// event needs no permission; which tab it was is never looked at.
+ext.tabs?.onActivated?.addListener(() => { refreshBadge(); });
+
 // Every worker start (install, update, wake) passes through here.
 migrateStore().catch(swallow('migration'));
 pruneStore().catch(swallow('prune'));

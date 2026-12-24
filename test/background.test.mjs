@@ -17,7 +17,8 @@ function loadShared(extra = {}) {
 }
 const s = loadShared().ClaudeCounter.shared;
 
-function startWorker(stored = {}, { failSet = () => null } = {}) {
+function startWorker(stored = {}, { failSet = () => null, tabs } = {}) {
+	const badgeColors = [];
 	const sets = [];
 	const created = [];
 	const shown = [];
@@ -25,6 +26,7 @@ function startWorker(stored = {}, { failSet = () => null } = {}) {
 	let changed = null;
 	const on = { addListener() {} };
 	const chrome = {
+		tabs,
 		runtime: {
 			id: 'ext', getURL: (p) => `chrome-extension://ext/${p}`,
 			onMessage: { addListener: (fn) => messageListeners.push(fn) }, onInstalled: on, onStartup: on
@@ -41,7 +43,7 @@ function startWorker(stored = {}, { failSet = () => null } = {}) {
 			},
 			onChanged: { addListener: (fn) => { changed = fn; } }
 		},
-		action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {}, setTitle: async () => {} },
+		action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async ({ color }) => { badgeColors.push(color); }, setTitle: async () => {} },
 		permissions: { contains: async () => true },
 		notifications: { create: async (id, options) => { created.push(id); shown.push(options); }, onClicked: on }
 	};
@@ -50,7 +52,7 @@ function startWorker(stored = {}, { failSet = () => null } = {}) {
 		const results = messageListeners.map((fn) => fn(message, sender, (r) => resolve(plain(r))));
 		if (!results.includes(true)) resolve(undefined);
 	});
-	return { stored, sets, created, shown, send, change: (c) => changed(c, 'local') };
+	return { badgeColors, stored, sets, created, shown, send, change: (c) => changed(c, 'local') };
 }
 
 test('worker: migration lands before the first write and never downgrades', async () => {
@@ -232,4 +234,42 @@ test('bridge client: failing listeners are isolated; dead bridge is re-injected,
 	alive = true;
 	assert.equal(await CC.injectBridgeOnce(), true);
 	assert.equal(elements.length, 1);
+});
+
+test('badge: switching tabs greys out a reading that went stale without any write', async () => {
+	let activated = null;
+	const stored = { ccSnapshot: { usage: { five_hour: { utilization: 40 } }, state: 'ok', updatedAt: Date.now() } };
+	const worker = startWorker(stored, { tabs: { onActivated: { addListener: (fn) => { activated = fn; } } } });
+	await settle();
+	assert.notEqual(worker.badgeColors.at(-1), '#6b7280');
+	stored.ccSnapshot.updatedAt -= 3600000; // an hour passes, nothing is written
+	activated({ tabId: 1 });
+	await settle();
+	assert.equal(worker.badgeColors.at(-1), '#6b7280');
+});
+
+test('bridge: Retry-After is read as seconds or as an HTTP date', async () => {
+	const ask = async (retryAfter) => {
+		const listeners = {};
+		const posted = [];
+		const context = vm.createContext({
+			setTimeout, clearTimeout, AbortController, TextDecoder, Request, location: { origin: 'https://claude.ai' },
+			history: { pushState() {}, replaceState() {} }, postMessage: (m) => posted.push(m),
+			addEventListener: (type, fn) => { listeners[type] = fn; },
+			fetch: async () => new globalThis.Response('{}', { status: 429, headers: retryAfter ? { 'retry-after': retryAfter } : {} })
+		});
+		context.window = context;
+		vm.runInContext(read('src/injected/bridge.js'), context);
+		const send = (kind) => listeners.message({ source: vm.runInContext('window', context), origin: 'https://claude.ai',
+			data: { cc: 'ClaudeCounter', type: 'cc:request', requestId: kind, kind, payload: { orgId: 'o', conversationId: 'c' } } });
+		await send('usage');
+		await send('conversation');
+		assert.deepEqual(posted.map((m) => [m.ok, m.payload.status]), [[true, 429], [false, 429]]);
+		assert.equal(posted[0].payload.retryAfterSec, posted[1].payload.retryAfterSec);
+		return posted[0].payload.retryAfterSec;
+	};
+	assert.equal(await ask('120'), 120);
+	const fromDate = await ask(new Date(Date.now() + 300000).toUTCString());
+	assert.ok(fromDate > 290 && fromDate <= 300, `${fromDate}`);
+	for (const none of [null, 'soon', '0', new Date(Date.now() - 60000).toUTCString()]) assert.equal(await ask(none), null);
 });

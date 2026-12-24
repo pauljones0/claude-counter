@@ -111,7 +111,11 @@
 	let pendingOrgReplace = null; // cookie org awaiting endpoint confirmation
 	let conversationPending = null;
 	let lastDraftSignature = '';
-	const rolloverHandledForResetMs = { five_hour: null, seven_day: null };
+	const rollover = { five_hour: null, seven_day: null }; // {resetMs, tries, nextMs}
+	const ZERO_CONFIRM_MS = 5 * 60000;
+	let zeroSinceMs = 0; // first of the endpoint's unexplained all-zero readings
+	let zeroRecheckMs = 0;
+	let conversationRetryTimer = null;
 
 	/** Cache parsed reset times (no Date.parse per tick). Call wherever
 	 * usageState is replaced, or rollover watches the wrong window. */
@@ -142,7 +146,7 @@
 			// Show last known usage immediately, marked stale if old,
 			// instead of blank bars until the first fetch lands.
 			if (!historyState.length) historyState = CC.shared.applyClearTombstone(CC.shared.normalizeHistory(stored.ccHistory), stored.ccHistoryClearedAt);
-			if (!Object.keys(profilesState).length) profilesState = stored.ccProfiles || {};
+			if (!Object.keys(profilesState).length) profilesState = CC.shared.clearProfiles(stored.ccProfiles, stored.ccHistoryClearedAt) || {};
 			if (!observationsState.length) observationsState = CC.shared.normalizeObservations ? CC.shared.normalizeObservations(stored.ccForecastLog) : [];
 			scheduleTick(); // a hidden tab wakes only for an armed reminder
 			const cookieOrg = getOrgIdFromCookie();
@@ -187,6 +191,9 @@
 				ui.setUsage(usageState, lastUsageUpdateMs);
 				scheduleTick();
 				refreshOpenDraft();
+			} else if (snap?.state === 'no-limits' && (snap.updatedAt || 0) > lastUsageUpdateMs
+				&& isCurrentOrg(snap.orgId)) {
+				clearUsage(snap.updatedAt);
 			}
 			if (typeof changes.ccHistoryClearedAt?.newValue === 'number') {
 				// Clear-history tombstone from popup/another tab: drop
@@ -234,6 +241,18 @@
 	}
 
 
+	/** After an extension update this script is orphaned: its runtime
+	 * loses its id and nothing can be stored. Say so, once. */
+	const hadRuntime = !!ext?.runtime?.id;
+	let orphaned = false;
+	function checkOrphaned() {
+		if (!orphaned && hadRuntime && !ext.runtime?.id) {
+			orphaned = true;
+			ui.setReloadNeeded();
+		}
+		return orphaned;
+	}
+
 	// Multi-tab safe persistence: every tab holds whole-object state,
 	// so writes go to the background, which re-reads and merges them on
 	// one chain (shared/storage.js). Tabs union history/profiles and
@@ -270,7 +289,7 @@
 	window.addEventListener('pagehide', () => { flushCoalescedWrite(); });
 
 	async function persistWriteNow(write, { replace = false, orgId = currentOrgId } = {}) {
-		if (!ext?.storage?.local) return;
+		if (checkOrphaned() || !ext?.storage?.local) return;
 		let merged;
 		try {
 			merged = await CC.shared.sendStorageWrite(ext, write, { replace, orgId });
@@ -322,47 +341,87 @@
 	// Bridge must be ready before we can make requests
 	let bridgeReady = CC.injectBridgeOnce();
 
-	function applyUsageUpdate(normalized, source, rawForClassify) {
-		const noLimits = !normalized && CC.shared?.classifyUsage(rawForClassify, null) === 'no-limits';
-		if (normalized || noLimits) confirmOrgSwitch(source);
-		if (!normalized) {
+	/** This account has no limits: old bars must not linger. */
+	function clearUsage(atMs) {
+		usageState = null;
+		lastUsageUpdateMs = atMs;
+		zeroSinceMs = zeroRecheckMs = 0;
+		cacheResetTimes(null);
+		ui.setUsage(null, atMs);
+	}
+
+	/** Fill a reading's gaps from the one we hold. */
+	function mergeReading(next, prev, source, raw) {
+		if (!prev) return next;
+		if (source === 'sse') {
+			// Partial SSE frames (one window, no buckets/credits/plan)
+			// must not erase known fields. Endpoint payloads replace
+			// wholesale, so removed buckets / plan changes take effect.
+			return {
+				...prev, ...next,
+				five_hour: next.five_hour || prev.five_hour || null,
+				seven_day: next.seven_day || prev.seven_day || null,
+				buckets: next.buckets?.length ? next.buckets : prev.buckets,
+				credits: next.credits || prev.credits,
+				plan: next.plan || prev.plan
+			};
+		}
+		// Endpoint: keep buckets/credits only when the payload
+		// carries no bucket/credit-shaped keys at all.
+		const keys = Object.keys(raw || {});
+		const hasBucketKeys = keys.some((k) => k === 'limits' || /^(seven_day|weekly|five_hour|session)[_-]/i.test(k));
+		const hasCreditKeys = keys.some((k) => ['credits', 'prepaid_credits', 'extra_usage', 'overage'].includes(k));
+		const out = { ...next };
+		if (!out.buckets?.length && !hasBucketKeys) out.buckets = prev.buckets;
+		if (!out.credits && !hasCreditKeys) out.credits = prev.credits;
+		if (!out.buckets?.length) delete out.buckets;
+		if (!out.credits) delete out.credits;
+		return out;
+	}
+
+	function applyUsageUpdate(reading, source, raw) {
+		const now = Date.now();
+		// Only the endpoint can say "no limits"; a stream frame without
+		// readable windows is just a frame we could not read.
+		const noLimits = !reading && source === 'usage' && CC.shared?.classifyUsage(raw, null) === 'no-limits';
+		if (reading || noLimits) confirmOrgSwitch(source);
+		if (!reading) {
 			// Free plan / no limits: record the state so the popup can
 			// explain instead of showing zeros or a stale snapshot.
-			if (noLimits && ext?.storage?.local) {
-				const snap = CC.shared.makeSnapshot
-					? CC.shared.makeSnapshot({ usage: null, state: 'no-limits', source, orgId: currentOrgId })
-					: { usage: null, state: 'no-limits', updatedAt: Date.now(), fetchedAt: Date.now(), source, orgId: currentOrgId };
-				persistWrite({ ccSnapshot: snap });
-			}
-			// Failed/empty refresh: keep the last good reading, mark stale.
-			if (usageState) ui.setUsage(usageState, lastUsageUpdateMs);
+			if (noLimits) {
+				clearUsage(now);
+				persistWrite({ ccSnapshot: CC.shared.makeSnapshot({ usage: null, state: 'no-limits', source, orgId: currentOrgId, nowMs: now }) });
+			} else if (usageState) ui.setUsage(usageState, lastUsageUpdateMs); // unreadable: keep, mark stale
 			return;
 		}
-		const now = Date.now();
+		// Merged first: a frame with only a zero session window is not
+		// an all-zero reading while weekly usage is known.
+		let normalized = mergeReading(reading, usageState, source, raw);
 		// Snapshot integrity: an implausible all-zero reading (forged
-		// event, partial payload, upstream glitch) never overwrites a
-		// good one before its reset time. mergeSnapshot was tested
-		// but unwired; this is its production call site.
-		if (usageState && CC.shared?.mergeSnapshot && CC.shared?.makeSnapshot) {
-			const prevSnap = CC.shared.makeSnapshot({
-				usage: usageState, state: 'ok', source, orgId: currentOrgId, nowMs: lastUsageUpdateMs || now
-			});
-			const nextSnap = CC.shared.makeSnapshot({
-				usage: normalized, state: 'ok', source, orgId: currentOrgId, nowMs: now
-			});
-			if (CC.shared.mergeSnapshot(prevSnap, nextSnap, now).usage === usageState
-				&& normalized !== usageState) {
+		// event, upstream glitch) never overwrites a good one before its
+		// reset time, unless the endpoint still says so minutes later:
+		// then the limits really were reset early.
+		const zeroConfirmed = source === 'usage' && zeroSinceMs > 0 && now - zeroSinceMs >= ZERO_CONFIRM_MS;
+		if (usageState) {
+			const snapshotOf = (usage, nowMs) => CC.shared.makeSnapshot({ usage, source, orgId: currentOrgId, nowMs });
+			if (CC.shared.mergeSnapshot(snapshotOf(usageState, lastUsageUpdateMs || now),
+				snapshotOf(normalized, now), now, { zeroConfirmed }).usage === usageState) {
+				if (source === 'usage') {
+					zeroSinceMs = zeroSinceMs || now;
+					zeroRecheckMs = zeroSinceMs + ZERO_CONFIRM_MS;
+				}
 				ui.setUsage(usageState, lastUsageUpdateMs); // stale, not zero
 				return;
 			}
 		}
+		zeroSinceMs = zeroRecheckMs = 0;
 		// Identical event: refresh UI clock only. Replayed/forged
 		// events must not rewrite storage or keep a dead snapshot
 		// looking fresh via updatedAt. An identical endpoint reading
 		// is confirmation: it renews updatedAt and clears a stored
 		// limit-refused state.
 		if (usageState && source !== 'usage' && !pendingForecast
-			&& repeatsReading(normalized, usageState)) {
+			&& repeatsReading(reading, usageState)) {
 			ui.setUsage(usageState, lastUsageUpdateMs);
 			return;
 		}
@@ -370,10 +429,10 @@
 		// at generation start with the actual usage jump.
 		if (pendingForecast && now - pendingForecast.t < 10 * 60 * 1000 && CC.shared?.recordForecastObservation) {
 			const f = pendingForecast.forecast;
-			const actualSession = normalized.five_hour && pendingForecast.prevSession !== null
-				? normalized.five_hour.utilization - pendingForecast.prevSession : null;
-			const actualWeekly = normalized.seven_day && pendingForecast.prevWeekly !== null
-				? normalized.seven_day.utilization - pendingForecast.prevWeekly : null;
+			const actualSession = reading.five_hour && pendingForecast.prevSession !== null
+				? reading.five_hour.utilization - pendingForecast.prevSession : null;
+			const actualWeekly = reading.seven_day && pendingForecast.prevWeekly !== null
+				? reading.seven_day.utilization - pendingForecast.prevWeekly : null;
 			if (actualSession > 0.01 && actualSession < 50) {
 				observationsState = CC.shared.recordForecastObservation(observationsState, {
 					t: now, window: 'session', weightedTokens: f.weightedTokens,
@@ -393,49 +452,19 @@
 		}
 		// Free/no-5h plans: stored reading is a floor until reset —
 		// a dropping partial payload must not erase usage.
-		if (CC.shared?.applyUsageFloor && usageState) {
+		if (usageState && !zeroConfirmed) {
 			const freeish = !normalized.five_hour || /free/i.test(normalized.plan || '');
 			normalized = CC.shared.applyUsageFloor(usageState, normalized, { apply: freeish, nowMs: now });
 		}
 		const previousUsage = usageState;
 		const previousUsageAt = lastUsageUpdateMs || null;
-		if (previousUsage && source === 'sse') {
-			// Partial SSE frames (one window, no buckets/credits/plan)
-			// must not erase known fields. Endpoint payloads replace
-			// wholesale, so removed buckets / plan changes take effect.
-			normalized = {
-				...previousUsage, ...normalized,
-				five_hour: normalized.five_hour || previousUsage.five_hour || null,
-				seven_day: normalized.seven_day || previousUsage.seven_day || null,
-				buckets: normalized.buckets?.length ? normalized.buckets : previousUsage.buckets,
-				credits: normalized.credits || previousUsage.credits,
-				plan: normalized.plan || previousUsage.plan,
-				orgId: normalized.orgId || previousUsage.orgId
-			};
-		} else if (previousUsage) {
-			// Endpoint: keep buckets/credits only when the payload
-			// carries no bucket/credit-shaped keys at all.
-			const raw = rawForClassify && typeof rawForClassify === 'object' ? rawForClassify : {};
-			const hasBucketKeys = 'limits' in raw || Object.keys(raw).some((k) => /^(seven_day|weekly|five_hour|session)[_-]/i.test(k));
-			const hasCreditKeys = ['credits', 'prepaid_credits', 'extra_usage', 'overage'].some((k) => k in raw);
-			normalized = {
-				...normalized,
-				buckets: normalized.buckets?.length ? normalized.buckets
-					: hasBucketKeys ? normalized.buckets : previousUsage.buckets,
-				credits: normalized.credits || (hasCreditKeys ? null : previousUsage.credits)
-			};
-			if (!normalized.buckets?.length) delete normalized.buckets;
-			if (!normalized.credits) delete normalized.credits;
-		}
 		usageState = normalized;
 		lastUsageUpdateMs = now;
 		if (source === 'sse') lastUsageSseMs = now;
 		cacheResetTimes(normalized);
 		ui.setUsage(normalized, now);
 		if (ext?.storage?.local) {
-			const snap = CC.shared?.makeSnapshot
-				? CC.shared.makeSnapshot({ usage: normalized, state: 'ok', source, orgId: currentOrgId, nowMs: now })
-				: { usage: normalized, state: 'ok', updatedAt: now, fetchedAt: now, source, orgId: currentOrgId };
+			const snap = CC.shared.makeSnapshot({ usage: normalized, source, orgId: currentOrgId, nowMs: now });
 			snap.previousUsage = previousUsage || null;
 			snap.previousUsageAt = previousUsage ? previousUsageAt : null;
 			const write = { ccSnapshot: snap };
@@ -546,6 +575,7 @@
 				lastUsageUpdateMs = restoredAtMs;
 				lastUsageFetchMs = 0;
 				lastUsageSseMs = 0;
+				zeroSinceMs = zeroRecheckMs = 0;
 				cacheResetTimes(usageState);
 				ui.setPreSend(null);
 			}
@@ -608,8 +638,7 @@
 			// don't count it toward 429 backoff.
 			if (/Rate limited or replayed/.test(e?.message || '')) { if (fetchAnswerDue) reportFetch('error'); return false; }
 			usageFailures++;
-			nextUsageRetryMs = Date.now() + (CC.shared?.retryDelayMs
-				? CC.shared.retryDelayMs(usageFailures, { status: 503 }) : 30000);
+			nextUsageRetryMs = Date.now() + CC.shared.retryDelayMs(usageFailures, { status: 503 });
 			reportFetch('error', nextUsageRetryMs);
 			if (usageState) ui.setUsage(usageState, lastUsageUpdateMs); // stale, not zero
 			return false;
@@ -633,13 +662,9 @@
 			if (raw.status >= 400) {
 				// Failed refresh never overwrites a good snapshot. A 429
 				// here throttles this poll; it says nothing about the
-				// user's own limit, so it is never "Limit reached".
+				// user's own limit, so it is never "Limit reached" (only
+				// a refused message is, see handleLimitRefused).
 				reportFetch(raw.status === 401 ? 'signed-out' : 'error', retryable ? nextUsageRetryMs : null);
-				// A refusal that means the user's own limit is reached is
-				// still recorded as such (Retry-After backoff is kept).
-				const refused = CC.shared?.parseLimitRefused
-					? CC.shared.parseLimitRefused(raw.body, raw.status) : null;
-				if (refused?.refused) handleLimitRefused({ error: raw.body, status: raw.status });
 				if (usageState) ui.setUsage(usageState, lastUsageUpdateMs);
 				return !retryable;
 			}
@@ -653,7 +678,8 @@
 		return true;
 	}
 
-	async function refreshConversation() {
+	async function refreshConversation(attempt = 1) {
+		clearTimeout(conversationRetryTimer);
 		if (!(await bridgeReady)) bridgeReady = CC.injectBridgeOnce();
 		await bridgeReady;
 		if (!currentConversationId) {
@@ -672,8 +698,16 @@
 			const data = await CC.bridge.requestConversation(orgId, conversationId,
 				{ isCurrent: () => conversationId === currentConversationId });
 			await handleConversationPayload({ orgId, conversationId, data });
-		} catch {
-			// ignore
+		} catch (err) {
+			// Timeouts, 429 and 5xx get three more tries while this chat
+			// stays open. An unreadable answer would only repeat itself.
+			const final = err?.status ? !CC.shared?.isRetryableStatus(err.status)
+				: /superseded|Invalid|Malformed/.test(err?.message || '');
+			if (final || attempt > 3 || conversationId !== currentConversationId) return;
+			clearTimeout(conversationRetryTimer);
+			conversationRetryTimer = setTimeout(() => {
+				if (conversationId === currentConversationId) refreshConversation(attempt + 1);
+			}, CC.shared.retryDelayMs(attempt, { status: err?.status ?? null, retryAfterSec: err?.retryAfterSec }));
 		}
 	}
 
@@ -698,6 +732,7 @@
 
 	async function handleConversationPayload(payload) {
 		if (!isUsablePayload(payload)) return;
+		clearTimeout(conversationRetryTimer); // the page's own fetch did it
 		// Single-flight: concurrent payloads queue latest-only instead
 		// of running concurrent tokenizations that discard each other.
 		if (conversationInFlight) {
@@ -785,9 +820,7 @@
 	function handleMessageLimit({ orgId, ...messageLimit }) {
 		if (!isEventForCurrentOrg(orgId)) return;
 		// Compressed stream frames expand before parsing.
-		const expanded = CC.shared?.extractStreamLimit
-			? CC.shared.extractStreamLimit(messageLimit) : messageLimit;
-		messageLimit = expanded || messageLimit;
+		messageLimit = CC.shared.extractStreamLimit(messageLimit) || messageLimit;
 		const parsed = parseUsageFromMessageLimit(messageLimit);
 		applyUsageUpdate(parsed, 'sse', messageLimit);
 	}
@@ -838,6 +871,7 @@
 		currentConversationId = getConversationId();
 		if (currentConversationId !== prevConversationId) {
 			conversationSeq++;
+			clearTimeout(conversationRetryTimer);
 			lastConversationRef = null;
 			lastContextMeta = {};
 			lastDraftSignature = '';
@@ -862,17 +896,12 @@
 		const prevOrgId = currentOrgId;
 		updateOrgIdIfNeeded(getOrgIdFromCookie());
 
-		if (!currentConversationId) {
-			ui.setConversationMetrics();
-			await storedReady; // a stored reading saves the fetch
-			if (!usageState || (prevOrgId && currentOrgId !== prevOrgId)) await refreshUsage();
-			return;
-		}
-
-		await refreshConversation();
-
-		// Usage is org-level, not conversation-level. Only fetch on first load or if stale.
-		if (!usageState) await refreshUsage();
+		// Side by side: a hung chat fetch must not hold up the usage bars.
+		const conversation = refreshConversation(); // clears the metrics when no chat is open
+		await storedReady; // a fresh stored reading saves the usage fetch
+		if (!usageState || CC.shared?.isStale(lastUsageUpdateMs)
+			|| (prevOrgId && currentOrgId !== prevOrgId)) await refreshUsage();
+		await conversation;
 	}
 
 	// No beforeunload cleanup: the listeners die with the page, and a
@@ -999,22 +1028,28 @@
 
 		// Refresh usage when a window ends (5h / 7d). SSE won't fire at rollover unless a message is sent.
 		const now = Date.now();
+		checkOrphaned();
 
 		for (const key of ['five_hour', 'seven_day']) {
-			if (usageResetMs[key] && now >= usageResetMs[key] && rolloverHandledForResetMs[key] !== usageResetMs[key]) {
-				const resetMs = usageResetMs[key];
-				refreshUsage({ force: true }).then((attempted) => {
-					if (attempted) rolloverHandledForResetMs[key] = resetMs;
-				}).catch(() => {});
-			}
+			const resetMs = usageResetMs[key];
+			if (!resetMs || now < resetMs) continue;
+			if (rollover[key]?.resetMs !== resetMs) rollover[key] = { resetMs, tries: 0, nextMs: 0 };
+			const state = rollover[key];
+			if (now < state.nextMs) continue;
+			// An answer that still names the old window (server lag, fast
+			// clock, unreadable body) is asked again after 1, 2, 4... min.
+			// A new window has its own resetMs and ends this.
+			refreshUsage({ force: true }).then((answered) => {
+				if (answered) state.nextMs = Date.now() + 60000 * 2 ** state.tries++;
+			}).catch(() => {});
 		}
 
-		// Optional hourly safety refresh.
-		const ONE_HOUR_MS = 60 * 60 * 1000;
-		const sseAge = now - lastUsageSseMs;
-		const anyAge = now - lastUsageUpdateMs;
-		if (!document.hidden && sseAge > ONE_HOUR_MS && anyAge > ONE_HOUR_MS) {
-			refreshUsage();
+		if (document.hidden) return;
+		if (zeroRecheckMs && now >= zeroRecheckMs) {
+			zeroRecheckMs = 0;
+			refreshUsage({ force: true }).catch(() => {});
+		} else if (CC.shared?.isStale(Math.max(lastUsageUpdateMs, lastUsageSseMs))) {
+			refreshUsage().catch(() => {}); // once the bars say "old numbers"
 		}
 	}
 
@@ -1026,14 +1061,12 @@
 	// not polled.
 	function scheduleTick() {
 		if (tickTimer) { clearTimeout(tickTimer); tickTimer = null; }
-		const delay = CC.shared?.nextTickDelayMs
-			? CC.shared.nextTickDelayMs({
-				hidden: document.hidden,
-				cacheUntilMs: ui.lastCachedUntilMs,
-				resetMsList: [usageResetMs.five_hour, usageResetMs.seven_day],
-				reminderMs: currentSettings?.queueReminder ? queueArmed?.resetMs : null
-			})
-			: (document.hidden ? null : 1000);
+		const delay = CC.shared.nextTickDelayMs({
+			hidden: document.hidden,
+			cacheUntilMs: ui.lastCachedUntilMs,
+			resetMsList: [usageResetMs.five_hour, usageResetMs.seven_day],
+			reminderMs: currentSettings?.queueReminder ? queueArmed?.resetMs : null
+		});
 		if (delay === null) return; // hidden: visibilitychange re-arms
 		tickTimer = setTimeout(() => { try { tick(); } finally { scheduleTick(); } }, delay);
 	}

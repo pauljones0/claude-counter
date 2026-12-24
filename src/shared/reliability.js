@@ -13,7 +13,7 @@
 	'use strict';
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 	const base = CC.shared || {};
-	base.core.assertDeps('reliability.js', ['normalizeSettings']);
+	base.core.assertDeps('reliability.js', ['normalizeSettings', 'parseResetMs', 'formatDurationMs']);
 	const { num } = base.core;
 
 	/**
@@ -70,7 +70,7 @@
 			...(Array.isArray(usage.buckets) ? usage.buckets : []).map((b) => ({ pct: b?.pct, w: b, hours: 168 }))
 		].filter(({ pct }) => num(pct) > 0);
 		return windows.every(({ w, hours }) => {
-			const resetMs = base.parseResetMs ? base.parseResetMs(w.resets_at) : null;
+			const resetMs = base.parseResetMs(w.resets_at);
 			if (resetMs) return nowMs >= resetMs;
 			const lengthMs = (num(w.window_hours) > 0 ? w.window_hours : hours) * 3600000;
 			return num(prev.updatedAt) !== null && nowMs - prev.updatedAt >= lengthMs;
@@ -80,15 +80,16 @@
 	/**
 	 * Merge a freshly fetched snapshot over the stored one. A failed,
 	 * empty, or implausible all-zero refresh never overwrites a good
-	 * reading: the previous usage is kept, only fetchedAt advances and
-	 * state records the failure so the UI can show "stale". Gaps stay
-	 * gaps — no synthetic points are invented. A genuine reset (zero
-	 * after the previous window's reset time passed) is accepted.
+	 * reading: the previous usage is kept and only fetchedAt advances,
+	 * so the UI can show "stale". Gaps stay gaps — no synthetic points
+	 * are invented. A genuine reset is accepted: zero after the used
+	 * windows' reset times, or (an early reset) zero that the caller
+	 * saw confirmed by a later reading.
 	 * @param {StoredSnapshot|null} prev
 	 * @param {StoredSnapshot|null} next
 	 * @returns {StoredSnapshot|null}
 	 */
-	function mergeSnapshot(prev, next, nowMs = Date.now()) {
+	function mergeSnapshot(prev, next, nowMs = Date.now(), { zeroConfirmed = false } = {}) {
 		if (!next) return prev || null;
 		if (!prev || !hasUsableUsage(prev.usage)) return next;
 		if (next.orgId && prev.orgId && next.orgId !== prev.orgId) return next;
@@ -97,12 +98,11 @@
 			// Free-plan / no-limits is a real state, not a failure: accept
 			// it only when it is explicit, keep the old numbers otherwise.
 			if (next.state === 'no-limits') return next;
-			return { ...prev, fetchedAt: next.fetchedAt || nowMs, state: prev.state === 'ok' ? 'ok' : prev.state, lastErrorState: next.state || 'error' };
+			return { ...prev, fetchedAt: next.fetchedAt || nowMs };
 		}
-		if (isAllZeroUsage(next.usage) && !isAllZeroUsage(prev.usage)) {
-			if (!usedWindowsHaveReset(prev, nowMs)) {
-				return { ...prev, fetchedAt: next.fetchedAt || nowMs, lastErrorState: 'zero-refresh-rejected' };
-			}
+		if (!zeroConfirmed && isAllZeroUsage(next.usage) && !isAllZeroUsage(prev.usage)
+			&& !usedWindowsHaveReset(prev, nowMs)) {
+			return { ...prev, fetchedAt: next.fetchedAt || nowMs };
 		}
 		return next;
 	}
@@ -160,14 +160,14 @@
 			|| status === 429;
 		if (!looksRefused) return none;
 		const resetRaw = err.resets_at ?? err.reset_at ?? err.retry_at ?? body.resets_at ?? body.reset_at;
-		let resetsAtMs = base.parseResetMs ? base.parseResetMs(resetRaw) : null;
+		let resetsAtMs = base.parseResetMs(resetRaw);
 		if (!resetsAtMs && num(err.retry_after) > 0) resetsAtMs = Date.now() + err.retry_after * 1000;
 		if (!resetsAtMs && message) {
 			const m = message.match(/try again in (\d+)\s*(minute|hour)s?/i);
 			if (m) resetsAtMs = Date.now() + parseInt(m[1], 10) * (m[2].toLowerCase().startsWith('hour') ? 3600000 : 60000);
 		}
 		// Derived times get the same sanity horizon as parsed ones.
-		if (resetsAtMs && base.parseResetMs) resetsAtMs = base.parseResetMs(resetsAtMs);
+		if (resetsAtMs) resetsAtMs = base.parseResetMs(resetsAtMs);
 		return { refused: true, resetsAtMs, message };
 	}
 
@@ -210,8 +210,8 @@
 			const prev = prevUsage[key];
 			const next = nextUsage[key];
 			if (num(prev?.utilization) === null || num(next?.utilization) === null) continue;
-			const prevReset = base.parseResetMs ? base.parseResetMs(prev.resets_at) : null;
-			const nextReset = base.parseResetMs ? base.parseResetMs(next.resets_at) : null;
+			const prevReset = base.parseResetMs(prev.resets_at);
+			const nextReset = base.parseResetMs(next.resets_at);
 			const sameWindow = prevReset && nextReset && Math.abs(prevReset - nextReset) < 60000;
 			if (sameWindow && nowMs < prevReset && next.utilization < prev.utilization) {
 				out[key] = { ...next, utilization: prev.utilization, floored: true };
@@ -247,7 +247,7 @@
 	 * uses the configured hours as-is. Explicit non-default hours
 	 * override either zone. */
 	function peakWindow(settings = {}) {
-		const s = base.normalizeSettings ? base.normalizeSettings(settings) : settings;
+		const s = base.normalizeSettings(settings);
 		const pacific = s.peakMode !== 'local';
 		return {
 			start: pacific && s.peakStartHour === 9 ? 5 : (num(s.peakStartHour) ?? 5),
@@ -266,7 +266,7 @@
 	 * deferAdvice, label, zone} or null.
 	 */
 	function pacificPeakInfo(nowMs = Date.now(), settings = {}, usage = null) {
-		const s = base.normalizeSettings ? base.normalizeSettings(settings) : settings;
+		const s = base.normalizeSettings(settings);
 		if (s.showPeak === false || s.peakMode === 'off') return null;
 		if (usage && base.isNoFiveHourPlan && base.isNoFiveHourPlan(usage)) return null;
 		if (usage && typeof usage.plan === 'string' && /ultra/i.test(usage.plan)) return null;
@@ -297,9 +297,9 @@
 			startHour: start, endHour: end, zone: pacific ? PEAK_TZ : 'local',
 			changesInMs,
 			deferAdvice: isPeak
-				? `peak window (heuristic) ends in ~${base.formatDurationMs ? base.formatDurationMs(changesInMs) : ''} — deferring heavy work may stretch quota`
+				? `peak window (heuristic) ends in ~${base.formatDurationMs(changesInMs)} — deferring heavy work may stretch quota`
 				: warnBeforePeak
-					? `peak window (heuristic) starts in ~${base.formatDurationMs ? base.formatDurationMs(changesInMs) : ''} ${zoneLabel} — front-load heavy work`
+					? `peak window (heuristic) starts in ~${base.formatDurationMs(changesInMs)} ${zoneLabel} — front-load heavy work`
 					: null,
 			label: isPeak
 				? `peak hours ${fmtH(start)}–${fmtH(end)} ${zoneLabel} (heuristic ×${multiplier}, not an official rule)`
@@ -320,9 +320,9 @@
 	 * means slow down). Null when the window has no working time.
 	 */
 	function workingPace(w, nowMs = Date.now(), settings = {}) {
-		const s = base.normalizeSettings ? base.normalizeSettings(settings) : settings;
+		const s = base.normalizeSettings(settings);
 		const pct = num(w?.utilization);
-		const resetMs = base.parseResetMs ? base.parseResetMs(w?.resets_at) : null;
+		const resetMs = base.parseResetMs(w?.resets_at);
 		if (pct === null || !resetMs) return null;
 		const totalMs = Math.min(num(w.window_hours) > 0 ? w.window_hours : 168, 24 * 31) * 3600000;
 		const startMs = resetMs - totalMs;
@@ -356,7 +356,7 @@
 		const requiredRate = remainingWorkingMs > 0 ? remainingPct / (remainingWorkingMs / 3600000) : null;
 		const catchUpMultiplier = requiredRate !== null && evenRatePerWorkingHour > 0
 			? requiredRate / evenRatePerWorkingHour : null;
-		const fmt = base.formatDurationMs ? base.formatDurationMs(Math.abs(timeAheadMs)) : '';
+		const fmt = base.formatDurationMs(Math.abs(timeAheadMs));
 		return {
 			pct, expectedPct, deltaPct, timeAheadMs,
 			totalWorkingMs, elapsedWorkingMs, remainingWorkingMs,
@@ -373,7 +373,7 @@
 
 	/** Every window with a known percentage, main windows first. */
 	function limitWindows(usage) {
-		const resetOf = (w) => (base.parseResetMs ? base.parseResetMs(w?.resets_at) : null);
+		const resetOf = (w) => (base.parseResetMs(w?.resets_at));
 		const out = [];
 		for (const [key, name] of [['five_hour', 'session'], ['seven_day', 'weekly']]) {
 			const pct = num(usage?.[key]?.utilization);
@@ -418,7 +418,7 @@
 	 * while nothing was running is announced late, up to a day.
 	 */
 	function queueReminderState(usage, settings = {}, armed = null, nowMs = Date.now(), orgId = null) {
-		const s = base.normalizeSettings ? base.normalizeSettings(settings) : settings;
+		const s = base.normalizeSettings(settings);
 		if (!s.queueReminder) return { nextResetMs: null, shouldNotify: false, armed: null };
 		const windows = limitWindows(usage);
 		// A reminder armed for another account says nothing about this
@@ -503,16 +503,20 @@
 		return { ok: true, requestId: data.requestId, kind: data.kind, payload };
 	}
 
-	/** Iterative node/depth budget for untrusted payloads. */
-	function withinBudget(root, maxNodes = 200000, maxDepth = 64) {
+	/** Iterative node/depth/text budget for untrusted payloads. Chats
+	 * get the same 16 MiB the bridge reads (bridge.js), others 1 MiB. */
+	function withinBudget(root, isChat = false) {
+		const maxNodes = isChat ? 1000000 : 200000;
+		const maxDepth = 64;
 		let nodes = 0;
+		let charsLeft = isChat ? 16777216 : 1048576;
 		const stack = [[root, 0]];
 		while (stack.length) {
 			const [value, depth] = stack.pop();
 			if (++nodes > maxNodes || depth > maxDepth) return false;
 			if (value && typeof value === 'object') {
 				for (const child of Object.values(value)) stack.push([child, depth + 1]);
-			} else if (typeof value === 'string' && value.length > 1048576) {
+			} else if (typeof value === 'string' && (charsLeft -= value.length) < 0) {
 				return false;
 			}
 		}
@@ -522,22 +526,23 @@
 	/** Validate an inbound bridge event/response (content-script side).
 	 * Page-world events cannot be authenticated, so each type gets a
 	 * strict shape + size check and consumers treat them as untrusted
-	 * (parsers clamp; snapshot merge rejects implausible readings). */
-	function validateBridgeEvent(data) {
+	 * (parsers clamp; snapshot merge rejects implausible readings).
+	 * requestKind: what a response answers, known only to the client. */
+	function validateBridgeEvent(data, requestKind = null) {
 		if (!data || typeof data !== 'object' || Array.isArray(data)) return { ok: false, error: 'not an object' };
 		if (data.cc !== 'ClaudeCounter') return { ok: false, error: 'bad marker' };
 		if (!BRIDGE_EVENT_TYPES.includes(data.type)) return { ok: false, error: 'bad type' };
 		if (data.type === 'cc:response') {
 			if (typeof data.requestId !== 'string' || data.requestId.length > 128) return { ok: false, error: 'bad requestId' };
 			if (typeof data.ok !== 'boolean') return { ok: false, error: 'bad ok flag' };
-			if (!withinBudget(data.payload ?? null)) return { ok: false, error: 'response over budget' };
+			if (!withinBudget(data.payload ?? null, requestKind === 'conversation')) return { ok: false, error: 'response over budget' };
 			return { ok: true, type: data.type, payload: data.payload ?? null };
 		}
 		const payload = data.payload;
 		if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
 			return { ok: false, error: 'bad payload' };
 		}
-		if (!withinBudget(payload)) return { ok: false, error: 'payload over budget' };
+		if (!withinBudget(payload, data.type === 'cc:conversation')) return { ok: false, error: 'payload over budget' };
 		if (data.type === 'cc:conversation') {
 			if (!isId(payload.orgId) || !isId(payload.conversationId)) {
 				return { ok: false, error: 'bad conversation ids' };

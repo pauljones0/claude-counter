@@ -31,6 +31,8 @@ test('snapshot contract: failed/zero refresh never overwrites good reading', () 
 	const zero = s.makeSnapshot({ usage: usage(0, 0, now + 3600000), nowMs: now + 60000 });
 	assert.equal(s.mergeSnapshot(good, zero, now + 60000).usage.five_hour.utilization, 73);
 	assert.equal(s.mergeSnapshot(good, zero, now + 7200000).usage.five_hour.utilization, 0);
+	// An early reset is accepted only once the caller confirmed it.
+	assert.equal(s.mergeSnapshot(good, zero, now + 60000, { zeroConfirmed: true }), zero);
 	// Explicit no-limits (free plan) is a real state, accepted.
 	const free = s.makeSnapshot({ usage: null, state: 'no-limits', nowMs: now + 60000 });
 	assert.equal(s.mergeSnapshot(good, free, now + 60000).state, 'no-limits');

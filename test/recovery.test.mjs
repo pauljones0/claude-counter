@@ -4,61 +4,10 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { read, plain, settle, deferred, makeClock, makeContext } from './helpers/vm-app.mjs';
 
-const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
-const SHARED = ['core', 'usage', 'i18n', 'analytics', 'advanced', 'reliability', 'storage', 'events']
-	.map((n) => [`src/shared/${n}.js`, read(`src/shared/${n}.js`)]);
-const plain = (v) => JSON.parse(JSON.stringify(v));
-const settle = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
-function deferred() {
-	const d = {};
-	d.promise = new Promise((resolve, reject) => { d.resolve = resolve; d.reject = reject; });
-	return d;
-}
-
-/** Manual clock: timers run only through advance(). */
-function makeClock(start = Date.now()) {
-	let now = start, nextId = 1;
-	const timers = new Map();
-	class FakeDate extends Date {
-		constructor(...args) { if (args.length) super(...args); else super(now); }
-		static now() { return now; }
-	}
-	return {
-		FakeDate, now: () => now,
-		setTimeout: (fn, ms = 0) => { timers.set(nextId, { fn, at: now + ms }); return nextId++; },
-		clearTimeout: (id) => { timers.delete(id); },
-		async advance(ms) {
-			const end = now + ms;
-			await settle();
-			for (;;) {
-				const due = [...timers].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
-				if (!due) break;
-				timers.delete(due[0]);
-				now = Math.max(now, due[1].at);
-				due[1].fn();
-				await settle();
-			}
-			now = end;
-			await settle();
-		}
-	};
-}
-
-function makeContext(clock, globals) {
-	const context = vm.createContext({
-		console: { ...console, warn() {} }, URL, Blob, Intl, TextEncoder, AbortController,
-		Date: clock.FakeDate, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, ...globals
-	});
-	context.window = context;
-	context.globalThis = context;
-	for (const [filename, src] of SHARED) vm.runInContext(src, context, { filename });
-	return context;
-}
-
-async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMessage = null, compute = null, tokenizer } = {}) {
+async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMessage = null, compute = null, tokenizer, runtime = {} } = {}) {
 	const clock = makeClock();
 	const listeners = {};
 	const usageCalls = [], conversationCalls = [], rpc = [], metrics = [], handlers = {};
@@ -75,13 +24,14 @@ async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMe
 		chrome: {
 			storage: { local: { get: async () => stored, set: async (v) => { sets.push(plain(v)); } },
 				onChanged: { addListener: (fn) => changeListeners.push(fn) } },
-			runtime: { sendMessage: async (msg) => {
+			runtime: Object.assign(runtime, { sendMessage: async (msg) => {
 				rpc.push(plain(msg));
 				return sendMessage ? sendMessage(msg) : { ok: true, merged: msg.write };
-			} }
+			} })
 		}
 	});
-	const ui = new Proxy({ lastCachedUntilMs: null, setConversationMetrics: (m) => { if (m) metrics.push(m.id); } },
+	const shown = []; // usage handed to the bars
+	const ui = new Proxy({ lastCachedUntilMs: null, setUsage: (u) => { shown.push(u); }, setConversationMetrics: (m) => { if (m) metrics.push(m.id); } },
 		{ get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => { t[k] = v; return true; } });
 	const call = (list, info) => { const d = deferred(); list.push({ ...info, ...d }); return d.promise; };
 	Object.assign(context.ClaudeCounter, {
@@ -103,7 +53,7 @@ async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMe
 	vm.runInContext(read('src/content/main.js'), context, { filename: 'main.js' });
 	await settle();
 	return {
-		clock, document, ui, usageCalls, conversationCalls, rpc, metrics, handlers, sets,
+		clock, document, ui, shown, usageCalls, conversationCalls, rpc, metrics, handlers, sets,
 		changed: (changes) => changeListeners.forEach((fn) => fn(changes, 'local')),
 		fire: (type) => { for (const fn of listeners[type] || []) fn({}); },
 		navigate: async (to) => {
@@ -218,14 +168,19 @@ test('recovery: Retry-After on a 429 is honoured, then the state clears', async 
 	app.usageCalls[1].resolve({ status: 429, body: { error: { type: 'rate_limit_error' } }, retryAfterSec: 600 });
 	await app.clock.advance(9 * 60000);
 	assert.equal(app.usageCalls.length, 2);
-	const refused = app.writes('ccSnapshot').at(-1);
-	assert.equal(refused.state, 'limit-refused');
-	assert.equal(refused.updatedAt, readAt); // old numbers keep their age
+	// A throttled poll is not the user's limit: the reading stands.
+	const kept = app.writes('ccSnapshot').at(-1);
+	assert.equal(kept.state, 'ok');
+	assert.equal(kept.updatedAt, readAt);
+	const failed = app.writes('ccFetchStatus').at(-1);
+	assert.equal(failed.state, 'error');
+	assert.ok(failed.retryAtMs >= readAt + 600000);
 	await app.clock.advance(3 * 60000);
 	assert.equal(app.usageCalls.length, 3);
 	app.usageCalls[2].resolve(body(50, resetMs)); // identical numbers
 	await app.clock.advance(1500);
-	assert.equal(app.writes('ccSnapshot').at(-1).state, 'ok');
+	assert.ok(app.writes('ccSnapshot').at(-1).updatedAt > readAt);
+	assert.equal(app.writes('ccFetchStatus').at(-1).state, 'ok');
 });
 
 // ---------- Org isolation and the single-writer contract ----------
@@ -405,6 +360,183 @@ test('export: fetches the chat on demand and falls back to the last tree', async
 	assert.deepEqual(names, ['fresh.md', 'counted.md']);
 });
 
+// ---------- Preserving and replacing good readings ----------
+
+/** A running tab on the home page holding one good endpoint reading. */
+async function withReading(session = 50, weekly = 20, resetIn = HOUR, opts = {}) {
+	const app = await startMain({ path: '/new', ...opts });
+	const resetMs = app.clock.now() + resetIn;
+	app.usageCalls[0].resolve(body(session, resetMs, weekly));
+	await app.clock.advance(1500);
+	assert.equal(app.writes('ccSnapshot').at(-1).usage.five_hour.utilization, session);
+	return { ...app, resetMs, last: () => app.writes('ccSnapshot').at(-1),
+		refresh: async (reply) => {
+			const before = app.usageCalls.length;
+			app.changed({ ccRefreshRequest: { newValue: app.clock.now() } });
+			await settle();
+			assert.equal(app.usageCalls.length, before + 1, 'refresh reached the endpoint');
+			app.usageCalls.at(-1).resolve(reply);
+			await app.clock.advance(1500);
+		} };
+}
+
+test('readings: an unreadable frame or answer never erases the stored one', async () => {
+	const app = await withReading();
+	const count = app.writes('ccSnapshot').length;
+	for (const frame of [{ windows: {} }, { windows: { '5h': null } }, { five_hour: { utilization: 'x' } }, { limits: [] }]) {
+		app.handlers['cc:message_limit'](frame);
+		await app.clock.advance(1500);
+	}
+	await app.refresh({ status: 200, body: { five_hour: { used: 'new shape' }, seven_day: null } });
+	assert.equal(app.writes('ccSnapshot').length, count);
+	assert.equal(app.shown.at(-1).five_hour.utilization, 50);
+	assert.equal(app.writes('ccFetchStatus').at(-1).state, 'error');
+});
+
+test('readings: top-level stream windows count, and keep the other window', async () => {
+	const app = await withReading();
+	app.handlers['cc:message_limit']({ five_hour: { utilization: 0.61, resets_at: iso(app.resetMs) } });
+	await app.clock.advance(1500);
+	assert.equal(app.last().usage.five_hour.utilization, 61);
+	assert.equal(app.last().usage.seven_day.utilization, 20);
+});
+
+test('readings: no limits after good data clears the bars, here and in other tabs', async () => {
+	const app = await withReading();
+	await app.refresh({ status: 200, body: { five_hour: null, seven_day: null } });
+	assert.equal(app.last().state, 'no-limits');
+	assert.equal(app.shown.at(-1), null);
+	const other = await withReading();
+	other.changed({ ccSnapshot: { newValue: { ...app.last(), updatedAt: other.clock.now() + 1 } } });
+	assert.equal(other.shown.at(-1), null);
+});
+
+test('readings: a session-only zero is accepted while weekly usage is known', async () => {
+	const app = await withReading();
+	app.handlers['cc:message_limit'](sse(0, app.clock.now() + 5 * HOUR));
+	await app.clock.advance(1500);
+	assert.equal(app.last().usage.five_hour.utilization, 0);
+	assert.equal(app.last().usage.seven_day.utilization, 20);
+});
+
+test('readings: an early all-zero reset is believed once the endpoint repeats it', async () => {
+	const app = await withReading();
+	const zero = () => body(0, app.clock.now() + 5 * HOUR, 0);
+	await app.refresh(zero());
+	await app.refresh(zero()); // seconds later: proves nothing
+	assert.equal(app.last().usage.five_hour.utilization, 50);
+	const asked = app.usageCalls.length;
+	await app.clock.advance(6 * 60000);
+	assert.equal(app.usageCalls.length, asked + 1, 'asks again by itself');
+	app.usageCalls.at(-1).resolve(zero());
+	await app.clock.advance(1500);
+	assert.equal(app.last().usage.five_hour.utilization, 0);
+
+	// A normal reading in between withdraws the suspicion.
+	const glitch = await withReading();
+	await glitch.refresh(zero());
+	await glitch.refresh(body(51, glitch.resetMs));
+	await glitch.clock.advance(6 * 60000);
+	await glitch.refresh(zero());
+	assert.equal(glitch.last().usage.five_hour.utilization, 51);
+});
+
+test('rollover: an answer still naming the old window is retried with growing gaps', async () => {
+	const app = await withReading(50, 20, 2 * 60000);
+	const at = [];
+	for (let minute = 0; minute < 18; minute++) {
+		await app.clock.advance(60000);
+		if (app.usageCalls.length > at.length + 1) {
+			at.push(minute);
+			app.usageCalls.at(-1).resolve(body(50, app.resetMs));
+			await settle();
+		}
+	}
+	assert.ok(at.length >= 3 && at.length <= 6, `asked ${at.length} times`);
+	assert.ok(at.at(-1) - at.at(-2) > at[1] - at[0]);
+});
+
+test('stale: visible bars refresh once they count as old, not after an hour', async () => {
+	const app = await withReading(50, 20, 5 * HOUR);
+	await app.clock.advance(18 * 60000);
+	assert.equal(app.usageCalls.length, 1);
+	await app.clock.advance(4 * 60000);
+	assert.equal(app.usageCalls.length, 2);
+	const old = { ccSnapshot: { usage: body(50, Date.now() + HOUR).body, state: 'ok', updatedAt: Date.now() - 30 * 60000, orgId: 'org-a' } };
+	assert.equal((await startMain({ path: '/new', stored: old })).usageCalls.length, 1);
+});
+
+test('startup: a hung chat fetch does not hold up usage', async () => {
+	const app = await startMain();
+	assert.equal(app.conversationCalls.length, 1);
+	assert.equal(app.usageCalls.length, 1);
+});
+
+test('chat fetch: transient failures retry with a bound; final ones and old chats do not', async () => {
+	const fail = (status, retryAfterSec) => Object.assign(new Error(`Conversation fetch ${status}`), { status, retryAfterSec });
+	const app = await startMain();
+	app.conversationCalls[0].reject(fail(429, 120));
+	await app.clock.advance(110000);
+	assert.equal(app.conversationCalls.length, 1, 'Retry-After honoured');
+	await app.clock.advance(20000);
+	assert.equal(app.conversationCalls.length, 2);
+	app.conversationCalls[1].reject(new Error('Bridge request timed out (conversation)'));
+	await app.clock.advance(61000);
+	app.conversationCalls[2].resolve({ id: 'late' });
+	await settle();
+	assert.deepEqual(app.metrics, ['late']);
+
+	const gone = await startMain();
+	gone.conversationCalls[0].reject(fail(404));
+	await gone.clock.advance(HOUR);
+	assert.equal(gone.conversationCalls.length, 1);
+
+	const left = await startMain();
+	left.conversationCalls[0].reject(fail(503));
+	await settle();
+	await left.navigate('/new');
+	await left.clock.advance(HOUR);
+	assert.equal(left.conversationCalls.length, 1);
+
+	const down = await startMain();
+	for (let i = 0; i < 6; i++) {
+		down.conversationCalls.at(-1).reject(fail(503));
+		await down.clock.advance(10 * 60000);
+	}
+	assert.equal(down.conversationCalls.length, 4);
+});
+
+test('clear history: an org switch afterwards cannot bring it back', async () => {
+	const app = await withReading();
+	const clearedAt = app.clock.now();
+	await app.clock.advance(1000);
+	app.changed({ ccHistoryClearedAt: { newValue: clearedAt }, ccHistory: { newValue: [] } });
+	app.document.cookie = 'lastActiveOrg=org-b';
+	await app.navigate('/recents');
+	app.usageCalls.at(-1).resolve(body(5, app.clock.now() + HOUR));
+	await app.clock.advance(1500);
+	assert.deepEqual(app.writes('ccProfiles').at(-1)['org-a'].history, []);
+	const sentFrom = app.rpc.length;
+	app.document.cookie = 'lastActiveOrg=org-a';
+	await app.navigate('/new');
+	const replaced = app.rpc.slice(sentFrom).find((m) => m.replace);
+	assert.deepEqual(replaced.write.ccHistory, []);
+});
+
+test('update: an orphaned tab says so and stops writing', async () => {
+	const runtime = { id: 'ext' };
+	const app = await withReading(50, 20, HOUR, { runtime });
+	let notices = 0;
+	app.ui.setReloadNeeded = () => { notices++; };
+	const sent = app.rpc.length;
+	delete runtime.id; // what Chrome does when the extension is replaced
+	app.handlers['cc:message_limit'](sse(0.7, app.resetMs));
+	await app.clock.advance(3 * 60000);
+	assert.equal(app.rpc.length, sent);
+	assert.equal(notices, 1);
+	assert.equal(app.shown.at(-1).five_hour.utilization, 70); // bars still live
+});
+
 // ---------- Bridge client ----------
 
 function startBridgeClient(respond) {
@@ -423,7 +555,7 @@ function startBridgeClient(respond) {
 	});
 	source = vm.runInContext('window', context);
 	vm.runInContext(read('src/content/bridge-client.js'), context);
-	return { clock, sent, bridge: context.ClaudeCounter.bridge };
+	return { clock, sent, deliver, bridge: context.ClaudeCounter.bridge };
 }
 const LIMITED = { ok: false, error: 'Rate limited or replayed bridge request' };
 
@@ -455,6 +587,26 @@ test('bridge client: spacing refusals retry with a bound, and stop when supersed
 test('bridge client: unreadable response rejects now, not at the timeout', async () => {
 	const app = startBridgeClient(() => ({ ok: true, payload: { blob: 'x'.repeat(2000000) } }));
 	await assert.rejects(app.bridge.requestUsage('org-a'), /Invalid bridge response/);
+});
+
+test('bridge client: failures carry status and Retry-After; big chats fit, big usage does not', async () => {
+	const limited = startBridgeClient(() => ({ ok: false, payload: { status: 429, retryAfterSec: 90 }, error: 'Conversation fetch 429' }));
+	await assert.rejects(limited.bridge.requestConversation('org-a', 'c1'), { status: 429, retryAfterSec: 90 });
+	const chat = { chat_messages: [{ attachments: [{ extracted_content: 'x'.repeat(3 * 1048576) }] }] };
+	const big = startBridgeClient(() => ({ ok: true, payload: chat }));
+	assert.equal(await big.bridge.requestConversation('org-a', 'c1'), chat);
+	const huge = startBridgeClient(() => ({ ok: true, payload: { parts: Array(20).fill('x'.repeat(1048576)) } }));
+	await assert.rejects(huge.bridge.requestConversation('org-a', 'c1'), /over budget/);
+});
+
+test('bridge client: over the rate limit the newest reading arrives late, not never', async () => {
+	const app = startBridgeClient(() => null);
+	const seen = [];
+	app.bridge.on('cc:message_limit', (p) => seen.push(p.limits[0].n));
+	for (let n = 1; n <= 50; n++) app.deliver({ cc: 'ClaudeCounter', type: 'cc:message_limit', payload: { limits: [{ n }] } });
+	assert.deepEqual(seen, [1, 2]);
+	await app.clock.advance(10000);
+	assert.deepEqual(seen, [1, 2, 50]);
 });
 
 // ---------- Background worker ----------

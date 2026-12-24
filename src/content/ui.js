@@ -592,8 +592,20 @@
 				: this._t('paceBurning');
 		}
 
+		/** The extension was updated under this page: saving and settings
+		 * are cut off until the tab reloads. */
+		setReloadNeeded() {
+			this.reloadNeeded = true;
+			this._renderStale();
+		}
+
 		_renderStale() {
 			if (!this.staleSpan || !CC.shared) return;
+			if (this.reloadNeeded) {
+				this.staleSpan.classList.remove('cc-hidden');
+				setText(this.staleSpan, this._t('reloadTab'));
+				return;
+			}
 			const stale = this.lastUsage && CC.shared.isStale(this.usageUpdatedAtMs);
 			this.staleSpan.classList.toggle('cc-hidden', !stale);
 			if (stale) {
