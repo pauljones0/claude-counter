@@ -25,6 +25,22 @@ bash build.sh                   # packages + content verification + SHA256SUMS
 
 CI runs the same checks plus syntax and manifest validation.
 
+## Releasing
+
+Pushing a `vX.Y.Z` tag triggers `.github/workflows/release.yml`: it
+verifies the tag matches all manifests/`package.json`/CHANGELOG, runs
+tests + lint, builds the Chrome `.zip` and Firefox `.xpi`, and creates
+a GitHub Release with both packages and `SHA256SUMS.txt`. It does not
+publish to the Chrome Web Store or Firefox AMO — store submission is
+manual, using the release artifacts.
+
+```bash
+scripts/bump-version.sh X.Y.Z
+git commit -am "vX.Y.Z: ..."
+git tag vX.Y.Z
+git push origin main vX.Y.Z
+```
+
 ## Guidelines
 
 - Keep the privacy story intact: no new network requests, no tracking,

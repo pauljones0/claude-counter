@@ -6,6 +6,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Tag-triggered release workflow: pushing `vX.Y.Z` verifies the tag
+  against all manifests/`package.json`/CHANGELOG, runs tests + lint,
+  builds Chrome `.zip` + Firefox `.xpi`, and publishes a GitHub Release
+  with both packages and `SHA256SUMS.txt`. No store publishing, no
+  secrets beyond the built-in `GITHUB_TOKEN`.
+
 ## [0.6.0] - 2026-12-24
 
 ### Added

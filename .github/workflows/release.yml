@@ -1,5 +1,20 @@
 name: Release
 
+# Tag-triggered release: pushing a version tag (e.g. v0.6.0) runs the
+# full test/lint gate, verifies the tag matches every manifest, builds
+# the Chrome .zip and Firefox .xpi, and publishes a GitHub Release with
+# both packages plus SHA256SUMS.txt.
+#
+# This does NOT publish to the Chrome Web Store or Firefox AMO, and needs
+# no secrets beyond the built-in GITHUB_TOKEN. Store submission stays a
+# manual step using the artifacts attached to the release.
+#
+# To cut a release:
+#   scripts/bump-version.sh X.Y.Z   # syncs manifests/package/CHANGELOG
+#   git commit -am "vX.Y.Z: ..."
+#   git tag vX.Y.Z
+#   git push origin main vX.Y.Z
+
 on:
   push:
     tags:
@@ -8,41 +23,119 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout (full history for changelog)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-
-      - name: Build packages
-        run: |
-          chmod +x build.sh
-          ./build.sh
-
-      - name: Get version from tag
-        id: version
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Generate changelog
-        id: changelog
-        run: |
-          # Find the previous tag
-          PREV_TAG=$(git tag --sort=-v:refname | grep '^v' | sed -n '2p')
-          if [ -n "$PREV_TAG" ]; then
-            echo "Changelog since $PREV_TAG:" > changelog.md
-            echo "" >> changelog.md
-            git log --pretty=format:"- %s (%h)" "$PREV_TAG"..HEAD -- ':!.github' >> changelog.md
-          else
-            echo "Initial release." > changelog.md
-          fi
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
         with:
-          name: v${{ steps.version.outputs.version }}
-          body_path: changelog.md
-          files: |
-            dist/claude-counter-${{ steps.version.outputs.version }}-chrome.zip
-            dist/claude-counter-${{ steps.version.outputs.version }}-firefox.xpi
-            dist/SHA256SUMS.txt
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Verify tag matches manifests and package.json
+        id: version
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Tag $GITHUB_REF_NAME is not a vX.Y.Z version tag"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          python3 - "$VERSION" <<'PY'
+          import json, re, sys
+          version = sys.argv[1]
+          files = ["manifest.json", "manifest_chrome.json",
+                   "manifest_firefox.json", "package.json"]
+          bad = {f: json.load(open(f))["version"] for f in files
+                 if json.load(open(f))["version"] != version}
+          if bad:
+              sys.exit(f"tag v{version} disagrees with: {bad} "
+                       "(run scripts/bump-version.sh and re-tag)")
+          if not re.search(rf"^## \[{re.escape(version)}\]",
+                           open("CHANGELOG.md").read(), re.M):
+              sys.exit(f"CHANGELOG.md has no ## [{version}] section")
+          print(f"tag, manifests, package.json, CHANGELOG all at {version}")
+          PY
+
+      - name: Install devDependencies (ESLint only, no install scripts)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Test gate
+        run: node --test "test/*.test.mjs"
+
+      - name: Lint gate
+        run: npm run lint
+
+      - name: Syntax check
+        run: |
+          for f in src/shared/*.js companion/*.mjs src/background.js \
+                   src/popup/popup.js src/welcome/welcome.js \
+                   src/content/*.js src/injected/bridge.js \
+                   eslint.config.mjs; do
+            node --check "$f"
+          done
+
+      - name: Build Chrome zip + Firefox xpi (verifies contents, emits checksums)
+        run: bash build.sh
+
+      - name: Verify artifacts and checksums
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          for f in "dist/claude-counter-${VERSION}-chrome.zip" \
+                   "dist/claude-counter-${VERSION}-firefox.xpi" \
+                   "dist/SHA256SUMS.txt"; do
+            test -s "$f" || { echo "::error::missing artifact $f"; exit 1; }
+          done
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python3 - "$VERSION" > release-notes.md <<'PY'
+          import re, sys
+          version = sys.argv[1]
+          text = open("CHANGELOG.md").read()
+          m = re.search(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)",
+                        text, re.M | re.S)
+          body = m.group(1).strip() if m else ""
+          print(body or f"Claude Counter v{version}.")
+          print()
+          print("Packages: Chrome `.zip` (Chrome Web Store / load unpacked) "
+                "and Firefox `.xpi` (AMO / temporary add-on). "
+                "Verify downloads against `SHA256SUMS.txt`.")
+          PY
+          cat release-notes.md
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ASSETS=(
+            "dist/claude-counter-${VERSION}-chrome.zip"
+            "dist/claude-counter-${VERSION}-firefox.xpi"
+            "dist/SHA256SUMS.txt"
+          )
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            # Re-run of the same tag: refresh notes and replace assets.
+            gh release edit "$GITHUB_REF_NAME" \
+              --title "v${VERSION}" --notes-file release-notes.md
+            gh release upload "$GITHUB_REF_NAME" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${ASSETS[@]}" \
+              --title "v${VERSION}" --notes-file release-notes.md \
+              --verify-tag
+          fi
+          gh release view "$GITHUB_REF_NAME" --json url --jq .url
