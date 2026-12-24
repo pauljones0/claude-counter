@@ -1,6 +1,7 @@
 {
   "description": "Shows ~token count, cache timer, and native session/weekly usage bars on claude.ai.",
   "devDependencies": {
+    "@eslint/js": "^9.0.0",
     "eslint": "^9.0.0"
   },
   "engines": {
@@ -10,7 +11,9 @@
   "name": "claude-counter",
   "private": true,
   "scripts": {
-    "lint": "eslint --max-warnings 0 src test companion scripts eslint.config.mjs",
+    "coverage": "node --test --experimental-test-coverage --test-coverage-include=src/shared/** --test-coverage-include=companion/lib.mjs --test-coverage-include=companion/statusline.mjs --test-coverage-lines=92 --test-coverage-branches=76 --test-coverage-functions=86 test/*.test.mjs",
+    "lint": "eslint --max-warnings 0 src userscript test companion scripts eslint.config.mjs",
+    "smoke": "node scripts/smoke-chrome.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "version": "0.6.0"

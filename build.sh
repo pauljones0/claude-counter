@@ -81,11 +81,19 @@ COMMON_FILES=(
 # timestamps, permissions (so umask cannot leak in), host OS and
 # compression level. There is one writer on purpose: Info-ZIP and Python
 # compress differently, so a fallback would change SHA256SUMS.
-# (A Python linked against a different zlib may still compress differently.)
+# Classic zlib gives the same bytes across the releases we have compared;
+# zlib-ng does not, so record the toolchain and warn when it differs.
+python3 - <<'PY'
+import platform, sys, zlib
+runtime = zlib.ZLIB_RUNTIME_VERSION
+print(f"  toolchain: Python {platform.python_version()}, zlib {runtime}")
+if "ng" in runtime or hasattr(zlib, "ZLIBNG_VERSION"):
+    print("  warning: zlib-ng compresses differently; checksums will not match "
+          "the published ones", file=sys.stderr)
+PY
 create_archive() {
   local manifest="$1"
   local output_path="$2"
-  rm -f "$output_path"
   python3 - "$manifest" "$output_path" "${COMMON_FILES[@]}" <<'PY'
 import sys, zipfile
 manifest, output, *files = sys.argv[1:]
@@ -107,13 +115,70 @@ with zipfile.ZipFile(output, "w") as zf:
 PY
 }
 
-BUILT=()
+# Verify an archive contains every file its manifest references (content
+# scripts, web-accessible resources, icons, popup, background), every
+# locale, and everything its HTML pages load.
+verify_archive() {
+  local archive="$1"
+  python3 - "$archive" <<'PY'
+import json, os, posixpath, sys, zipfile
+from html.parser import HTMLParser
+
+class Subresources(HTMLParser):
+    """Local files a page loads or links to."""
+    def __init__(self):
+        super().__init__()
+        self.urls = []
+    def handle_starttag(self, tag, attrs):
+        self.urls += [v for k, v in attrs if k in ("src", "href") and v
+                      and ":" not in v and not v.startswith("#")]
+
+archive = sys.argv[1]
+with zipfile.ZipFile(archive) as zf:
+    names = set(zf.namelist())
+    manifest = json.loads(zf.read("manifest.json"))
+    pages = {n: zf.read(n).decode() for n in names if n.endswith(".html")}
+refs = list(manifest.get("icons", {}).values())
+refs.append(manifest["action"]["default_popup"])
+refs += manifest["action"].get("default_icon", {}).values()
+bg = manifest.get("background", {})
+refs += bg.get("scripts", []) + ([bg["service_worker"]] if "service_worker" in bg else [])
+for cs in manifest.get("content_scripts", []):
+    refs += cs.get("js", []) + cs.get("css", [])
+for war in manifest.get("web_accessible_resources", []):
+    refs += war.get("resources", [])
+refs += [f"_locales/{loc}/messages.json" for loc in sorted(os.listdir("_locales"))]
+refs.append("src/welcome/welcome.html")  # opened by background.js, not the manifest
+for page, html in sorted(pages.items()):
+    parser = Subresources()
+    parser.feed(html)
+    refs += [posixpath.normpath(posixpath.join(posixpath.dirname(page), url.split("#")[0].split("?")[0]))
+             for url in parser.urls]
+missing = sorted({r for r in refs if r not in names})
+if missing:
+    sys.exit(f"{archive}: referenced files missing from package: {missing}")
+print(f"  verified {posixpath.basename(archive)}: {len(names)} files, all {len(set(refs))} references present")
+PY
+}
+
+BUILT=() # archives from this run; leftovers in dist/ are never attested
+
+# Archives and checksums are staged, then renamed into place, so dist/
+# never holds a truncated package or checksums for a different build.
+package() {
+  local manifest="$1" output_path="$2"
+  local staged
+  staged="${STAGE_DIR}/$(basename "$output_path")"
+  create_archive "$manifest" "$staged"
+  verify_archive "$staged"
+  mv -f "$staged" "$output_path"
+}
 
 build_chrome() {
   local OUT="${DIST_DIR}/claude-counter-${VERSION}-chrome.zip"
   echo "  Packaging Chrome extension..."
   # Chrome-specific manifest (service worker, no gecko settings)
-  create_archive manifest_chrome.json "$OUT"
+  package manifest_chrome.json "$OUT"
   BUILT+=("$OUT")
   echo "  -> $OUT"
 }
@@ -122,13 +187,24 @@ build_firefox() {
   # Firefox .xpi is just a zip with a different extension
   local OUT="${DIST_DIR}/claude-counter-${VERSION}-firefox.xpi"
   echo "  Packaging Firefox extension..."
-  create_archive manifest_firefox.json "$OUT"
+  package manifest_firefox.json "$OUT"
   BUILT+=("$OUT")
   echo "  -> $OUT"
 }
 
 TARGET="${1:-all}"
-BUILT=() # archives from this run; leftovers in dist/ are never attested
+case "$TARGET" in
+  chrome|edge|firefox|all) ;;
+  *)
+    echo "Usage: $0 [chrome|edge|firefox|all]" >&2
+    exit 1
+    ;;
+esac
+
+CHECKSUMS="${DIST_DIR}/SHA256SUMS.txt"
+rm -f "$CHECKSUMS" # a failed build must not leave older checksums behind
+STAGE_DIR="$(mktemp -d "${DIST_DIR}/.staging.XXXXXX")"
+trap 'rm -rf "$STAGE_DIR"' EXIT
 
 case "$TARGET" in
   chrome|edge)
@@ -141,58 +217,17 @@ case "$TARGET" in
     build_chrome
     build_firefox
     ;;
-  *)
-    echo "Usage: $0 [chrome|edge|firefox|all]"
-    exit 1
-    ;;
 esac
 
-# Verify each archive contains every file its manifest references
-# (content scripts, web-accessible resources, icons, popup, background),
-# then emit SHA256SUMS.txt for whatever was built.
-verify_archive() {
-  local archive="$1"
-  python3 - "$archive" <<'PY'
-import json, os, sys, zipfile
-archive = sys.argv[1]
-with zipfile.ZipFile(archive) as zf:
-    names = set(zf.namelist())
-    manifest = json.loads(zf.read("manifest.json"))
-    popup_html = zf.read(manifest["action"]["default_popup"]).decode()
-refs = list(manifest.get("icons", {}).values())
-refs.append(manifest["action"]["default_popup"])
-bg = manifest.get("background", {})
-refs += bg.get("scripts", []) + ([bg["service_worker"]] if "service_worker" in bg else [])
-for cs in manifest.get("content_scripts", []):
-    refs += cs.get("js", []) + cs.get("css", [])
-for war in manifest.get("web_accessible_resources", []):
-    refs += war.get("resources", [])
-# Beyond manifest refs: locales, welcome page, popup subresources.
-for loc in sorted(os.listdir("_locales")):
-    refs.append(f"_locales/{loc}/messages.json")
-refs += ["src/welcome/welcome.html", "src/welcome/welcome.js", "src/welcome/welcome.css"]
-import re
-popup = popup_html
-for src in re.findall(r'<script src="([^"]+)"', popup):
-    refs.append("src/popup/" + src if not src.startswith("../") else "src/" + src[3:])
-missing = [r for r in refs if r not in names]
-if missing:
-    sys.exit(f"{archive}: manifest references missing from package: {missing}")
-print(f"  verified {archive}: {len(names)} files, all {len(refs)} manifest refs present")
-PY
-}
-
-CHECKSUMS="${DIST_DIR}/SHA256SUMS.txt"
-: > "$CHECKSUMS"
 # Only what this run built: a leftover archive must not be re-attested.
 for archive in "${BUILT[@]}"; do
-  verify_archive "$archive"
   if command -v sha256sum &>/dev/null; then
-    (cd "$DIST_DIR" && sha256sum "$(basename "$archive")") >> "$CHECKSUMS"
+    (cd "$DIST_DIR" && sha256sum "$(basename "$archive")") >> "${STAGE_DIR}/SHA256SUMS.txt"
   else
-    (cd "$DIST_DIR" && shasum -a 256 "$(basename "$archive")") >> "$CHECKSUMS"
+    (cd "$DIST_DIR" && shasum -a 256 "$(basename "$archive")") >> "${STAGE_DIR}/SHA256SUMS.txt"
   fi
 done
+mv -f "${STAGE_DIR}/SHA256SUMS.txt" "$CHECKSUMS"
 echo "  -> $CHECKSUMS"
 cat "$CHECKSUMS"
 

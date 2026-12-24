@@ -20,24 +20,24 @@ import json, re, sys
 from datetime import date
 
 version = sys.argv[1]
+# Work everything out first and write last: a missing pattern must not
+# leave the tree half bumped.
+pending = {}
+notes = []
 
 for name in ["manifest.json", "manifest_chrome.json", "manifest_firefox.json", "package.json"]:
     with open(name) as f:
         data = json.load(f)
     data["version"] = version
-    with open(name, "w") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-    print(f"{name}: {version}")
+    pending[name] = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    notes.append(f"{name}: {version}")
 
 # The lockfile repeats the version at the top level and for the root package.
 with open("package-lock.json") as f:
     lock = json.load(f)
 lock["version"] = lock["packages"][""]["version"] = version
-with open("package-lock.json", "w") as f:
-    json.dump(lock, f, indent=2, ensure_ascii=False)
-    f.write("\n")
-print(f"package-lock.json: {version}")
+pending["package-lock.json"] = json.dumps(lock, indent=2, ensure_ascii=False) + "\n"
+notes.append(f"package-lock.json: {version}")
 
 with open("companion/lib.mjs") as f:
     lib = f.read()
@@ -45,23 +45,26 @@ lib, n = re.subn(r"(serverInfo: \{ name: 'claude-counter', version: ')[^']+(' \}
                  rf"\g<1>{version}\g<2>", lib)
 if n != 1:
     sys.exit("companion/lib.mjs: version pattern not found exactly once")
-with open("companion/lib.mjs", "w") as f:
-    f.write(lib)
-print(f"companion/lib.mjs: {version}")
+pending["companion/lib.mjs"] = lib
+notes.append(f"companion/lib.mjs: {version}")
 
 with open("CHANGELOG.md") as f:
     changelog = f.read()
 if f"## [{version}]" in changelog:
-    print("CHANGELOG.md: entry already present, left as-is")
+    notes.append("CHANGELOG.md: entry already present, left as-is")
 elif "## [Unreleased]" in changelog:
     changelog = changelog.replace(
         "## [Unreleased]",
         f"## [Unreleased]\n\n## [{version}] - {date.today().isoformat()}", 1)
-    with open("CHANGELOG.md", "w") as f:
-        f.write(changelog)
-    print(f"CHANGELOG.md: [Unreleased] -> [{version}]")
+    pending["CHANGELOG.md"] = changelog
+    notes.append(f"CHANGELOG.md: [Unreleased] -> [{version}]")
 else:
     sys.exit("CHANGELOG.md: no [Unreleased] section to promote")
+
+for name, text in pending.items():
+    with open(name, "w") as f:
+        f.write(text)
+print("\n".join(notes))
 PY
 
 echo "Version $VERSION synced. Review the diff, run tests, then commit."

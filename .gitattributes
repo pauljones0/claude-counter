@@ -1,0 +1,4 @@
+# Packages are built from the working tree, so line endings must not
+# depend on the platform or on core.autocrlf.
+* text=auto eol=lf
+*.png binary
