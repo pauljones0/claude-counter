@@ -1,6 +1,28 @@
 # Chrome Web Store listing pack (prep only, not submitted)
 
 Independent tool, not affiliated with Anthropic. Do not use Anthropic logos.
+Edge: [store/edge/LISTING.md](../edge/LISTING.md).
+Firefox: [store/firefox/LISTING.md](../firefox/LISTING.md).
+
+## Summary (<=132 chars)
+See your Claude usage limits on claude.ai: session and weekly bars, reset times, messages left, token count, and cache timer.
+
+Not typed into the dashboard: it comes from `extensionDescription` in
+`_locales/*/messages.json`. Edit it there, then update this copy.
+
+## Listing fields
+- Name: Claude Counter
+- Description: paste `description.txt` (plain text, no Markdown)
+- Category: Productivity / Tools
+- Language: English. The package also localizes the name and summary in
+  German, French, Spanish, Portuguese (pt_BR, pt_PT), and Japanese.
+- Homepage: https://github.com/pauljones0/claude-counter
+- Support: https://github.com/pauljones0/claude-counter/issues
+- Privacy policy: https://github.com/pauljones0/claude-counter/blob/main/PRIVACY.md
+- Mature content: no
+
+Keep the copy natural. Google's spam FAQ advises fewer than five uses of
+any one keyword, and no lists of brands or competing products.
 
 ## Copy
 
@@ -8,7 +30,7 @@ Independent tool, not affiliated with Anthropic. Do not use Anthropic logos.
 - **Summary** (132 characters max; same text as `extensionDescription` in
   `_locales/en/messages.json`, so change both together):
 
-  > Shows ~token count, cache timer, pace forecast, and native session/weekly usage bars on claude.ai.
+  > See your Claude usage limits on claude.ai: session and weekly bars, reset times, messages left, token count, and cache timer.
 
 - **Description:** `description.txt`
 - **Support email:** claudecounter@pauljones0.uk
@@ -58,6 +80,11 @@ claude.ai and the toolbar popup.
   answering, and match `PRIVACY.md`.
 - Sponsored slot: disabled in code. Turning it on needs updated copy here,
   in README, and in the changelog first.
+
+## Reviewer notes
+Needs a signed-in claude.ai account; no Claude Counter account exists. Open
+any chat: the counter appears by the message box and the popup fills in. An
+account that reports no limits shows a "no limits" message by design.
 
 ## Pre-submit checklist
 

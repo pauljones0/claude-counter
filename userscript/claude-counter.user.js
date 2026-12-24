@@ -1,16 +1,23 @@
 // ==UserScript==
 // @name         Claude Counter
 // @namespace    https://github.com/she-llac/claude-counter
-// @version      0.4.2-userscript
-// @description  Shows token count, cache timer, and usage bars on claude.ai.
+// @version      0.4.3-userscript
+// @description  Legacy fallback: token count, cache timer, and usage bars on claude.ai. Unmaintained; prefer the browser extension.
+// @license      MIT
+// @homepageURL  https://github.com/pauljones0/claude-counter
+// @supportURL   https://github.com/pauljones0/claude-counter/issues
 // @match        https://claude.ai/*
 // @run-at       document-start
+// @noframes
 // @grant        none
-// @require      https://unpkg.com/gpt-tokenizer@2.9.0/dist/o200k_base.js
+// @require      https://unpkg.com/gpt-tokenizer@2.9.0/dist/o200k_base.js#sha256=e0570775057b7d43d9bd78e47535623078a7c4e452154f36b6ef57fc8567cf43
 // ==/UserScript==
 // LEGACY / UNSUPPORTED: frozen 0.4.x fork, kept for reference only.
 // It does not receive bug or security fixes and has diverged from the
-// extension. Use the Chrome/Firefox packages from GitHub Releases.
+// extension. Use the Chrome/Edge/Firefox packages from GitHub Releases.
+// Do not run it alongside the extension: both would draw a counter.
+// The @require hash pins the tokenizer in managers that support it
+// (Tampermonkey, Violentmonkey).
 
 (() => {
 	'use strict';

@@ -4,7 +4,7 @@
     "description": "Extension name; do not translate."
   },
   "extensionDescription": {
-    "message": "Zeigt Tokenzahl, Cache-Timer, Tempo-Prognose und Sitzungs-/Wochenlimits auf claude.ai.",
+    "message": "Claude-Nutzungslimits auf claude.ai: Sitzungs- und Wochenbalken, Reset-Zeiten, verbleibende Nachrichten, Tokenzahl, Cache-Timer.",
     "description": "Store/manifest description, max 132 chars."
   }
 }

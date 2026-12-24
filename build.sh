@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# build.sh — Package Claude Counter for Chrome Web Store (.zip) and Firefox AMO (.xpi)
+# build.sh — Package Claude Counter for Chrome/Edge (.zip) and Firefox AMO (.xpi)
 #
 # Usage:
 #   ./build.sh          Build both Chrome and Firefox packages
 #   ./build.sh chrome   Build Chrome package only
+#   ./build.sh edge     Same as chrome: Edge Add-ons takes the same .zip
 #   ./build.sh firefox  Build Firefox package only
 #
 # Output:
@@ -90,6 +91,9 @@ entries = {name: name for name in files}
 if len(entries) != len(files):
     sys.exit("build.sh: duplicate entry in COMMON_FILES")
 entries["manifest.json"] = manifest
+if manifest == "manifest_chrome.json":
+    for loc in ("pt_BR", "pt_PT"):
+        entries[f"_locales/{loc}/messages.json"] = "_locales/pt/messages.json"
 with zipfile.ZipFile(output, "w") as zf:
     for name in sorted(entries):
         info = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
@@ -122,9 +126,10 @@ build_firefox() {
 }
 
 TARGET="${1:-all}"
+BUILT=() # archives from this run; leftovers in dist/ are never attested
 
 case "$TARGET" in
-  chrome)
+  chrome|edge)
     build_chrome
     ;;
   firefox)
@@ -135,7 +140,7 @@ case "$TARGET" in
     build_firefox
     ;;
   *)
-    echo "Usage: $0 [chrome|firefox|all]"
+    echo "Usage: $0 [chrome|edge|firefox|all]"
     exit 1
     ;;
 esac
@@ -146,7 +151,7 @@ esac
 verify_archive() {
   local archive="$1"
   python3 - "$archive" <<'PY'
-import json, sys, zipfile
+import json, os, sys, zipfile
 archive = sys.argv[1]
 with zipfile.ZipFile(archive) as zf:
     names = set(zf.namelist())
@@ -161,7 +166,7 @@ for cs in manifest.get("content_scripts", []):
 for war in manifest.get("web_accessible_resources", []):
     refs += war.get("resources", [])
 # Beyond manifest refs: locales, welcome page, popup subresources.
-for loc in ["en", "de", "es", "fr", "ja", "pt"]:
+for loc in sorted(os.listdir("_locales")):
     refs.append(f"_locales/{loc}/messages.json")
 refs += ["src/welcome/welcome.html", "src/welcome/welcome.js", "src/welcome/welcome.css"]
 import re

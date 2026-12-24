@@ -4,7 +4,7 @@
     "description": "Extension name; do not translate."
   },
   "extensionDescription": {
-    "message": "Mostra tokens, temporizador de cache, ritmo e limites de sessão/semana no claude.ai.",
+    "message": "Limites de uso do Claude no claude.ai: barras de sessão e semana, reinícios, mensagens restantes, tokens e temporizador de cache.",
     "description": "Store/manifest description, max 132 chars."
   }
 }

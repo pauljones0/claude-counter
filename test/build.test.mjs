@@ -77,7 +77,8 @@ test('build: checksums ignore umask, timezone and mtimes; entries are normalized
 			readdirSync(join(a, dir), { recursive: true, withFileTypes: true })
 				.filter((e) => e.isFile() && !e.name.startsWith('.') && e.name !== 'icon.svg')
 				.map((e) => join(e.parentPath ?? e.path, e.name).slice(a.length + 1).replaceAll('\\', '/')));
-		assert.deepEqual(names, [...onDisk, 'LICENSE', 'manifest.json'].sort(), `${name}: inventory`);
+		const extra = name === CHROME ? ['_locales/pt_BR/messages.json', '_locales/pt_PT/messages.json'] : [];
+		assert.deepEqual(names, [...onDisk, ...extra, 'LICENSE', 'manifest.json'].sort(), `${name}: inventory`);
 	}
 });
 
@@ -131,5 +132,6 @@ test('manifest parity: root is the Firefox manifest; Chrome differs only where i
 	delete firefox.browser_specific_settings;
 	delete firefox.background;
 	delete chrome.background;
+	delete chrome.minimum_chrome_version;
 	assert.deepEqual(chrome, firefox);
 });

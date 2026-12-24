@@ -41,6 +41,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 - When a model cap runs out first, the in-page pace verdict uses that
   cap's own pace instead of the weekly window's.
 
+### Distribution
+- Store summary now leads with usage limits, in all six languages.
+- Chrome and Edge packages carry the Portuguese summary as pt_BR and
+  pt_PT, the names Chrome supports, and declare Chrome 105 as the
+  minimum version. All manifests link to the project page.
+- `build.sh edge` builds the shared Chrome/Edge package. Checksums cover
+  only packages built in that run, never leftovers in `dist/`.
+- Added Edge and Firefox listing packs. Firefox copy no longer uses
+  headings, which its store does not support.
+- The legacy userscript pins its tokenizer download to a SHA-256 hash.
+
 ### Security and privacy
 - Popup and welcome pages now ship an explicit, strict content security
   policy. Bridge messages need an exact origin, and malformed bridge

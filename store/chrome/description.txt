@@ -7,8 +7,10 @@ The toolbar popup leads with roughly how many messages you have left, then quiet
 WHAT YOU GET
 - Messages-left estimate from your own recent usage (labelled as an estimate)
 - Session and weekly bars with reset times
-- Per-model caps when Claude reports them
+- Per-model caps when they are reported for your account
+- Toolbar badge with the lowest percent left, and an Alt+Shift+C shortcut
 - Approximate token count and cache countdown in the chat
+- Size estimate for long drafts before you send them
 - Optional alerts (off until you turn them on)
 - Local usage history (up to 90 days), export, and backup
 - English, German, French, Spanish, Portuguese, and Japanese (some longer estimate notes are English only)
@@ -24,6 +26,9 @@ PRIVACY
 - Settings and history stay in the browser; history can include chat and account IDs and project names, and you can clear it or turn it off
 - Notifications are optional and requested only if you turn an alert on
 - Open source: https://github.com/pauljones0/claude-counter
+
+FOR TERMINAL USERS
+Optional companion scripts in the source repository show your limits in a statusline or an MCP client. They run locally and are not part of this extension.
 
 Sponsored line: none is active. A disabled slot exists in the code and stays off.
 
