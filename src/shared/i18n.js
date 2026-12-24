@@ -369,7 +369,14 @@
 		if (calibrated.tier === 'calibrated') return i18nTf('tokensRange', locale, { low: n(calibrated.low), high: n(calibrated.high) });
 		return i18nTf('tokensRough', locale, { n: n(calibrated.estimate) });
 	}
-	const api = { STRINGS, addStrings, tokensLabel, t: i18nT, tf: i18nTf, i18nT, i18nTf };
+	const SUPPORTED_LOCALES = Object.freeze(['en', 'de', 'fr', 'es', 'pt', 'ja']);
+	function resolveLocale(input, setting) {
+		if (setting && setting !== 'auto' && SUPPORTED_LOCALES.includes(setting)) return setting;
+		const tag = String(input || 'en').toLowerCase().replace('_', '-');
+		const language = tag.split('-')[0];
+		return SUPPORTED_LOCALES.includes(language) ? language : 'en';
+	}
+	const api = { STRINGS, addStrings, tokensLabel, t: i18nT, tf: i18nTf, i18nT, i18nTf, SUPPORTED_LOCALES, resolveLocale };
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 	CC.shared = Object.assign(CC.shared || {}, api);
 	if (typeof module !== 'undefined' && module.exports) module.exports = api;

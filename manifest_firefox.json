@@ -91,7 +91,6 @@
         "src/shared/advanced.js",
         "src/shared/reliability.js",
         "src/shared/storage.js",
-        "src/shared/events.js",
         "src/content/constants.js",
         "src/content/dom-watch.js",
         "src/content/bridge-client.js",
