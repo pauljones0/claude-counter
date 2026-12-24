@@ -10,7 +10,7 @@
 	<header>
 		<img src="../../icons/icon48.png" alt="" width="20" height="20">
 		<h1>Claude Counter</h1>
-		<span id="version" class="muted small"></span>
+		<span id="status" class="status"><span class="status-dot" aria-hidden="true"></span><span id="status-text"></span></span>
 	</header>
 
 	<!-- Default view: bars, reset, pace, messages left. Everything else
@@ -20,13 +20,14 @@
 		<div class="metric-head"><span class="metric-label" data-i18n="session">Session · 5h</span><span class="metric-pct" id="session-pct">—</span></div>
 		<div class="bar" role="progressbar" id="session-bar" aria-label="Session usage" aria-valuemin="0" aria-valuemax="100"><div id="session-fill" class="fill"></div><div id="session-marker" class="marker" hidden></div></div>
 		<div class="metric-meta"><span id="session-reset"></span><span id="session-pace"></span></div>
+		<p id="messages-left" hidden></p>
 		</div>
 		<div id="weekly-block" class="metric">
 		<div class="metric-head"><span class="metric-label" data-i18n="weekly">Weekly · 7d</span><span class="metric-pct" id="weekly-pct">—</span></div>
 		<div class="bar" role="progressbar" id="weekly-bar" aria-label="Weekly usage" aria-valuemin="0" aria-valuemax="100"><div id="weekly-fill" class="fill"></div><div id="weekly-marker" class="marker" hidden></div></div>
 		<div class="metric-meta"><span id="weekly-reset"></span><span id="weekly-pace"></span></div>
 		</div>
-		<p id="messages-left" hidden></p>
+		<p id="pace-legend" hidden><span class="legend-tick" aria-hidden="true"></span>Tick = even pace for the window</p>
 		<p id="drain" class="small warn-text" hidden></p>
 		<p id="freshness" class="muted small" hidden></p>
 		<p id="empty" class="muted" hidden>No usage yet. Open <a href="https://claude.ai" target="_blank" rel="noreferrer">claude.ai</a>.</p>
@@ -40,7 +41,7 @@
 	</section>
 
 	<details id="details">
-		<summary>Details</summary>
+		<summary><span class="summary-text"><span class="summary-title">Details</span><span class="summary-sub">History, forecasts, exports</span></span></summary>
 		<div class="details-body">
 		<p id="pre-send" class="small" hidden></p>
 		<p id="burn-split" class="small muted" hidden></p>
@@ -95,12 +96,12 @@
 		<div id="heatmap" class="heatmap" role="img" aria-label="Usage heatmap by weekday and hour" aria-describedby="heatmap-summary"></div>
 		<p id="heatmap-summary" class="muted small">Sun–Sat × hour.</p>
 	</section>
-		<p class="muted small"><a href="https://github.com/pauljones0/claude-counter" target="_blank" rel="noreferrer">Source</a> · <a href="../welcome/welcome.html" target="_blank" rel="noreferrer">Guide</a> · Local only.</p>
+		<p class="muted small"><span id="version"></span><a href="https://github.com/pauljones0/claude-counter" target="_blank" rel="noreferrer">Source</a> · <a href="../welcome/welcome.html" target="_blank" rel="noreferrer">Guide</a> · Local only.</p>
 		</div>
 	</details>
 
 	<details id="settings-details">
-		<summary data-i18n="settings">Settings</summary>
+		<summary><span class="summary-text"><span class="summary-title" data-i18n="settings">Settings</span><span class="summary-sub">Bars, alerts, badge, display</span></span></summary>
 		<section id="settings">
 		<label><input type="checkbox" data-setting="showTokens"> Token counter</label>
 		<label><input type="checkbox" data-setting="showCacheTimer"> Cache timer</label>

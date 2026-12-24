@@ -87,13 +87,13 @@
 
 .cc-bar__marker {
 	position: absolute;
-	top: -2px;
-	bottom: -2px;
+	top: -3px;
+	bottom: -3px;
 	left: 0%;
-	width: 2px;
-	margin-left: -1px;
+	width: 3px;
+	margin-left: -1.5px;
 	border-radius: 2px;
-	opacity: .5;
+	opacity: .85;
 	background: var(--cc-marker);
 	pointer-events: none;
 }

@@ -18,7 +18,7 @@ class El {
 		this.dataset = {};
 		this.attributes = {};
 		this._classes = new Set();
-		this.textContent = '';
+		this._text = '';
 		this.hidden = false;
 		this.checked = false;
 		this.disabled = false;
@@ -35,6 +35,9 @@ class El {
 			contains: (c) => this._classes.has(c)
 		};
 	}
+	// Real-DOM semantics: reading aggregates children, writing replaces them.
+	get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); }
+	set textContent(v) { this._text = String(v); this.children = []; }
 	set className(v) { this._classes = new Set(String(v).split(/\s+/).filter(Boolean)); }
 	get className() { return [...this._classes].join(' '); }
 	appendChild(child) { this.children.push(child); return child; }
@@ -110,10 +113,16 @@ test('popup renders limits-shape usage (both windows + buckets + peak/working ro
 		},
 		settings: {}, history, context: null, profiles: null, draft: null, observations: []
 	});
-	assert.match(doc.byId.get('session-pct').textContent, /73\.4%/);
-	assert.match(doc.byId.get('weekly-pct').textContent, /41\.2%/);
+	assert.match(doc.byId.get('session-pct').textContent, /73\.4% used/);
+	assert.match(doc.byId.get('weekly-pct').textContent, /41\.2% used/);
 	assert.equal(doc.byId.get('empty').hidden, true);
 	assert.equal(doc.byId.get('freshness').hidden, true); // fresh = silent
+	// Header carries freshness, never a demo/version label.
+	assert.match(doc.byId.get('status-text').textContent, /Updated just now/);
+	// Messages-left is attributed to the session it counts down.
+	assert.match(doc.byId.get('messages-left').textContent, /messages left in this session/);
+	// Pace ticks are visible, so their legend is too.
+	assert.equal(doc.byId.get('pace-legend').hidden, false);
 	assert.doesNotMatch(doc.byId.get('session-pct').textContent, /official/);
 	// Peak row renders (or is hidden only if model says so); working pace renders.
 	assert.equal(typeof doc.byId.get('peak-info').hidden, 'boolean');
@@ -205,4 +214,57 @@ test('popup default view is minimal: extras collapsed behind Details/Settings', 
 		assert.ok(!head.includes(`id="${id}"`), `${id} must be collapsed, not default`);
 		assert.ok(popupHtml.indexOf(`id="${id}"`) > detailsAt, `${id} still accessible`);
 	}
+	// Disclosure rows preview their contents.
+	assert.match(popupHtml, /summary-sub">History, forecasts, exports</);
+	assert.match(popupHtml, /summary-sub">Bars, alerts, badge, display</);
+});
+
+test('secondary text clears WCAG AA in both themes (popup + welcome)', () => {
+	const lum = (hex) => {
+		const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+			.map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+		return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+	};
+	const ratio = (a, b) => {
+		const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+		return (hi + 0.05) / (lo + 0.05);
+	};
+	// Every --var: #hex definition, in file order: light block first,
+	// then dark. Check each text var against its own theme's bg/surface.
+	for (const file of ['../src/popup/popup.css', '../src/welcome/welcome.css']) {
+		const css = readFileSync(new URL(file, import.meta.url), 'utf8');
+		const vars = {};
+		for (const m of css.matchAll(/--([\w-]+):\s*(#[0-9a-f]{6})/gi)) {
+			(vars[m[1]] ??= []).push(m[2].toLowerCase());
+		}
+		for (const theme of [0, 1]) {
+			const bg = vars.bg[theme];
+			const surface = vars.surface?.[theme] ?? bg;
+			for (const name of ['muted', 'faint', 'accent-text', 'ok', 'warn']) {
+				if (!vars[name]?.[theme]) continue;
+				for (const ground of [bg, surface]) {
+					assert.ok(ratio(vars[name][theme], ground) >= 4.5,
+						`${file} --${name} ${vars[name][theme]} on ${ground} (theme ${theme}) below AA`);
+				}
+			}
+		}
+		// Dark track must be visibly distinct from the dark background.
+		assert.ok(ratio(vars.track[1], vars.bg[1]) >= 1.8, `${file} dark track too faint`);
+		if (vars['btn-bg']) {
+			for (const theme of [0, 1]) {
+				assert.ok(ratio(vars['btn-fg'][theme], vars['btn-bg'][theme]) >= 4.5,
+					`${file} primary button text below AA (theme ${theme})`);
+			}
+		}
+	}
+});
+
+test('welcome shows a product preview and pin/open steps', () => {
+	const welcome = readFileSync(new URL('../src/welcome/welcome.html', import.meta.url), 'utf8');
+	assert.match(welcome, /mock-popup/);
+	assert.match(welcome, /mock-composer/);
+	assert.match(welcome, /73\.4% <span class="mock-unit">used<\/span>/);
+	assert.match(welcome, /Pin it/);
+	assert.match(welcome, /puzzle-piece/);
+	assert.match(welcome, /Open claude\.ai/);
 });

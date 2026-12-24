@@ -39,8 +39,18 @@
 	function renderWindow(prefix, w, pace) {
 		const pct = w && typeof w.utilization === 'number' ? w.utilization : null;
 		const shown = pct === null ? null : (shared.displayPct ? shared.displayPct(pct, settings) : pct);
-		$(`${prefix}-pct`).textContent = shown === null ? '—'
-			: `${Math.round(shown * 10) / 10}%${settings.usageDisplay === 'remaining' ? ' left' : ''}`;
+		// Always name the direction: a bare "73%" reads as either used
+		// or remaining. The unit rides smaller than the number.
+		const pctEl = $(`${prefix}-pct`);
+		if (shown === null) {
+			pctEl.textContent = '—';
+		} else {
+			pctEl.textContent = `${Math.round(shown * 10) / 10}%`;
+			const unit = document.createElement('span');
+			unit.className = 'pct-unit';
+			unit.textContent = settings.usageDisplay === 'remaining' ? ' left' : ' used';
+			pctEl.appendChild(unit);
+		}
 		const fill = $(`${prefix}-fill`);
 		fill.style.width = `${pct === null ? 0 : Math.max(0, Math.min(100, pct))}%`;
 		fill.classList.toggle('warn', pct !== null && pct >= 90);
@@ -55,7 +65,7 @@
 			paceEl.className = pace.status === 'over' ? 'pace-over' : pace.status === 'under' ? 'pace-under' : '';
 			marker.hidden = false;
 			marker.style.left = `${Math.max(0, Math.min(100, pace.expectedPct))}%`;
-			marker.title = 'Even-pace marker';
+			marker.title = 'Even-pace tick';
 		} else {
 			paceEl.textContent = '';
 			paceEl.className = '';
@@ -97,7 +107,7 @@
 		if (left !== null) {
 			el.textContent = left === 0
 				? 'Session limit reached'
-				: `~${left} messages left${v2 && v2.thisChat !== v2.fresh ? ` (~${v2.thisChat} in this chat)` : ''}`;
+				: `~${left} messages left in this session${v2 && v2.thisChat !== v2.fresh ? ` · ~${v2.thisChat} in this chat` : ''}`;
 		}
 	}
 
@@ -107,7 +117,7 @@
 		const bits = [];
 		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
 			if (!b || typeof b.pct !== 'number') continue;
-			bits.push(`${b.label || b.key || 'Limit'} weekly: ${Math.round(b.pct * 10) / 10}%${b.resets_at ? ` · resets in ${shared.formatDurationMs(Date.parse(b.resets_at) - Date.now())}` : ''}`);
+			bits.push(`${b.label || b.key || 'Limit'} weekly: ${Math.round(b.pct * 10) / 10}% used${b.resets_at ? ` · resets in ${shared.formatDurationMs(Date.parse(b.resets_at) - Date.now())}` : ''}`);
 		}
 		if (usage?.credits) {
 			const c = usage.credits;
@@ -147,7 +157,7 @@
 			&& Date.now() - (context.updatedAt || 0) < 24 * 3600000;
 		ctxEl.hidden = !contextFresh;
 		if (contextFresh) {
-			const colors = { history: 'var(--fill)', tools: 'var(--fill-weekly)', files: 'var(--ok)', project: 'var(--warn)' };
+			const colors = { history: 'var(--accent)', tools: 'var(--accent-soft)', files: 'var(--ok)', project: 'var(--warn)' };
 			const stack = $('composition');
 			stack.replaceChildren(...context.composition.parts.map((part) => {
 				const d = document.createElement('div');
@@ -181,7 +191,7 @@
 			grid.replaceChildren(...hm.grid.flatMap((row, day) => row.map((v, hour) => {
 				const d = document.createElement('div');
 				d.style.opacity = v ? String(0.15 + 0.85 * (v / hm.max)) : '1';
-				if (v) d.style.background = 'var(--fill)';
+				if (v) d.style.background = 'var(--accent)';
 				d.title = `${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][day]} ${hour}:00 — ${v.toFixed(1)}pt`;
 				return d;
 			})));
@@ -239,7 +249,7 @@
 			$('profiles').replaceChildren(...profileRows.map((r) => {
 				const d = document.createElement('div');
 				d.className = 'row';
-				d.textContent = `${r.label}${r.plan ? ` (${r.plan})` : ''}: ${r.sessionPct === null ? 'no 5h limit' : `session ${Math.round(r.sessionPct)}%`} · weekly ${r.weeklyPct === null ? '—' : `${Math.round(r.weeklyPct)}%`} · updated ${r.updatedAt ? shared.formatAge(r.updatedAt) : 'never'}`;
+				d.textContent = `${r.label}${r.plan ? ` (${r.plan})` : ''}: ${r.sessionPct === null ? 'no 5h limit' : `session ${Math.round(r.sessionPct)}% used`} · weekly ${r.weeklyPct === null ? '—' : `${Math.round(r.weeklyPct)}% used`} · updated ${r.updatedAt ? shared.formatAge(r.updatedAt) : 'never'}`;
 				return d;
 			}));
 		}
@@ -280,6 +290,31 @@
 		if (document.activeElement !== $('work-end')) $('work-end').value = settings.workEndHour;
 	}
 
+	// Header status is freshness, always: how old the numbers are is
+	// part of reading them. (Version lives in Details.)
+	function renderStatus() {
+		const el = $('status');
+		const staleInfo = shared.snapshotStaleInfo ? shared.snapshotStaleInfo(snapshot) : null;
+		let text;
+		let stale = false;
+		if (snapshot?.state === 'limit-refused') {
+			text = 'Limit reached';
+			stale = true;
+		} else if (snapshot?.state === 'no-limits') {
+			text = 'No limits reported';
+		} else if (staleInfo) {
+			text = `Updated ${shared.formatAge(snapshot.updatedAt)}`;
+			stale = staleInfo.stale;
+		} else {
+			text = 'No data yet';
+			stale = true;
+		}
+		$('status-text').textContent = text;
+		el.classList.toggle('stale', stale);
+		el.title = stale && snapshot?.updatedAt
+			? 'Open claude.ai to refresh' : 'Usage freshness';
+	}
+
 	function render() {
 		const usage = snapshot?.usage || null;
 		locale = shared.resolveLocale ? shared.resolveLocale(globalThis.navigator?.language, settings.language) : locale; applyLocale();
@@ -290,6 +325,8 @@
 		$('session-block').hidden = !!(usage && !usage.five_hour && usage.seven_day);
 		renderWindow('session', usage?.five_hour, pace.five_hour);
 		renderWindow('weekly', usage?.seven_day, pace.seven_day);
+		$('pace-legend').hidden = $('session-marker').hidden && $('weekly-marker').hidden;
+		renderStatus();
 		$('empty').hidden = !!usage || snapshot?.state === 'no-limits';
 		const noLimits = $('no-limits');
 		noLimits.hidden = snapshot?.state !== 'no-limits';
@@ -457,12 +494,11 @@
 	});
 
 	if (demo) {
-		$('version').textContent = 'demo';
 		render();
 		return;
 	}
 
-	$('version').textContent = `v${ext.runtime.getManifest().version}`;
+	$('version').textContent = `v${ext.runtime.getManifest().version} · `;
 	ext.storage.local.get(['ccSnapshot', 'ccSettings', 'ccHistory', 'ccContext', 'ccProfiles', 'ccDraft', 'ccForecastLog']).then((stored) => {
 		snapshot = stored.ccSnapshot || null;
 		settings = shared.normalizeSettings(stored.ccSettings);

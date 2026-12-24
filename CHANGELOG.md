@@ -6,6 +6,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (UX clarity pass)
+- Percentages always name their direction ("73.4% used" / "left"), in
+  the popup and the in-page row. "~N messages left" now sits inside the
+  session block, full-strength, attributed to the session. Pace ticks
+  are thicker with a one-line legend. The popup header shows freshness
+  ("Updated just now") instead of the version (moved to Details).
+- Secondary text clears WCAG AA (>=4.5:1) in both themes; the dark
+  bar track is visibly distinct from the background. Details/Settings
+  rows preview their contents, with stronger chevrons and focus rings.
+- Icon simplified to two bold usage bars (no text) so it stays legible
+  at 16px. Welcome page gains a CSS product preview (popup + composer),
+  pin-it/open-claude.ai steps, and a clearer copy hierarchy.
+
 ### Changed (design pass)
 - One warm clay accent everywhere (popup, in-page bars, welcome),
   replacing blue/purple/green noise. Popup: tabular percent hierarchy,
