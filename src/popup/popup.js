@@ -224,7 +224,9 @@
 		const bindingKey = shared.bindingBucket ? shared.bindingBucket(usage)?.key : null;
 		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
 			if (!b || typeof b.pct !== 'number' || b.key === bindingKey) continue;
-			bits.push(`${tr('bucketWeekly', { label: b.label || b.key || tr('limitGeneric'), left: pctLeftText(b.pct) })}${b.resets_at ? ` · ${resetText(b)}` : ''}`);
+			const name = b.label || b.key || tr('limitGeneric');
+			const left = pctLeftText(b.pct);
+			bits.push(`${b.window_hours <= 6 ? `${name} ${windowName('session')}: ${left}` : tr('bucketWeekly', { label: name, left })}${b.resets_at ? ` · ${resetText(b)}` : ''}`);
 		}
 		if (usage?.credits) {
 			const c = usage.credits;
@@ -307,8 +309,12 @@
 				cost ? text.apiCost(cost) : ''
 			].filter(Boolean).join(' · ');
 			const msgs = shared.messagesLeftV2 ? shared.messagesLeftV2(history, usage, { model: context.model, contextTokens: context.planningTokens }) : null;
+			// Stored when the chat was counted; the cache may be cold by now.
+			const { cache } = context;
+			const cacheNow = cache && { ...cache,
+				expired: !Number.isFinite(cache.msLeft) || Date.now() >= (context.updatedAt || 0) + cache.msLeft };
 			const tips = settings.showAdvisor && shared.advisorTips
-				? shared.advisorTips({ composition: context.composition, cache: context.cache, usage, messages: msgs }) : [];
+				? shared.advisorTips({ composition: context.composition, cache: cacheNow, usage, messages: msgs }) : [];
 			const aEl = $('advisor');
 			aEl.hidden = !tips.length;
 			aEl.textContent = tips.map(text.tip).join(' ');
@@ -946,7 +952,7 @@
 	});
 	$('export-snapshot').addEventListener('click', () => {
 		if (!shared.snapshotExport) return;
-		const snap = shared.snapshotExport({ usage: snapshot?.usage || null, history, context, settings, updatedAt: snapshot?.updatedAt || Date.now() });
+		const snap = shared.snapshotExport({ usage: snapshot?.usage || null, history, context, updatedAt: snapshot?.updatedAt || Date.now() });
 		download('claude-counter-snapshot.json', JSON.stringify(snap, null, 2) + '\n', 'application/json');
 	});
 	$('theme-mode').addEventListener('change', async () => {

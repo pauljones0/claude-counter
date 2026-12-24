@@ -24,6 +24,10 @@ Open the Claude Counter popup → **Details** → **Share & backup** →
 `CC_SNAPSHOT_FILE` at it). Re-export to refresh; the MCP server reloads
 the file on every request.
 
+The file holds your limits, credits, plan name, usage history (with model
+and token estimates), and the open chat's size. It leaves out account and
+chat IDs, project and organization names, and your settings.
+
 ## 2. MCP server (`get_usage`, `get_statusline`)
 
 ```bash

@@ -139,6 +139,7 @@ async function maybeAlert(prevSnapshot, nextSnapshot) {
 	const stored = await ext.storage.local.get(['ccSettings']);
 	const settings = shared.normalizeSettings(stored.ccSettings);
 	const locale = localeFor(settings);
+	const bucketOf = (key) => nextSnapshot.usage.buckets?.find?.((b) => b?.key === key);
 	const windowName = (key) => limitName(key, nextSnapshot.usage, locale);
 	// Each notification kind gates on its own toggle: reset alerts
 	// must work for someone who never turned threshold alerts on.
@@ -157,7 +158,7 @@ async function maybeAlert(prevSnapshot, nextSnapshot) {
 	}
 	if (settings.resetAlerts && shared.detectResets) {
 		for (const { key } of shared.detectResets(prevSnapshot?.usage, nextSnapshot.usage)) {
-			await notify(`cc-reset-${key}-${nextSnapshot.usage?.[key]?.resets_at || 'x'}`, {
+			await notify(`cc-reset-${key}-${(nextSnapshot.usage[key] || bucketOf(key))?.resets_at || 'x'}`, {
 				type: 'basic', iconUrl: ext.runtime.getURL('icons/icon128.png'),
 				title: shared.tf('resetNotifyTitle', locale, { window: windowName(key) }),
 				message: shared.t('resetNotifyBody', locale)

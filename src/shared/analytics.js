@@ -34,7 +34,7 @@
 		return {
 			key, label: labelForKey(key), pct: clamp100(raw * scale),
 			resets_at: resetMs ? new Date(resetMs).toISOString() : null,
-			window_hours: num(w.window_hours) > 0 ? Math.min(w.window_hours, 24 * 31) : (key.includes('five') || key.includes('session') ? 5 : 168)
+			window_hours: num(w.window_hours) > 0 ? Math.min(w.window_hours, 24 * 31) : (/five|5h|session/i.test(key) ? 5 : 168)
 		};
 	}
 	/**
