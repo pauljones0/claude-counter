@@ -32,8 +32,8 @@ function storeWrite(write, { replace = false, orgId = null, allowSponsoredReset 
 		const keys = [...new Set([...Object.keys(write), 'ccHistoryClearedAt'])];
 		const stored = await ext.storage.local.get(keys);
 		const merged = shared.mergeStorageWrite(stored, write, { orgId, replace, allowSponsoredReset });
-		if (Object.keys(merged).length) await ext.storage.local.set(merged);
-		return merged;
+		// Returns what was stored, so senders adopt any quota trimming.
+		return shared.setWithQuotaRecovery(ext.storage.local, merged);
 	};
 	storeChain = storeChain.then(run, run);
 	return storeChain;
@@ -111,6 +111,11 @@ async function refreshBadgeNow() {
 	lastBadge = sig; // only after writes succeed, so failures retry
 }
 
+/** One failed notification must not swallow the ones after it. */
+async function notify(id, options) {
+	try { await ext.notifications.create(id, options); } catch (err) { swallow('notification')(err); }
+}
+
 async function maybeAlert(prevSnapshot, nextSnapshot) {
 	if (!nextSnapshot?.usage) return;
 	// Org switch: prev is another account's reading; crossings/resets
@@ -130,7 +135,7 @@ async function maybeAlert(prevSnapshot, nextSnapshot) {
 
 	for (const { key, threshold, pct } of settings.alerts
 		? shared.crossedThresholds(prevSnapshot?.usage, nextSnapshot.usage, settings.alertThresholds) : []) {
-		await ext.notifications.create(`cc-${key}-${threshold}`, {
+		await notify(`cc-${key}-${threshold}`, {
 			type: 'basic',
 			iconUrl: ext.runtime.getURL('icons/icon128.png'),
 			title: shared.tf('notifyTitle', locale, { window: windowName(key), pct: Math.round(pct) }),
@@ -139,7 +144,7 @@ async function maybeAlert(prevSnapshot, nextSnapshot) {
 	}
 	if (settings.resetAlerts && shared.detectResets) {
 		for (const { key } of shared.detectResets(prevSnapshot?.usage, nextSnapshot.usage)) {
-			await ext.notifications.create(`cc-reset-${key}-${nextSnapshot.usage?.[key]?.resets_at || 'x'}`, {
+			await notify(`cc-reset-${key}-${nextSnapshot.usage?.[key]?.resets_at || 'x'}`, {
 				type: 'basic', iconUrl: ext.runtime.getURL('icons/icon128.png'),
 				title: shared.tf('resetNotifyTitle', locale, { window: windowName(key) }),
 				message: shared.t('resetNotifyBody', locale)

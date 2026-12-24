@@ -57,6 +57,27 @@
 	}
 
 	/**
+	 * Could every window that had usage have reset by now? Judged per
+	 * window: a 5h reset must not wait for the weekly one, and windows
+	 * already at zero have nothing to reset. Without a reset time, a
+	 * reading older than the window's own length is evidence enough.
+	 */
+	function usedWindowsHaveReset(prev, nowMs) {
+		const { usage } = prev;
+		const windows = [
+			{ pct: usage.five_hour?.utilization, w: usage.five_hour, hours: 5 },
+			{ pct: usage.seven_day?.utilization, w: usage.seven_day, hours: 168 },
+			...(Array.isArray(usage.buckets) ? usage.buckets : []).map((b) => ({ pct: b?.pct, w: b, hours: 168 }))
+		].filter(({ pct }) => num(pct) > 0);
+		return windows.every(({ w, hours }) => {
+			const resetMs = base.parseResetMs ? base.parseResetMs(w.resets_at) : null;
+			if (resetMs) return nowMs >= resetMs;
+			const lengthMs = (num(w.window_hours) > 0 ? w.window_hours : hours) * 3600000;
+			return num(prev.updatedAt) !== null && nowMs - prev.updatedAt >= lengthMs;
+		});
+	}
+
+	/**
 	 * Merge a freshly fetched snapshot over the stored one. A failed,
 	 * empty, or implausible all-zero refresh never overwrites a good
 	 * reading: the previous usage is kept, only fetchedAt advances and
@@ -79,12 +100,7 @@
 			return { ...prev, fetchedAt: next.fetchedAt || nowMs, state: prev.state === 'ok' ? 'ok' : prev.state, lastErrorState: next.state || 'error' };
 		}
 		if (isAllZeroUsage(next.usage) && !isAllZeroUsage(prev.usage)) {
-			const prevResetMs = base.parseResetMs
-				? Math.max(base.parseResetMs(prev.usage.five_hour?.resets_at) || 0,
-					base.parseResetMs(prev.usage.seven_day?.resets_at) || 0)
-				: 0;
-			const resetPassed = prevResetMs > 0 && nowMs >= prevResetMs;
-			if (!resetPassed) {
+			if (!usedWindowsHaveReset(prev, nowMs)) {
 				return { ...prev, fetchedAt: next.fetchedAt || nowMs, lastErrorState: 'zero-refresh-rejected' };
 			}
 		}
@@ -135,7 +151,8 @@
 			return status === 429 ? { refused: true, resetsAtMs: null, message: null } : none;
 		}
 		const err = (body.error && typeof body.error === 'object') ? body.error : body;
-		const type = String(err.type ?? err.code ?? body.type ?? '').toLowerCase();
+		const rawType = err.type ?? err.code ?? body.type;
+		const type = typeof rawType === 'string' ? rawType.toLowerCase() : '';
 		const message = typeof err.message === 'string' ? err.message.slice(0, 300)
 			: typeof body.message === 'string' ? body.message.slice(0, 300) : null;
 		const looksRefused = /rate_?limit|limit_?refused|usage_?limit|too_many|quota/.test(type)
@@ -149,6 +166,8 @@
 			const m = message.match(/try again in (\d+)\s*(minute|hour)s?/i);
 			if (m) resetsAtMs = Date.now() + parseInt(m[1], 10) * (m[2].toLowerCase().startsWith('hour') ? 3600000 : 60000);
 		}
+		// Derived times get the same sanity horizon as parsed ones.
+		if (resetsAtMs && base.parseResetMs) resetsAtMs = base.parseResetMs(resetsAtMs);
 		return { refused: true, resetsAtMs, message };
 	}
 
@@ -408,6 +427,8 @@
 		'cc:message_limit', 'cc:measured_usage', 'cc:limit_refused'
 	]);
 	const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+	// No String() coercion: ['a'] would pass, {toString: 1} would throw.
+	const isId = (v) => typeof v === 'string' && ID_RE.test(v);
 
 	/** Validate an inbound bridge request (page side). */
 	function validateBridgeRequest(data) {
@@ -417,9 +438,9 @@
 		if (!BRIDGE_KINDS.includes(data.kind)) return { ok: false, error: 'bad kind' };
 		const payload = data.payload;
 		if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { ok: false, error: 'bad payload' };
-		if (data.kind === 'usage' && !ID_RE.test(String(payload.orgId || ''))) return { ok: false, error: 'bad orgId' };
+		if (data.kind === 'usage' && !isId(payload.orgId)) return { ok: false, error: 'bad orgId' };
 		if (data.kind === 'conversation'
-			&& (!ID_RE.test(String(payload.orgId || '')) || !ID_RE.test(String(payload.conversationId || '')))) {
+			&& (!isId(payload.orgId) || !isId(payload.conversationId))) {
 			return { ok: false, error: 'bad orgId/conversationId' };
 		}
 		return { ok: true, requestId: data.requestId, kind: data.kind, payload };
@@ -461,7 +482,7 @@
 		}
 		if (!withinBudget(payload)) return { ok: false, error: 'payload over budget' };
 		if (data.type === 'cc:conversation') {
-			if (!ID_RE.test(String(payload.orgId || '')) || !ID_RE.test(String(payload.conversationId || ''))) {
+			if (!isId(payload.orgId) || !isId(payload.conversationId)) {
 				return { ok: false, error: 'bad conversation ids' };
 			}
 			if (!payload.data || typeof payload.data !== 'object' || Array.isArray(payload.data)) {

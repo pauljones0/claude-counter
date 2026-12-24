@@ -49,23 +49,34 @@
 				// broken build, not a reason to trust the page.
 				if (!CC.shared?.validateBridgeEvent) return;
 				const verdict = CC.shared.validateBridgeEvent(data);
-				if (!verdict.ok) return;
+				if (!verdict.ok) {
+					// A response we refuse to read (e.g. over budget) still
+					// settles its request now, not at the timeout.
+					if (data?.cc === 'ClaudeCounter' && data.type === 'cc:response') {
+						this._settle(data.requestId, false, null, `Invalid bridge response: ${verdict.error}`);
+					}
+					return;
+				}
 				if (data.type !== 'cc:response' && !this._admitEvent(data.type)) return;
 
 				if (data.type === 'cc:response') {
 					const { requestId, ok, payload, error } = data;
-					const pending = this._pending.get(requestId);
-					if (!pending) return;
-					this._pending.delete(requestId);
-					clearTimeout(pending.timeoutId);
-					if (ok) pending.resolve(payload);
-					else pending.reject(new Error(error || 'Bridge request failed'));
+					this._settle(requestId, ok, payload, error);
 					return;
 				}
 
 				// Events
 				this._emit(data.type, data.payload);
 			});
+		}
+
+		_settle(requestId, ok, payload, error) {
+			const pending = this._pending.get(requestId);
+			if (!pending) return;
+			this._pending.delete(requestId);
+			clearTimeout(pending.timeoutId);
+			if (ok) pending.resolve(payload);
+			else pending.reject(new Error(typeof error === 'string' && error ? error : 'Bridge request failed'));
 		}
 
 		/** Per-type token bucket for unauthenticated events: a forged
@@ -96,7 +107,8 @@
 			for (const fn of listeners) {
 				// One throwing listener must not break the others or
 				// escape into the page's message dispatch.
-				try { fn(payload); } catch { /* listener isolation */ }
+				// Async listeners are isolated the same way.
+				try { fn(payload)?.catch?.(() => {}); } catch { /* listener isolation */ }
 			}
 		}
 
@@ -129,12 +141,32 @@
 			});
 		}
 
-		async requestUsage(orgId) {
-			return this.request('usage', { orgId }, { timeoutMs: 15000 });
+		/**
+		 * request(), retried when the bridge's own minimum interval
+		 * refuses it: a quick chat/org switch lands inside that interval
+		 * and used to lose its fetch. Upstream errors are not retried
+		 * here. isCurrent() false abandons a request nobody wants now.
+		 */
+		async _requestSpaced(kind, payload, { timeoutMs, spacingMs, isCurrent = () => true }) {
+			for (let attempt = 1; ; attempt++) {
+				try {
+					return await this.request(kind, payload, { timeoutMs });
+				} catch (err) {
+					if (attempt >= 3 || !/Rate limited or replayed/.test(err?.message || '')) throw err;
+				}
+				await new Promise((resolve) => setTimeout(resolve, spacingMs));
+				if (!isCurrent()) throw new Error(`Bridge request superseded (${kind})`);
+			}
 		}
 
-		async requestConversation(orgId, conversationId) {
-			return this.request('conversation', { orgId, conversationId }, { timeoutMs: 20000 });
+		// spacingMs sits just above bridge.js MIN_INTERVAL_MS per kind.
+		async requestUsage(orgId, { isCurrent } = {}) {
+			return this._requestSpaced('usage', { orgId }, { timeoutMs: 15000, spacingMs: 1600, isCurrent });
+		}
+
+		async requestConversation(orgId, conversationId, { isCurrent } = {}) {
+			return this._requestSpaced('conversation', { orgId, conversationId },
+				{ timeoutMs: 20000, spacingMs: 850, isCurrent });
 		}
 
 	}

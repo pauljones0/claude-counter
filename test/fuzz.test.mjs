@@ -9,6 +9,7 @@ require('../src/shared/i18n.js');
 require('../src/shared/analytics.js');
 require('../src/shared/advanced.js');
 const s = require('../src/shared/reliability.js');
+require('../src/shared/storage.js');
 const ev = require('../src/shared/events.js');
 
 // Deterministic PRNG (mulberry32) so failures reproduce exactly.
@@ -183,4 +184,48 @@ test('audit regressions: hostile payloads cannot hang or crash parsers', () => {
 	const many = s.parseLimitsArray({ limits: Array.from({ length: 5000 }, (_, i) =>
 		({ type: `x${i}`, utilization: 1 })) }, 1);
 	assert.ok(many.limits.length <= 64);
+});
+
+test('fuzz: well-marked bridge messages with junk fields never throw or pass bad ids', () => {
+	const rand = rng(0x5EED);
+	// Objects whose String() throws, and arrays that coerce to valid ids.
+	const hostile = () => (rand() < 0.5 ? junkValue(rand) : [{ toString: 1, valueOf: 1 }, ['org-a'], 42][Math.floor(rand() * 3)]);
+	for (let i = 0; i < 3000; i++) {
+		const orgId = hostile(), conversationId = hostile();
+		const base = { cc: 'ClaudeCounter', requestId: 'r', ok: rand() < 0.5 };
+		const payload = { orgId, conversationId, data: {}, input_tokens: hostile(), limits: hostile() };
+		for (const kind of s.BRIDGE_KINDS) {
+			const verdict = s.validateBridgeRequest({ ...base, type: 'cc:request', kind, payload });
+			if (verdict.ok && kind !== 'ping') assert.equal(typeof orgId, 'string');
+		}
+		for (const type of s.BRIDGE_EVENT_TYPES) {
+			const verdict = s.validateBridgeEvent({ ...base, type, payload });
+			if (verdict.ok && type === 'cc:conversation') assert.equal(typeof conversationId, 'string');
+		}
+		assert.doesNotThrow(() => s.parseLimitRefused({ error: { type: hostile(), message: hostile(), retry_after: hostile() } }, 429));
+	}
+});
+
+test('fuzz: snapshot and storage merges survive corrupt stored state', () => {
+	const rand = rng(0xD15C);
+	const keys = ['ccSnapshot', 'ccHistory', 'ccProfiles', 'ccForecastLog', 'ccContext', 'ccHistoryClearedAt', 'ccSettings'];
+	const now = Date.now();
+	for (let i = 0; i < 3000; i++) {
+		const stored = Object.fromEntries(keys.map((k) => [k, junkValue(rand)]));
+		const write = {
+			ccSnapshot: s.makeSnapshot({ usage: { five_hour: { utilization: 10 } } }),
+			ccHistory: [{ t: now, session: 10, weekly: 5 }, null],
+			ccProfiles: { 'org-a': { accountId: 'org-a', updatedAt: now, history: [] } },
+			ccForecastLog: []
+		};
+		const merged = s.mergeStorageWrite(stored, write, { orgId: 'org-a' });
+		assert.ok(Array.isArray(merged.ccHistory));
+		for (const smaller of s.quotaFallbackWrites(stored, merged)) {
+			assert.ok(smaller.ccHistory.length <= 500);
+		}
+		const zero = s.makeSnapshot({ usage: { five_hour: { utilization: 0 } } });
+		assert.doesNotThrow(() => s.mergeSnapshot({ usage: { five_hour: { utilization: 5 }, buckets: [junkValue(rand), { pct: 3 }] },
+			updatedAt: junkValue(rand) }, zero));
+		assert.doesNotThrow(() => s.mergeSnapshot(stored.ccSnapshot, zero));
+	}
 });

@@ -6,7 +6,8 @@
  * the content orchestrator: history/profiles union, newer-wins for
  * snapshot/context/draft, clear-history tombstone, schema version.
  * Callers serialize with a Web Lock where available; this module
- * decides WHAT the merged write is, never performs it.
+ * decides WHAT the merged write is. The one function that performs
+ * a write, setWithQuotaRecovery, is handed its storage area.
  */
 (() => {
 	'use strict';
@@ -77,7 +78,7 @@
 				? base.mergeHistory(stored.ccHistory, write.ccHistory)
 				: write.ccHistory;
 			union = applyClearTombstone(union, clearedAt);
-			if (orgId) union = union.filter((pt) => !pt.accountId || pt.accountId === orgId);
+			if (orgId) union = union.filter((pt) => pt && (!pt.accountId || pt.accountId === orgId));
 			merged.ccHistory = union;
 		}
 		if (write.ccProfiles) {
@@ -120,20 +121,71 @@
 	}
 
 	/** Shrink profiles for a quota-retry: newest 10, 200 points each. */
-	function trimProfilesForQuota(profiles) {
+	function trimProfilesForQuota(profiles, maxProfiles = 10, maxPoints = 200) {
 		if (!profiles || typeof profiles !== 'object') return {};
 		const entries = Object.entries(profiles)
 			.filter(([, p]) => p && typeof p === 'object')
 			.sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))
-			.slice(0, 10);
+			.slice(0, maxProfiles);
 		const out = {};
 		for (const [id, profile] of entries) {
 			out[id] = {
 				...profile,
-				history: Array.isArray(profile.history) ? profile.history.slice(-200) : []
+				// slice(-0) would keep everything.
+				history: Array.isArray(profile.history) && maxPoints > 0 ? profile.history.slice(-maxPoints) : []
 			};
 		}
 		return out;
+	}
+
+	const QUOTA_BULK_KEYS = Object.freeze(['ccHistory', 'ccProfiles', 'ccForecastLog']);
+	function isQuotaError(err) {
+		return /quota/i.test(`${err?.name || ''} ${err?.message || err || ''}`);
+	}
+
+	/**
+	 * Progressively smaller versions of a write that hit the quota.
+	 * Bulk keys already in storage are trimmed too, even when the
+	 * write did not include them: they are what fills the quota. The
+	 * newest points are kept; settings, snapshot, and the clear-history
+	 * tombstone always go through untouched.
+	 */
+	function quotaFallbackWrites(stored, merged) {
+		const current = { ...merged };
+		for (const key of QUOTA_BULK_KEYS) {
+			if (!(key in current) && stored?.[key]) current[key] = stored[key];
+		}
+		const shrink = (points, profiles, profilePoints, observations) => {
+			const out = { ...current };
+			if (Array.isArray(out.ccHistory)) out.ccHistory = out.ccHistory.slice(-points);
+			if (out.ccProfiles) out.ccProfiles = trimProfilesForQuota(out.ccProfiles, profiles, profilePoints);
+			if (Array.isArray(out.ccForecastLog)) out.ccForecastLog = out.ccForecastLog.slice(-observations);
+			return out;
+		};
+		return [shrink(500, 10, 200, 100), shrink(100, 5, 0, 20)];
+	}
+
+	/** area.set(merged), shedding old bulk data only on quota errors.
+	 * Resolves to what was actually stored; rejects if nothing fits. */
+	async function setWithQuotaRecovery(area, merged) {
+		try {
+			await area.set(merged);
+			return merged;
+		} catch (err) {
+			if (!isQuotaError(err)) throw err;
+			let lastErr = err;
+			const stored = await area.get([...QUOTA_BULK_KEYS]);
+			for (const smaller of quotaFallbackWrites(stored, merged)) {
+				try {
+					await area.set(smaller);
+					return smaller;
+				} catch (retryErr) {
+					if (!isQuotaError(retryErr)) throw retryErr;
+					lastErr = retryErr;
+				}
+			}
+			throw lastErr;
+		}
 	}
 
 	// ---------- One-file backup (settings + history + profiles) ----------
@@ -303,6 +355,7 @@
 	Object.assign(base, {
 		SCHEMA_VERSION, STORAGE_KEYS, migrateStored,
 		applyClearTombstone, mergeStorageWrite, trimProfilesForQuota,
+		isQuotaError, quotaFallbackWrites, setWithQuotaRecovery,
 		BACKUP_KIND, BACKUP_MAX_BYTES, buildBackup, parseBackup,
 		summaryText, diagnosticsText
 	});
