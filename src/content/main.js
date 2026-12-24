@@ -34,62 +34,17 @@
 		}
 	}
 
-	/**
-	 * Wait for an element to appear in the DOM using MutationObserver.
-	 * More efficient than polling - reacts immediately when element appears.
-	 * @param {string} selector - CSS selector
-	 * @param {number} [timeoutMs] - Optional timeout in ms. Returns null if timeout expires.
-	 */
+	/** Wait for an element via the one shared throttled observer. */
 	function waitForElement(selector, timeoutMs) {
-		return new Promise((resolve) => {
-			const existing = document.querySelector(selector);
-			if (existing) {
-				resolve(existing);
-				return;
-			}
-
-			let timeoutId;
-			const observer = new MutationObserver(() => {
-				const el = document.querySelector(selector);
-				if (el) {
-					if (timeoutId) clearTimeout(timeoutId);
-					observer.disconnect();
-					resolve(el);
-				}
-			});
-
-			observer.observe(document.body, { childList: true, subtree: true });
-
-			if (timeoutMs) {
-				timeoutId = setTimeout(() => {
-					observer.disconnect();
-					resolve(null);
-				}, timeoutMs);
-			}
-		});
+		return CC.domWatch ? CC.domWatch.waitForAny([selector], timeoutMs)
+			: Promise.resolve(document.querySelector(selector));
 	}
-
 	CC.waitForElement = waitForElement;
 
 	/** Wait for the first of several selectors (layout-change resilience). */
 	function waitForAnyElement(selectors, timeoutMs) {
-		const existing = CC.queryFirst ? CC.queryFirst(selectors) : null;
-		if (existing) return Promise.resolve(existing);
-		return new Promise((resolve) => {
-			let timeoutId;
-			const observer = new MutationObserver(() => {
-				const el = CC.queryFirst ? CC.queryFirst(selectors) : null;
-				if (el) {
-					if (timeoutId) clearTimeout(timeoutId);
-					observer.disconnect();
-					resolve(el);
-				}
-			});
-			observer.observe(document.body, { childList: true, subtree: true });
-			if (timeoutMs) {
-				timeoutId = setTimeout(() => { observer.disconnect(); resolve(null); }, timeoutMs);
-			}
-		});
+		return CC.domWatch ? CC.domWatch.waitForAny(selectors, timeoutMs)
+			: Promise.resolve(CC.queryFirst ? CC.queryFirst(selectors) : null);
 	}
 	CC.waitForAnyElement = waitForAnyElement;
 
@@ -140,7 +95,9 @@
 	let lastDraftForecast = null;
 	let lastDraftLabel = '';
 	let pendingForecast = null;
-	let lastDraftPollMs = 0;
+	let nextUsageRetryMs = 0;
+	let queueArmed = null;
+	let lastDraftHash = '';
 	const rolloverHandledForResetMs = { five_hour: null, seven_day: null };
 
 	const ui = new CC.ui.CounterUI({
@@ -155,7 +112,7 @@
 	const ext = globalThis.browser || globalThis.chrome;
 	let currentSettings = CC.shared ? CC.shared.normalizeSettings(null) : null;
 	if (ext?.storage?.local && CC.shared) {
-		ext.storage.local.get(['ccSettings', 'ccSnapshot', 'ccHistory', 'ccProfiles', 'ccForecastLog', 'ccContext']).then((stored) => {
+		ext.storage.local.get(['ccSettings', 'ccSnapshot', 'ccHistory', 'ccProfiles', 'ccForecastLog', 'ccContext', 'ccQueueReminder']).then((stored) => {
 			currentSettings = CC.shared.normalizeSettings(stored.ccSettings);
 			ui.applySettings(currentSettings);
 			// Show last known usage immediately, marked stale if old,
@@ -164,6 +121,7 @@
 			profilesState = stored.ccProfiles || {};
 			observationsState = CC.shared.normalizeObservations ? CC.shared.normalizeObservations(stored.ccForecastLog) : [];
 			contextState = stored.ccContext || null;
+			queueArmed = stored.ccQueueReminder || null;
 			if (stored.ccSnapshot?.usage && !usageState) {
 				usageState = stored.ccSnapshot.usage;
 				lastUsageUpdateMs = stored.ccSnapshot.updatedAt || 0;
@@ -191,10 +149,13 @@
 			// Free plan / no limits: record the state so the popup can
 			// explain instead of showing zeros or a stale snapshot.
 			if (CC.shared?.classifyUsage(rawForClassify, null) === 'no-limits' && ext?.storage?.local) {
-				ext.storage.local
-					.set({ ccSnapshot: { usage: null, state: 'no-limits', updatedAt: Date.now(), source } })
-					.catch(() => {});
+				const snap = CC.shared.makeSnapshot
+					? CC.shared.makeSnapshot({ usage: null, state: 'no-limits', source, orgId: currentOrgId })
+					: { usage: null, state: 'no-limits', updatedAt: Date.now(), fetchedAt: Date.now(), source, orgId: currentOrgId };
+				ext.storage.local.set({ ccSnapshot: snap }).catch(() => {});
 			}
+			// Failed/empty refresh: keep the last good reading, mark stale.
+			if (usageState) ui.setUsage(usageState, lastUsageUpdateMs);
 			return;
 		}
 		const now = Date.now();
@@ -221,6 +182,12 @@
 			pendingForecast = null;
 			if (ext?.storage?.local) ext.storage.local.set({ ccForecastLog: observationsState }).catch(() => {});
 		}
+		// Free/no-5h plans: stored reading is a floor until reset —
+		// a dropping partial payload must not erase usage.
+		if (CC.shared?.applyUsageFloor && usageState) {
+			const freeish = !normalized.five_hour || /free/i.test(normalized.plan || '');
+			normalized = CC.shared.applyUsageFloor(usageState, normalized, { apply: freeish, nowMs: now });
+		}
 		usageState = normalized;
 		lastUsageUpdateMs = now;
 		if (source === 'sse') lastUsageSseMs = now;
@@ -229,7 +196,10 @@
 		usageResetMs.seven_day = normalized.seven_day?.resets_at ? Date.parse(normalized.seven_day.resets_at) : null;
 		ui.setUsage(normalized, now);
 		if (ext?.storage?.local) {
-			const write = { ccSnapshot: { usage: normalized, state: 'ok', updatedAt: now, source } };
+			const snap = CC.shared?.makeSnapshot
+				? CC.shared.makeSnapshot({ usage: normalized, state: 'ok', source, orgId: currentOrgId, nowMs: now })
+				: { usage: normalized, state: 'ok', updatedAt: now, fetchedAt: now, source, orgId: currentOrgId };
+			const write = { ccSnapshot: snap };
 			if (!currentSettings || currentSettings.recordHistory !== false) {
 				const meta = {
 					...lastContextMeta,
@@ -257,6 +227,21 @@
 				write.ccProfiles = profilesState;
 			}
 			ext.storage.local.set(write).catch(() => {});
+		}
+		checkQueueReminder();
+	}
+
+	/** Local-only queue-at-reset reminder: notify once, never auto-send. */
+	function checkQueueReminder() {
+		if (!CC.shared?.queueReminderState || !currentSettings?.queueReminder) return;
+		const result = CC.shared.queueReminderState(usageState, currentSettings, queueArmed);
+		const changed = JSON.stringify(result.armed) !== JSON.stringify(queueArmed);
+		queueArmed = result.armed;
+		if (changed && ext?.storage?.local) {
+			ext.storage.local.set({ ccQueueReminder: queueArmed }).catch(() => {});
+		}
+		if (result.shouldNotify && ext?.runtime?.sendMessage) {
+			ext.runtime.sendMessage({ type: 'cc:queue-reset' }).catch(() => {});
 		}
 	}
 
@@ -309,7 +294,8 @@
 		updateOrgIdIfNeeded(orgId);
 
 		if (usageFetchInFlight) return;
-		// Tiered polling + exponential backoff after 429/5xx failures.
+		// Tiered polling + jittered exponential backoff after 429/5xx.
+		if (Date.now() < nextUsageRetryMs && usageState) return;
 		if (CC.shared && !CC.shared.shouldPoll('usage', lastUsageFetchMs, Date.now(), usageFailures) && usageState) return;
 		usageFetchInFlight = true;
 		lastUsageFetchMs = Date.now();
@@ -318,16 +304,32 @@
 			raw = await CC.bridge.requestUsage(orgId);
 		} catch {
 			usageFailures++;
+			nextUsageRetryMs = Date.now() + (CC.shared?.retryDelayMs
+				? CC.shared.retryDelayMs(usageFailures, { status: 503 }) : 30000);
+			if (usageState) ui.setUsage(usageState, lastUsageUpdateMs); // stale, not zero
 			return;
 		} finally {
 			usageFetchInFlight = false;
 		}
 		// Bridge returns {status, body} so 429s can back off (older shape tolerated).
 		if (raw && typeof raw === 'object' && 'status' in raw && 'body' in raw) {
-			if (raw.status === 429 || raw.status >= 500) { usageFailures++; return; }
+			if (raw.status >= 400) {
+				// Failed refresh never overwrites a good snapshot.
+				const refused = CC.shared?.parseLimitRefused
+					? CC.shared.parseLimitRefused(raw.body, raw.status) : null;
+				if (refused?.refused) handleLimitRefused({ error: raw.body, status: raw.status, resetsAtMs: refused.resetsAtMs });
+				if (CC.shared?.isRetryableStatus?.(raw.status)) {
+					usageFailures++;
+					nextUsageRetryMs = Date.now() + CC.shared.retryDelayMs(usageFailures,
+						{ status: raw.status, retryAfterSec: raw.retryAfterSec });
+				}
+				if (usageState) ui.setUsage(usageState, lastUsageUpdateMs);
+				return;
+			}
 			raw = raw.body;
 		}
 		usageFailures = 0;
+		nextUsageRetryMs = 0;
 		const parsed = parseUsageFromUsageEndpoint(raw);
 		applyUsageUpdate(parsed, 'usage', raw);
 	}
@@ -392,7 +394,27 @@
 		}
 	}
 
+	function handleLimitRefused(payload) {
+		const refused = CC.shared?.parseLimitRefused
+			? CC.shared.parseLimitRefused(payload?.error ?? payload, payload?.status ?? null)
+			: { refused: true, resetsAtMs: payload?.resetsAtMs ?? null };
+		const resetsAtMs = payload?.resetsAtMs ?? refused.resetsAtMs;
+		if (ext?.storage?.local) {
+			// Keep last good usage; record refused state + reset floor.
+			const snap = CC.shared?.makeSnapshot
+				? { ...CC.shared.makeSnapshot({ usage: usageState, state: 'limit-refused', source: 'sse', orgId: currentOrgId }),
+					updatedAt: lastUsageUpdateMs || Date.now(), resetsAtMs }
+				: { usage: usageState, state: 'limit-refused', updatedAt: lastUsageUpdateMs, resetsAtMs };
+			ext.storage.local.set({ ccSnapshot: snap }).catch(() => {});
+		}
+		if (usageState) ui.setUsage(usageState, lastUsageUpdateMs);
+	}
+
 	function handleMessageLimit(messageLimit) {
+		// Compressed stream frames expand before parsing.
+		const expanded = CC.shared?.extractStreamLimit
+			? CC.shared.extractStreamLimit(messageLimit) : messageLimit;
+		messageLimit = expanded || messageLimit;
 		const parsed = parseUsageFromMessageLimit(messageLimit);
 		applyUsageUpdate(parsed, 'sse', messageLimit);
 	}
@@ -411,6 +433,7 @@
 	CC.bridge.on('cc:generation_start', handleGenerationStart);
 	CC.bridge.on('cc:conversation', handleConversationPayload);
 	CC.bridge.on('cc:message_limit', handleMessageLimit);
+	CC.bridge.on('cc:limit_refused', handleLimitRefused);
 	CC.bridge.on('cc:measured_usage', (usage) => {
 		if (!CC.shared?.isFinalMeasuredUsage?.(usage)) return;
 		const tokens = CC.shared.measuredInputTokensFinal?.(usage);
@@ -427,10 +450,12 @@
 		// and CHAT_MENU_TRIGGER doesn't exist on home/new pages
 		waitForAnyElement(CC.DOM.USAGE_ANCHORS, 60000).then((el) => {
 			if (el) ui.attachUsageLine();
+			else if (usageState) ui._showFloating?.();
 		});
 		waitForAnyElement(CC.DOM.HEADER_ANCHORS, 60000).then((el) => {
 			if (el) ui.attachHeader();
 		});
+		if (currentConversationId) CC.tokenizer?.ensureLoadedIdle?.();
 
 		if (!currentConversationId) {
 			ui.setConversationMetrics();
@@ -450,7 +475,7 @@
 	window.addEventListener('beforeunload', unobserveUrl);
 
 	// Refresh on branch navigation - watch for the branch indicator to change
-	let branchObserver = null;
+	let unobserveBranch = null;
 	document.addEventListener('click', (e) => {
 		if (!currentConversationId) return;
 		const btn = e.target.closest('button[aria-label="Previous"], button[aria-label="Next"]');
@@ -464,26 +489,18 @@
 
 		const originalText = indicator.textContent;
 
-		// Clean up any existing observer
-		if (branchObserver) branchObserver.disconnect();
-
-		// Watch for the indicator text to change (with cleanup timeout)
-		branchObserver = new MutationObserver(() => {
-			if (indicator.textContent !== originalText) {
-				branchObserver.disconnect();
-				branchObserver = null;
-				refreshConversation();
-			}
-		});
-
-		branchObserver.observe(indicator, { childList: true, characterData: true, subtree: true });
-
-		// Clean up if nothing changes after 60 seconds
+		if (unobserveBranch) unobserveBranch();
+		// Shared observer, scoped to the indicator itself.
+		unobserveBranch = CC.domWatch.observe(indicator,
+			{ childList: true, characterData: true, subtree: true }, () => {
+				if (indicator.textContent !== originalText) {
+					unobserveBranch();
+					unobserveBranch = null;
+					refreshConversation();
+				}
+			});
 		setTimeout(() => {
-			if (branchObserver) {
-				branchObserver.disconnect();
-				branchObserver = null;
-			}
+			if (unobserveBranch) { unobserveBranch(); unobserveBranch = null; }
 		}, 60000);
 	});
 
@@ -516,13 +533,26 @@
 		return { text: String(text || '').trim(), attachments, effort };
 	}
 
-	function pollDraftForecast() {
+	function draftHash(text, attachments, effort) {
+		let h = 2166136261;
+		const sig = `${effort}|${attachments.length}|${text}`;
+		for (let i = 0; i < sig.length; i++) {
+			h ^= sig.charCodeAt(i);
+			h = Math.imul(h, 16777619);
+		}
+		return `${sig.length}:${(h >>> 0).toString(16)}`;
+	}
+
+	function updateDraftForecast() {
 		if (!CC.shared?.preSendForecast) return;
 		if (currentSettings && currentSettings.showPreSendForecast === false) {
 			if (lastDraftForecast) { lastDraftForecast = null; ui.setPreSend(null); }
 			return;
 		}
 		const { text, attachments, effort } = readDraft();
+		const hash = draftHash(text, attachments, effort);
+		if (hash === lastDraftHash) return; // unchanged draft: skip forecast
+		lastDraftHash = hash;
 		if (!text && !attachments.length) {
 			if (lastDraftForecast) {
 				lastDraftForecast = null;
@@ -555,10 +585,7 @@
 
 	function tick() {
 		ui.tick();
-		if (Date.now() - lastDraftPollMs >= 800 && !document.hidden) {
-			lastDraftPollMs = Date.now();
-			try { pollDraftForecast(); } catch { /* draft UI is best-effort */ }
-		}
+		checkQueueReminder();
 
 		// Refresh usage when a window ends (5h / 7d). SSE won't fire at rollover unless a message is sent.
 		const now = Date.now();
@@ -581,6 +608,47 @@
 		}
 	}
 
-	// Keep countdowns + markers updated.
-	setInterval(tick, 1000);
+	// Event-driven timers: no fixed 1s interval. Tick aligns to the
+	// next second boundary only while a per-second countdown is live,
+	// otherwise to the next minute; paused entirely while hidden and
+	// re-armed (with an immediate catch-up tick) on visibilitychange.
+	// Draft forecast is input-driven (debounced 300ms, hash-skipped),
+	// not polled.
+	let tickTimer = null;
+	function scheduleTick() {
+		if (tickTimer) { clearTimeout(tickTimer); tickTimer = null; }
+		const delay = CC.shared?.nextTickDelayMs
+			? CC.shared.nextTickDelayMs({
+				hidden: document.hidden,
+				cacheUntilMs: ui.lastCachedUntilMs,
+				resetMsList: [usageResetMs.five_hour, usageResetMs.seven_day]
+			})
+			: (document.hidden ? null : 1000);
+		if (delay === null) return; // hidden: visibilitychange re-arms
+		tickTimer = setTimeout(() => { tick(); scheduleTick(); }, delay);
+	}
+	document.addEventListener('visibilitychange', () => {
+		if (!document.hidden) { tick(); }
+		scheduleTick();
+	});
+	scheduleTick();
+
+	let draftTimer = null;
+	const scheduleDraftForecast = () => {
+		if (draftTimer) clearTimeout(draftTimer);
+		draftTimer = setTimeout(() => {
+			try { updateDraftForecast(); } catch { /* draft UI is best-effort */ }
+		}, 300);
+	};
+	document.addEventListener('input', (e) => {
+		if (e.target?.closest?.('[data-cc]')) return;
+		scheduleDraftForecast();
+	}, true);
+	document.addEventListener('focusin', (e) => {
+		// Composer focus is the other tokenizer demand signal.
+		if (e.target?.closest?.('div[contenteditable="true"], textarea')) {
+			CC.tokenizer?.ensureLoaded?.('composer-focus');
+			scheduleDraftForecast();
+		}
+	}, true);
 })();

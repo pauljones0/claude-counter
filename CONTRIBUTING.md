@@ -4,7 +4,9 @@ Thanks for helping. Small, focused pull requests are easiest to merge.
 
 ## Setup
 
-No dependencies and no build step for development:
+No runtime dependencies and no build step for development. The sole
+devDependency is ESLint; if you install it, use
+`npm install --ignore-scripts` so no install scripts run:
 
 1. Clone the repo.
 2. **Chrome/Edge:** `chrome://extensions` → Developer mode → Load
@@ -16,8 +18,9 @@ No dependencies and no build step for development:
 ## Before you open a PR
 
 ```bash
-node --test "test/*.test.mjs"   # unit tests for shared helpers
-bash build.sh                   # both store packages build cleanly
+node --test "test/*.test.mjs"   # unit + DOM-shim + security-guard tests
+npm run lint                    # ESLint flat config (if installed)
+bash build.sh                   # packages + content verification + SHA256SUMS
 ```
 
 CI runs the same checks plus syntax and manifest validation.

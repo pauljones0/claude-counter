@@ -116,6 +116,7 @@
 	function makeTooltip(text) {
 		const tip = document.createElement('div');
 		tip.className = 'bg-bg-500 text-text-000 cc-tooltip';
+		tip.setAttribute('data-cc', 'tooltip');
 		tip.textContent = text;
 		document.body.appendChild(tip);
 		return tip;
@@ -199,6 +200,7 @@
 			// Header container (tokens + cache timer)
 			this.headerContainer = document.createElement('div');
 			this.headerContainer.className = 'text-text-500 text-xs !px-1 cc-header';
+			this.headerContainer.setAttribute('data-cc', 'header');
 
 			this.headerDisplay = document.createElement('span');
 			this.headerDisplay.className = 'cc-headerItem';
@@ -227,47 +229,73 @@
 
 			this._setupTooltips();
 			this._observeDom();
-			this._observeTheme();
 		}
 
-		_observeTheme() {
-			// Watch for theme changes (data-mode attribute on <html>)
-			const observer = new MutationObserver(() => this.refreshProgressChrome());
-			observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-mode'] });
-		}
-
+		/**
+		 * One shared, throttled MutationObserver (dom-watch.js) for
+		 * theme + re-attach. Scoped to the main/composer container
+		 * when found (narrow), document.body only while searching;
+		 * own-UI ([data-cc]) mutations are ignored there, and anchor
+		 * searches run at most once per second. When no anchor
+		 * matches, the floating pill shows and retries every 30s.
+		 */
 		_observeDom() {
-			// Track pending reattach attempts independently
-			let usageReattachPending = false;
-			let headerReattachPending = false;
+			if (!CC.domWatch) return;
+			CC.domWatch.observe(document.documentElement,
+				{ attributes: true, attributeFilter: ['data-mode'] },
+				() => this.refreshProgressChrome());
+			this._scopeDomWatch();
+		}
 
-			this.domObserver = new MutationObserver(() => {
-				const usageMissing = this.usageLine && !document.contains(this.usageLine);
-				const headerMissing = !document.contains(this.headerContainer);
+		_scopeDomWatch() {
+			if (!CC.domWatch) return;
+			if (this._unobserveDom) this._unobserveDom();
+			const scope = CC.queryFirst(CC.DOM.MAIN_SCOPES) || document.body;
+			this._domScope = scope;
+			this._unobserveDom = CC.domWatch.observe(scope,
+				{ childList: true, subtree: true },
+				() => this._checkAttached(),
+				{ anchorSearch: true });
+		}
 
-				if (usageMissing && !usageReattachPending) {
-					usageReattachPending = true;
-					CC.waitForAnyElement(CC.DOM.USAGE_ANCHORS, 60000).then((el) => {
-						usageReattachPending = false;
-						if (el) this.attachUsageLine();
-					});
-				}
+		_checkAttached() {
+			const usageMissing = this.usageLine && this.lastUsage && !document.contains(this.usageLine);
+			const headerMissing = this.hasConversation && !document.contains(this.headerContainer);
+			if (!usageMissing && !headerMissing) {
+				this.floating?.hide();
+				return;
+			}
+			const attached = this.attach();
+			if (!attached) this._showFloating();
+			// Re-scope: anchors may have moved into/out of <main>.
+			const scope = CC.queryFirst(CC.DOM.MAIN_SCOPES) || document.body;
+			if (scope !== this._domScope) this._scopeDomWatch();
+		}
 
-				if (headerMissing && !headerReattachPending) {
-					headerReattachPending = true;
-					CC.waitForAnyElement(CC.DOM.HEADER_ANCHORS, 60000).then((el) => {
-						headerReattachPending = false;
-						if (el) this.attachHeader();
-					});
-				}
-			});
-			this.domObserver.observe(document.body, { childList: true, subtree: true });
+		_showFloating() {
+			if (!CC.floating) return;
+			if (!this.floating) {
+				this.floating = CC.floating.createFloatingPill({
+					onRetry: () => { if (this.attach()) this.floating.hide(); }
+				});
+			}
+			this.floating.show(this._floatingText());
+		}
+
+		_floatingText() {
+			const bits = [];
+			const session = this.lastUsage?.five_hour?.utilization;
+			const weekly = this.lastUsage?.seven_day?.utilization;
+			if (typeof session === 'number') bits.push(`Session ${Math.round(session)}%`);
+			if (typeof weekly === 'number') bits.push(`Weekly ${Math.round(weekly)}%`);
+			return bits.length ? `Claude · ${bits.join(' · ')}` : 'Claude Counter';
 		}
 
 		_initUsageLine() {
 			this.usageLine = document.createElement('div');
 			this.usageLine.className =
 				'text-text-400 text-[11px] cc-usageRow cc-hidden flex flex-row items-center gap-3 w-full';
+			this.usageLine.setAttribute('data-cc', 'usage');
 
 			this.sessionUsageSpan = document.createElement('span');
 			this.sessionUsageSpan.className = 'cc-usageText';
@@ -423,8 +451,19 @@
 			const binding = CC.shared.bindingUsage(this.lastUsage);
 			const chosen = binding ? pace[binding.key] : null;
 			const text = chosen ? CC.shared.paceText(chosen) : '';
-			this.paceSpan.textContent = text ? `pace: ${text}` : '';
-			this.paceSpan.classList.toggle('cc-hidden', !text);
+			const bits = text ? [`pace: ${text}`] : [];
+			// Working-hours pace (weekends/off-hours excluded) and the
+			// Pacific peak heuristic, only when they say something.
+			const weeklyWindow = this.lastUsage?.seven_day;
+			const work = weeklyWindow && CC.shared.workingPace
+				? CC.shared.workingPace(weeklyWindow, Date.now(), this.settings || {}) : null;
+			if (work && work.status !== 'on') bits.push(work.label);
+			const peak = CC.shared.pacificPeakInfo
+				? CC.shared.pacificPeakInfo(Date.now(), this.settings || {}, this.lastUsage) : null;
+			if (peak && (peak.isPeak || peak.warnBeforePeak)) bits.push(peak.label);
+			this.paceSpan.textContent = bits.join(' · ');
+			this.paceSpan.title = peak?.deferAdvice || '';
+			this.paceSpan.classList.toggle('cc-hidden', !bits.length);
 			this.paceSpan.classList.toggle('cc-pace--over', chosen?.status === 'over');
 			this.paceSpan.classList.toggle('cc-pace--under', chosen?.status === 'under');
 		}
@@ -453,27 +492,31 @@
 		}
 
 		attach() {
-			this.attachHeader();
-			this.attachUsageLine();
+			const header = this.attachHeader();
+			const usage = this.attachUsageLine();
 			this.refreshProgressChrome();
+			const attached = !!(header || usage);
+			if (attached) this.floating?.hide();
+			return attached;
 		}
 
 		attachHeader() {
 			const chatMenu = CC.queryFirst(CC.DOM.HEADER_ANCHORS);
-			if (!chatMenu) return;
+			if (!chatMenu) return false;
 			const anchor = chatMenu.closest(CC.DOM.CHAT_PROJECT_WRAPPER) || chatMenu.parentElement || chatMenu;
-			if (!anchor) return;
+			if (!anchor) return false;
 			if (anchor.nextElementSibling !== this.headerContainer) {
 				anchor.after(this.headerContainer);
 			}
 			this._renderHeader();
 			this.refreshProgressChrome();
+			return true;
 		}
 
 		attachUsageLine() {
-			if (!this.usageLine) return;
+			if (!this.usageLine) return false;
 			const modelSelector = CC.queryFirst(CC.DOM.USAGE_ANCHORS);
-			if (!modelSelector) return;
+			if (!modelSelector) return false;
 			const gridContainer = modelSelector.closest('[data-testid="chat-input-grid-container"]');
 			const gridArea = modelSelector.closest('[data-testid="chat-input-grid-area"]');
 			const findToolbarRow = (el, stopAt) => {
@@ -496,11 +539,12 @@
 				(gridContainer ? findToolbarRow(modelSelector, gridArea || gridContainer) : null) ||
 				findToolbarRow(modelSelector) ||
 				modelSelector.parentElement?.parentElement?.parentElement;
-			if (!toolbarRow) return;
+			if (!toolbarRow) return false;
 			if (toolbarRow.nextElementSibling !== this.usageLine) {
 				toolbarRow.after(this.usageLine);
 			}
 			this.refreshProgressChrome();
+			return true;
 		}
 
 		setPendingCache(pending) {
@@ -690,7 +734,7 @@
 			// Per-model/extra buckets + credits/routines, only when present.
 			if (this.bucketSpan) {
 				const bits = [];
-				for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) bits.push(`${b.label} ${Math.round(b.pct)}%`);
+				for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) { if (b && typeof b.pct === 'number') bits.push(`${b.label || b.key || 'Limit'} ${Math.round(b.pct)}%`); }
 				if (usage?.credits?.pct !== null && usage?.credits?.pct !== undefined) bits.push(`credits ${Math.round(usage.credits.pct)}%`);
 				else if (typeof usage?.credits?.balance === 'number') bits.push(`credits ${usage.credits.balance}`);
 				if (usage?.routines?.pct !== null && usage?.routines?.pct !== undefined) bits.push(`routines ${Math.round(usage.routines.pct)}%`);
@@ -704,6 +748,7 @@
 			this._renderPace();
 			this._renderStale();
 			this._renderSponsored();
+			if (this.floating?.isVisible()) this.floating.update(this._floatingText());
 		}
 
 		_updateMarkers() {

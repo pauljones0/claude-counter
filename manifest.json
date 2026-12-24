@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Claude Counter",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "browser_specific_settings": {
     "gecko": {
       "id": "{cf7799c8-d878-41ff-8005-167bee7ab3d6}",
@@ -33,7 +33,8 @@
       "src/shared/usage.js",
       "src/shared/analytics.js",
       "src/background.js",
-      "src/shared/advanced.js"
+      "src/shared/advanced.js",
+      "src/shared/reliability.js"
     ]
   },
   "action": {
@@ -59,10 +60,13 @@
         "src/shared/usage.js",
         "src/shared/analytics.js",
         "src/shared/advanced.js",
+        "src/shared/reliability.js",
         "src/content/constants.js",
+        "src/content/dom-watch.js",
         "src/content/bridge-client.js",
-        "src/vendor/o200k_base.js",
+        "src/content/tokenizer-loader.js",
         "src/content/tokens.js",
+        "src/content/ui-floating.js",
         "src/content/ui.js",
         "src/content/main.js"
       ]
@@ -71,7 +75,8 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "src/injected/bridge.js"
+        "src/injected/bridge.js",
+        "src/vendor/o200k_base.js"
       ],
       "matches": [
         "https://claude.ai/*"

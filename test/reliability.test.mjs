@@ -1,0 +1,197 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+require('../src/shared/usage.js');
+require('../src/shared/analytics.js');
+require('../src/shared/advanced.js');
+const s = require('../src/shared/reliability.js');
+
+const usage = (session, weekly, resetMs = null) => ({
+	five_hour: session === null ? null : { utilization: session, resets_at: resetMs ? new Date(resetMs).toISOString() : null, window_hours: 5 },
+	seven_day: weekly === null ? null : { utilization: weekly, resets_at: resetMs ? new Date(resetMs).toISOString() : null, window_hours: 168 }
+});
+
+test('snapshot contract: failed/zero refresh never overwrites good reading', () => {
+	const now = 1_800_000_000_000;
+	const good = s.makeSnapshot({ usage: usage(73, 41, now + 3600000), source: 'usage', orgId: 'org-a', nowMs: now });
+	assert.equal(good.fetchedAt, now);
+	assert.equal(good.source, 'usage');
+	assert.equal(good.orgId, 'org-a');
+	// Empty/failed refresh keeps usage, advances fetchedAt only.
+	const failed = s.mergeSnapshot(good, s.makeSnapshot({ usage: null, state: 'error', nowMs: now + 60000 }), now + 60000);
+	assert.equal(failed.usage.five_hour.utilization, 73);
+	assert.equal(failed.fetchedAt, now + 60000);
+	assert.equal(failed.updatedAt, now);
+	// All-zero before reset is rejected; after reset it is genuine.
+	const zero = s.makeSnapshot({ usage: usage(0, 0, now + 3600000), nowMs: now + 60000 });
+	assert.equal(s.mergeSnapshot(good, zero, now + 60000).usage.five_hour.utilization, 73);
+	assert.equal(s.mergeSnapshot(good, zero, now + 7200000).usage.five_hour.utilization, 0);
+	// Explicit no-limits (free plan) is a real state, accepted.
+	const free = s.makeSnapshot({ usage: null, state: 'no-limits', nowMs: now + 60000 });
+	assert.equal(s.mergeSnapshot(good, free, now + 60000).state, 'no-limits');
+	// Org switch always wins.
+	const other = s.makeSnapshot({ usage: usage(5, 5), orgId: 'org-b', nowMs: now + 60000 });
+	assert.equal(s.mergeSnapshot(good, other, now + 60000).usage.five_hour.utilization, 5);
+	assert.ok(s.snapshotStaleInfo(good, now + 3600000).stale);
+});
+
+test('retry backoff: exponential, jittered, Retry-After wins, 4xx no retry', () => {
+	assert.equal(s.isRetryableStatus(429), true);
+	assert.equal(s.isRetryableStatus(503), true);
+	assert.equal(s.isRetryableStatus(404), false);
+	const lo = s.retryDelayMs(1, { status: 429, rand: () => 0 });
+	const hi = s.retryDelayMs(1, { status: 429, rand: () => 1 });
+	assert.equal(lo, 15000);
+	assert.equal(hi, 30000);
+	assert.ok(s.retryDelayMs(3, { status: 500, rand: () => 0 }) > hi);
+	assert.ok(s.retryDelayMs(20, { status: 500, rand: () => 1 }) <= 30 * 60000);
+	assert.equal(s.retryDelayMs(1, { status: 429, retryAfterSec: 600, rand: () => 0 }), 600000);
+	assert.equal(s.retryDelayMs(1, { status: 404 }), 0);
+	assert.equal(s.retryDelayMs(0, { status: 429 }), 0);
+});
+
+test('free-plan defensive parsing: limit-refused bodies and compressed frames', () => {
+	assert.equal(s.parseLimitRefused({ error: { type: 'rate_limit_error', message: 'slow down' } }, 429).refused, true);
+	assert.equal(s.parseLimitRefused({ error: { message: 'Usage limit reached. Try again in 2 hours.' } }).refused, true);
+	assert.ok(s.parseLimitRefused({ error: { message: 'Try again in 30 minutes' } }).resetsAtMs > Date.now());
+	assert.equal(s.parseLimitRefused({ five_hour: null }, 200).refused, false);
+	assert.equal(s.parseLimitRefused(null, 200).refused, false);
+	// Compressed stream frames expand to parseable limits.
+	const frame = s.extractStreamLimit({ t: 'ml', ml: { windows: { '5h': { utilization: 0.5, resets_at: null } } } });
+	assert.equal(s.parseMessageLimit(frame).five_hour.utilization, 50);
+	const bare = s.extractStreamLimit({ limits: [{ type: 'five_hour', utilization: 0.25 }] });
+	assert.equal(s.parseMessageLimit(bare).five_hour.utilization, 25);
+	assert.equal(s.extractStreamLimit({ type: 'ping' }), null);
+	assert.equal(s.extractStreamLimit(null), null);
+	// Free-plan floor: drop within same window is held until reset.
+	const reset = Date.now() + 3600000;
+	const prev = usage(60, 30, reset);
+	const next = usage(10, 30, reset);
+	assert.equal(s.applyUsageFloor(prev, next, { apply: true }).five_hour.utilization, 60);
+	assert.equal(s.applyUsageFloor(prev, next, { apply: false }).five_hour.utilization, 10);
+	assert.equal(s.applyUsageFloor(prev, next, { apply: true, nowMs: reset + 1000 }).five_hour.utilization, 10);
+});
+
+test('history compaction: material only, downsample, byte cap', () => {
+	const now = 1_800_000_000_000;
+	const D = 86400000;
+	const pts = [];
+	// 40 days of hourly points with tiny moves.
+	for (let i = 0; i < 40 * 24; i++) {
+		pts.push({ t: now - 40 * D + i * 3600000, session: 10 + (i % 50) * 0.1, weekly: 20 });
+	}
+	// Recent dense immaterial points collapse.
+	for (let i = 0; i < 100; i++) pts.push({ t: now - 3600000 + i * 30000, session: 50, weekly: 20 });
+	pts.push({ t: now, session: 55, weekly: 21 });
+	const out = s.compactHistory(pts, now);
+	assert.ok(out.length < pts.length / 3, `compacted ${pts.length} -> ${out.length}`);
+	assert.equal(out[out.length - 1].session, 55); // newest kept
+	// >30d old: at most ~1/day (+boundary), >7d: at most ~1/hour.
+	const old = out.filter((p) => now - p.t > 30 * D);
+	assert.ok(old.length <= 12, `daily bucket count ${old.length}`);
+	// Byte cap prunes oldest, keeps newest.
+	const capped = s.compactHistory(pts, now, 2000);
+	assert.ok(JSON.stringify(capped).length <= 2000 || capped.length === 1);
+	assert.equal(capped[capped.length - 1].t, now);
+	// appendHistory compacts too and still throttles immaterial points.
+	const appended = s.appendHistory(out, usage(55.1, 21), now + 60000);
+	assert.equal(appended.length, out.length);
+});
+
+test('Pacific peak model: weekday 5-11 PT, warn-before, hidden for no-5h/Ultra/off', () => {
+	// 2026-12-23 is a Wednesday. 14:00 UTC = 06:00 PST (peak).
+	const peakMs = Date.UTC(2026, 11, 23, 14, 0);
+	const info = s.pacificPeakInfo(peakMs, {}, usage(50, 50));
+	assert.equal(info.isPeak, true);
+	assert.equal(info.zone, 'America/Los_Angeles');
+	assert.match(info.label, /heuristic/);
+	assert.match(info.deferAdvice, /deferring/);
+	// 12:30 UTC = 04:30 PST: warn before peak.
+	const warn = s.pacificPeakInfo(Date.UTC(2026, 11, 23, 12, 30), {}, usage(50, 50));
+	assert.equal(warn.isPeak, false);
+	assert.equal(warn.warnBeforePeak, true);
+	// Saturday 2026-12-26 14:00 UTC: no peak.
+	assert.equal(s.pacificPeakInfo(Date.UTC(2026, 11, 26, 14, 0), {}, usage(50, 50)).isPeak, false);
+	// Summer DST: 2026-07-01 (Wed) 13:00 UTC = 06:00 PDT peak.
+	assert.equal(s.pacificPeakInfo(Date.UTC(2026, 6, 1, 13, 0), {}, usage(50, 50)).isPeak, true);
+	// Hidden: no-5h plan, Ultra, off, showPeak false.
+	assert.equal(s.pacificPeakInfo(peakMs, {}, usage(null, 50)), null);
+	assert.equal(s.pacificPeakInfo(peakMs, {}, { ...usage(50, 50), plan: 'Ultra' }), null);
+	assert.equal(s.pacificPeakInfo(peakMs, { peakMode: 'off' }, usage(50, 50)), null);
+	assert.equal(s.pacificPeakInfo(peakMs, { showPeak: false }, usage(50, 50)), null);
+	// User override hours in Pacific mode.
+	assert.equal(s.pacificPeakInfo(peakMs, { peakStartHour: 7, peakEndHour: 9 }, usage(50, 50)).isPeak, false);
+});
+
+test('working-hours pace excludes weekends and off-hours', () => {
+	// Weekly window Mon 2026-12-21 00:00 local -> Mon 12-28 00:00.
+	// At Fri 12-25 17:00 local with 9-17 weekdays, elapsed working
+	// time is 5 days * 8h = 40h of 40h total => expected 100%.
+	const start = new Date(2026, 11, 21, 0, 0).getTime();
+	const reset = start + 7 * 86400000;
+	const fri17 = new Date(2026, 11, 25, 17, 0).getTime();
+	const w = { utilization: 50, resets_at: new Date(reset).toISOString(), window_hours: 168 };
+	const pace = s.workingPace(w, fri17, {});
+	assert.ok(Math.abs(pace.expectedPct - 100) < 1, `expected ~100 got ${pace.expectedPct}`);
+	assert.equal(pace.status, 'under');
+	assert.ok(pace.timeAheadMs < 0); // behind pace
+	// Half-way through working week (Wed 13:00 = 20h/40h) at 50%: on pace.
+	const wed13 = new Date(2026, 11, 23, 13, 0).getTime();
+	const mid = s.workingPace(w, wed13, {});
+	assert.ok(Math.abs(mid.expectedPct - 50) < 2, `expected ~50 got ${mid.expectedPct}`);
+	assert.ok(Math.abs(mid.catchUpMultiplier - 1) < 0.1);
+	// Over pace needs catch-up < 1 (slow down to finish at cap).
+	const over = s.workingPace({ ...w, utilization: 90 }, wed13, {});
+	assert.equal(over.status, 'over');
+	assert.ok(over.catchUpMultiplier < 1);
+	assert.equal(s.workingPace(null, wed13, {}), null);
+	assert.equal(s.workingPace({ utilization: 10, resets_at: null }, wed13, {}), null);
+});
+
+test('queue-at-reset reminder: notify once per reset, local only', () => {
+	const now = 1_800_000_000_000;
+	const u = usage(100, 80, now + 3600000);
+	const settings = { queueReminder: true };
+	const armed = s.queueReminderState(u, settings, null, now);
+	assert.equal(armed.shouldNotify, false);
+	assert.equal(armed.armed.resetMs, now + 3600000);
+	const due = s.queueReminderState(usage(0, 80, now + 5 * 3600000), settings, armed.armed, now + 3600000);
+	assert.equal(due.shouldNotify, true);
+	// Same reset does not notify twice.
+	const again = s.queueReminderState(usage(0, 80, now + 5 * 3600000), settings, due.armed, now + 3600000);
+	assert.equal(again.shouldNotify, false);
+	assert.equal(s.queueReminderState(u, { queueReminder: false }, null, now).armed, null);
+});
+
+test('tick scheduling: second-aligned in countdown, minute otherwise, paused hidden', () => {
+	const now = 1_800_000_000_500;
+	assert.equal(s.nextTickDelayMs({ nowMs: now, hidden: true }), null);
+	assert.equal(s.nextTickDelayMs({ nowMs: now, cacheUntilMs: now + 120000 }), 500);
+	assert.equal(s.nextTickDelayMs({ nowMs: now, resetMsList: [now + 30000] }), 500);
+	assert.equal(s.nextTickDelayMs({ nowMs: now, resetMsList: [now + 3600000] }), 59500);
+});
+
+test('bridge boundary validation', () => {
+	assert.equal(s.validateBridgeRequest({ cc: 'ClaudeCounter', type: 'cc:request', requestId: '1', kind: 'usage', payload: { orgId: 'abc-123' } }).ok, true);
+	assert.equal(s.validateBridgeRequest({ cc: 'ClaudeCounter', type: 'cc:request', requestId: '1', kind: 'usage', payload: { orgId: '../etc' } }).ok, false);
+	assert.equal(s.validateBridgeRequest({ cc: 'Evil', type: 'cc:request', requestId: '1', kind: 'usage', payload: {} }).ok, false);
+	assert.equal(s.validateBridgeRequest({ cc: 'ClaudeCounter', type: 'cc:request', requestId: '1', kind: 'eval', payload: {} }).ok, false);
+	assert.equal(s.validateBridgeRequest(null).ok, false);
+	assert.equal(s.validateBridgeRequest({ cc: 'ClaudeCounter', type: 'cc:request', requestId: '1', kind: 'hash', payload: { text: 'x'.repeat(2000001) } }).ok, false);
+	assert.equal(s.validateBridgeEvent({ cc: 'ClaudeCounter', type: 'cc:message_limit', payload: {} }).ok, true);
+	assert.equal(s.validateBridgeEvent({ cc: 'ClaudeCounter', type: 'cc:response', requestId: '1', ok: true }).ok, true);
+	assert.equal(s.validateBridgeEvent({ cc: 'ClaudeCounter', type: 'cc:response', requestId: '1', ok: 'yes' }).ok, false);
+	assert.equal(s.validateBridgeEvent({ cc: 'ClaudeCounter', type: 'cc:unknown', payload: {} }).ok, false);
+	assert.equal(s.validateBridgeEvent({ cc: 'ClaudeCounter', type: 'cc:message_limit', payload: 'x' }).ok, false);
+});
+
+test('settings: new keys normalize, junk rejected', () => {
+	const out = s.normalizeSettings({ peakMode: 'bogus', workStartHour: 99, queueReminder: 'yes', showPeak: false });
+	assert.equal(out.peakMode, 'pacific');
+	assert.equal(out.workStartHour, 9);
+	assert.equal(out.queueReminder, false);
+	assert.equal(out.showPeak, false);
+	assert.equal(s.normalizeSettings({ peakMode: 'local', workWeekends: true }).peakMode, 'local');
+});

@@ -34,6 +34,12 @@
 		peakStartHour: 9,
 		peakEndHour: 17,
 		peakMultiplier: 1.25,
+		peakMode: 'pacific', // pacific (weekday 5-11 America/Los_Angeles) | local | off
+		showPeak: true,
+		workStartHour: 9,
+		workEndHour: 17,
+		workWeekends: false,
+		queueReminder: false, // local notify-at-reset only, never auto-sends
 		badgeMode: 'binding', // binding | session | weekly | rotating
 		planPrice: null, // user-entered monthly price, for waste math only
 		planCurrency: 'USD',
@@ -62,7 +68,8 @@
 			if (['binding', 'session', 'weekly', 'rotating'].includes(raw.badgeMode)) out.badgeMode = raw.badgeMode;
 			if (['used', 'remaining'].includes(raw.usageDisplay)) out.usageDisplay = raw.usageDisplay;
 			if (['auto', 'low', 'medium', 'high', 'max'].includes(raw.effortLevel)) out.effortLevel = raw.effortLevel;
-			for (const k of ['peakStartHour', 'peakEndHour']) {
+			if (['pacific', 'local', 'off'].includes(raw.peakMode)) out.peakMode = raw.peakMode;
+			for (const k of ['peakStartHour', 'peakEndHour', 'workStartHour', 'workEndHour']) {
 				if (typeof raw[k] === 'number' && raw[k] >= 0 && raw[k] <= 24) out[k] = raw[k];
 			}
 			if (typeof raw.peakMultiplier === 'number' && raw.peakMultiplier >= 1 && raw.peakMultiplier <= 3) out.peakMultiplier = raw.peakMultiplier;
@@ -188,6 +195,7 @@
 	const HISTORY_MAX_POINTS = 2000;
 	const HISTORY_MAX_AGE_MS = 90 * 24 * 3600 * 1000;
 	const HISTORY_MIN_INTERVAL_MS = 5 * 60 * 1000;
+	const HISTORY_BYTE_CAP = 200 * 1024; // ~200KB stored-history budget
 
 	/** "1d 5h", "3h 20m", "45m", "30s" for a signed/unsigned duration. */
 	function formatDurationMs(ms) {
@@ -399,9 +407,51 @@
 	}
 
 	/**
+	 * Compact history: keep only material changes (>=0.5pt move, a
+	 * reset drop, or a >=6h gap so gaps stay visible as gaps),
+	 * downsample points older than 7d to one per hour and older than
+	 * 30d to one per day (last point in each bucket wins), then prune
+	 * oldest until the JSON fits the byte cap. Pure; newest point is
+	 * always kept.
+	 */
+	function compactHistory(rawHistory, nowMs = Date.now(), byteCap = HISTORY_BYTE_CAP) {
+		const pts = normalizeHistory(rawHistory).filter((pt) => pt.t >= nowMs - HISTORY_MAX_AGE_MS);
+		const material = [];
+		for (const pt of pts) {
+			const last = material[material.length - 1];
+			if (!last) { material.push(pt); continue; }
+			const moved = Math.max(
+				Math.abs((pt.session ?? last.session ?? 0) - (last.session ?? pt.session ?? 0)),
+				Math.abs((pt.weekly ?? last.weekly ?? 0) - (last.weekly ?? pt.weekly ?? 0)));
+			if (moved >= 0.5 || pt.t - last.t >= 6 * 3600 * 1000) material.push(pt);
+		}
+		if (pts.length && material[material.length - 1] !== pts[pts.length - 1]) {
+			material.push(pts[pts.length - 1]);
+		}
+		const bucketed = [];
+		for (const pt of material) {
+			const age = nowMs - pt.t;
+			const bucketMs = age > 30 * 86400000 ? 86400000 : age > 7 * 86400000 ? 3600000 : 0;
+			const last = bucketed[bucketed.length - 1];
+			if (bucketMs && last && Math.floor(pt.t / bucketMs) === Math.floor(last.t / bucketMs)
+				&& pt !== material[material.length - 1]) {
+				bucketed[bucketed.length - 1] = pt; // last in bucket wins
+			} else {
+				bucketed.push(pt);
+			}
+		}
+		let out = bucketed.slice(-HISTORY_MAX_POINTS);
+		while (out.length > 1 && JSON.stringify(out).length > byteCap) {
+			out = out.slice(Math.max(1, Math.floor(out.length * 0.1)));
+		}
+		return out;
+	}
+
+	/**
 	 * Append a point, throttled: skip if <5 min since last point and
-	 * nothing moved >=0.5pt. Caps age (30d) and count (1000).
-	 * Returns a new array, or the normalized input if skipped.
+	 * nothing moved >=0.5pt. Result is compacted (material changes
+	 * only, age downsampling, byte cap). Returns a new array, or the
+	 * normalized input if skipped.
 	 */
 	function appendHistory(rawHistory, usage, nowMs = Date.now(), meta = {}) {
 		const history = normalizeHistory(rawHistory);
@@ -429,8 +479,7 @@
 			);
 			if (moved < 0.5) return history;
 		}
-		const cutoff = nowMs - HISTORY_MAX_AGE_MS;
-		return [...history.filter((pt) => pt.t >= cutoff), point].slice(-HISTORY_MAX_POINTS);
+		return compactHistory([...history, point], nowMs);
 	}
 
 	function historyToCsv(rawHistory) {
@@ -613,6 +662,8 @@
 		paceText,
 		normalizeHistory,
 		appendHistory,
+		compactHistory,
+		HISTORY_BYTE_CAP,
 		historyToCsv,
 		historyToJson,
 		trendSummary,

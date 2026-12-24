@@ -31,6 +31,8 @@
 		<p id="messages-left" class="small" hidden></p>
 		<p id="pre-send" class="small" hidden></p>
 		<p id="burn-split" class="small muted" hidden></p>
+		<p id="peak-info" class="small muted" hidden></p>
+		<p id="working-pace" class="small muted" hidden></p>
 		<p id="provenance" class="small muted" hidden></p>
 		<div id="buckets" class="small" hidden></div>
 		<p id="forecast" class="small" hidden></p>
@@ -109,6 +111,9 @@
 		<label><input type="checkbox" data-setting="showAttribution"> Attribution + weekly digest</label>
 		<label><input type="checkbox" data-setting="weeklyDigest"> Monday digest notification</label>
 		<label><input type="checkbox" data-setting="keepAccountProfiles"> Keep per-account profiles</label>
+		<label><input type="checkbox" data-setting="showPeak"> Peak-hours heuristic</label>
+		<label><input type="checkbox" data-setting="queueReminder"> Remind me at limit reset (local, never auto-sends)</label>
+		<label><input type="checkbox" data-setting="workWeekends"> Count weekends in working-hours pace</label>
 		<label class="block-label">Percentages show
 			<select id="usage-display">
 				<option value="used">Used</option>
@@ -124,10 +129,21 @@
 				<option value="max">Max</option>
 			</select>
 		</label>
-		<label class="block-label">Peak hours heuristic (weekday, local)
+		<label class="block-label">Peak model
+			<select id="peak-mode">
+				<option value="pacific">Weekday 5–11 Pacific (heuristic)</option>
+				<option value="local">Weekday, local hours below</option>
+				<option value="off">Off</option>
+			</select>
+		</label>
+		<label class="block-label">Peak window hours (override; 9–17 = legacy default, Pacific uses 5–11)
 			<span class="price-row"><input id="peak-start" type="number" min="0" max="24" step="1" aria-label="Peak start hour">
 			<input id="peak-end" type="number" min="0" max="24" step="1" aria-label="Peak end hour">
 			<input id="peak-multiplier" type="number" min="1" max="3" step="0.05" aria-label="Peak multiplier"></span>
+		</label>
+		<label class="block-label">Working hours (pace excludes weekends/off-hours)
+			<span class="price-row"><input id="work-start" type="number" min="0" max="24" step="1" aria-label="Work start hour">
+			<input id="work-end" type="number" min="0" max="24" step="1" aria-label="Work end hour"></span>
 		</label>
 		<label class="block-label">Badge shows
 			<select id="badge-mode">
@@ -156,6 +172,7 @@
 <script src="../shared/usage.js"></script>
 <script src="../shared/analytics.js"></script>
 <script src="../shared/advanced.js"></script>
+<script src="../shared/reliability.js"></script>
 <script src="popup.js"></script>
 </body>
 </html>

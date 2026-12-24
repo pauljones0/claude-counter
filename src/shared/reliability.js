@@ -1,0 +1,443 @@
+/**
+ * @file reliability.js — Pure helpers: stale/error snapshot contract,
+ * retry backoff with jitter, free-plan / limit-refused defensive
+ * parsing, Pacific peak-hours model, working-hours pace, local
+ * queue-at-reset reminder state, and postMessage boundary validation.
+ *
+ * No DOM, no extension APIs, no network. Loaded after advanced.js;
+ * merges into globalThis.ClaudeCounter.shared. Everything modelled
+ * here is labelled heuristic/estimated at the call site; absent
+ * payload fields stay absent (hidden, never shown as zero).
+ */
+(() => {
+	'use strict';
+	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
+	const base = CC.shared || {};
+	const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+	const clamp100 = (v) => Math.max(0, Math.min(100, v));
+
+	/**
+	 * @typedef {Object} UsageWindow
+	 * @property {number} utilization - 0-100 percent used.
+	 * @property {string|null} resets_at - ISO timestamp or null.
+	 * @property {number} [window_hours]
+	 * @typedef {Object} UsageSnapshot
+	 * @property {UsageWindow|null} five_hour
+	 * @property {UsageWindow|null} seven_day
+	 * @property {Array<Object>} [buckets]
+	 * @property {string} [plan]
+	 * @typedef {Object} StoredSnapshot
+	 * @property {UsageSnapshot|null} usage
+	 * @property {string} state - 'ok' | 'no-limits' | 'limit-refused' | 'error'
+	 * @property {number} updatedAt - epoch ms of last good fetch.
+	 * @property {number} fetchedAt - epoch ms of last fetch attempt that produced this.
+	 * @property {string} source - 'usage' | 'sse' | 'profile' | 'cache'
+	 * @property {string|null} orgId
+	 */
+
+	// ---------- Stale / error contract ----------
+	/** Build a stored snapshot with provenance. */
+	function makeSnapshot({ usage = null, state = 'ok', source = 'usage', orgId = null, nowMs = Date.now() } = {}) {
+		return { usage, state, updatedAt: nowMs, fetchedAt: nowMs, source, orgId: orgId || null };
+	}
+
+	function hasUsableUsage(usage) {
+		if (!usage || typeof usage !== 'object') return false;
+		if (num(usage.five_hour?.utilization) !== null) return true;
+		if (num(usage.seven_day?.utilization) !== null) return true;
+		return Array.isArray(usage.buckets) && usage.buckets.some((b) => num(b?.pct) !== null);
+	}
+
+	function isAllZeroUsage(usage) {
+		if (!hasUsableUsage(usage)) return false;
+		const pcts = [num(usage.five_hour?.utilization), num(usage.seven_day?.utilization),
+			...(Array.isArray(usage.buckets) ? usage.buckets.map((b) => num(b?.pct)) : [])]
+			.filter((p) => p !== null);
+		return pcts.length > 0 && pcts.every((p) => p === 0);
+	}
+
+	/**
+	 * Merge a freshly fetched snapshot over the stored one. A failed,
+	 * empty, or implausible all-zero refresh never overwrites a good
+	 * reading: the previous usage is kept, only fetchedAt advances and
+	 * state records the failure so the UI can show "stale". Gaps stay
+	 * gaps — no synthetic points are invented. A genuine reset (zero
+	 * after the previous window's reset time passed) is accepted.
+	 * @param {StoredSnapshot|null} prev
+	 * @param {StoredSnapshot|null} next
+	 * @returns {StoredSnapshot|null}
+	 */
+	function mergeSnapshot(prev, next, nowMs = Date.now()) {
+		if (!next) return prev || null;
+		if (!prev || !hasUsableUsage(prev.usage)) return next;
+		if (next.orgId && prev.orgId && next.orgId !== prev.orgId) return next;
+		const nextGood = hasUsableUsage(next.usage) && next.state === 'ok';
+		if (!nextGood) {
+			// Free-plan / no-limits is a real state, not a failure: accept
+			// it only when it is explicit, keep the old numbers otherwise.
+			if (next.state === 'no-limits') return next;
+			return { ...prev, fetchedAt: next.fetchedAt || nowMs, state: prev.state === 'ok' ? 'ok' : prev.state, lastErrorState: next.state || 'error' };
+		}
+		if (isAllZeroUsage(next.usage) && !isAllZeroUsage(prev.usage)) {
+			const prevResetMs = base.parseResetMs
+				? Math.max(base.parseResetMs(prev.usage.five_hour?.resets_at) || 0,
+					base.parseResetMs(prev.usage.seven_day?.resets_at) || 0)
+				: 0;
+			const resetPassed = prevResetMs > 0 && nowMs >= prevResetMs;
+			if (!resetPassed) {
+				return { ...prev, fetchedAt: next.fetchedAt || nowMs, lastErrorState: 'zero-refresh-rejected' };
+			}
+		}
+		return next;
+	}
+
+	/** Staleness description for UI: {stale, ageMs, label} or null. */
+	function snapshotStaleInfo(snapshot, nowMs = Date.now()) {
+		if (!snapshot || !num(snapshot.updatedAt)) return null;
+		const ageMs = Math.max(0, nowMs - snapshot.updatedAt);
+		const stale = base.isStale ? base.isStale(snapshot.updatedAt, nowMs) : ageMs > 20 * 60000;
+		return {
+			stale, ageMs,
+			source: snapshot.source || null, orgId: snapshot.orgId || null,
+			label: stale
+				? `stale · updated ${base.formatAge ? base.formatAge(snapshot.updatedAt, nowMs) : ''}${snapshot.source ? ` via ${snapshot.source}` : ''}`
+				: `updated ${base.formatAge ? base.formatAge(snapshot.updatedAt, nowMs) : 'recently'}`
+		};
+	}
+
+	// ---------- Retry backoff (429 / 5xx, jittered) ----------
+	function isRetryableStatus(status) {
+		return status === 429 || status === 408 || (typeof status === 'number' && status >= 500 && status < 600);
+	}
+	/**
+	 * Exponential backoff with full jitter: base 30s doubling to a
+	 * 30min cap, actual delay uniform in [base/2, base]. `rand` is
+	 * injectable for tests. Retry-After (seconds) wins when larger.
+	 */
+	function retryDelayMs(failures, { status = null, retryAfterSec = null, rand = Math.random } = {}) {
+		if (!failures || failures < 1) return 0;
+		if (status !== null && !isRetryableStatus(status)) return 0;
+		const cap = Math.min(30 * 60000, 30000 * 2 ** (failures - 1));
+		let delay = cap / 2 + rand() * (cap / 2);
+		if (num(retryAfterSec) > 0) delay = Math.max(delay, Math.min(retryAfterSec * 1000, 60 * 60000));
+		return Math.round(delay);
+	}
+
+	// ---------- Free-plan / limit-refused defensive parsing ----------
+	/**
+	 * Recognize a limit-refused error body in the shapes Claude has
+	 * used defensively (we only parse what a payload carries; absent
+	 * fields stay absent). Returns {refused, resetsAtMs, message} .
+	 */
+	function parseLimitRefused(body, status = null) {
+		const none = { refused: false, resetsAtMs: null, message: null };
+		if (!body || typeof body !== 'object') {
+			return status === 429 ? { refused: true, resetsAtMs: null, message: null } : none;
+		}
+		const err = (body.error && typeof body.error === 'object') ? body.error : body;
+		const type = String(err.type ?? err.code ?? body.type ?? '').toLowerCase();
+		const message = typeof err.message === 'string' ? err.message.slice(0, 300)
+			: typeof body.message === 'string' ? body.message.slice(0, 300) : null;
+		const looksRefused = /rate_?limit|limit_?refused|usage_?limit|too_many|quota/.test(type)
+			|| (message !== null && /limit (reached|exceeded)|out of (messages|usage)|try again (at|after|in)/i.test(message))
+			|| status === 429;
+		if (!looksRefused) return none;
+		const resetRaw = err.resets_at ?? err.reset_at ?? err.retry_at ?? body.resets_at ?? body.reset_at;
+		let resetsAtMs = base.parseResetMs ? base.parseResetMs(resetRaw) : null;
+		if (!resetsAtMs && num(err.retry_after) > 0) resetsAtMs = Date.now() + err.retry_after * 1000;
+		if (!resetsAtMs && message) {
+			const m = message.match(/try again in (\d+)\s*(minute|hour)s?/i);
+			if (m) resetsAtMs = Date.now() + parseInt(m[1], 10) * (m[2].toLowerCase().startsWith('hour') ? 3600000 : 60000);
+		}
+		return { refused: true, resetsAtMs, message };
+	}
+
+	/**
+	 * Extract a message_limit payload from a stream frame, tolerating
+	 * compressed/abbreviated frames: {type:'message_limit',
+	 * message_limit:{...}}, {t:'ml', ml:{...}}, {type:'limit',
+	 * limit:{...}}, or a bare windows/limits object. Returns the raw
+	 * limit object for parseMessageLimit, or null.
+	 */
+	function extractStreamLimit(frame) {
+		if (!frame || typeof frame !== 'object') return null;
+		const candidates = [frame.message_limit, frame.ml, frame.limit, frame.usage_limit];
+		for (const c of candidates) {
+			if (c && typeof c === 'object' && (c.windows || c.limits || c.five_hour || c.seven_day)) return c;
+		}
+		if ((frame.windows && typeof frame.windows === 'object') || Array.isArray(frame.limits)) return frame;
+		// Compressed single-letter window keys: {w:{'5h':{u:0.5,r:...}}}
+		const w = frame.w || frame.windows;
+		if (w && typeof w === 'object' && (w['5h'] || w['7d'])) {
+			const expand = (x) => (x && typeof x === 'object'
+				? { utilization: num(x.utilization) ?? num(x.u) ?? num(x.pct), resets_at: x.resets_at ?? x.r ?? x.reset_at ?? null }
+				: null);
+			return { windows: { '5h': expand(w['5h']), '7d': expand(w['7d']) } };
+		}
+		return null;
+	}
+
+	/**
+	 * Stored-reading floor: within the same window (same resets_at,
+	 * reset not yet passed) a free-plan reading that drops is treated
+	 * as a partial/empty payload, not a refund — keep the higher
+	 * stored value until reset. Only applied when `apply` is true
+	 * (free/no-5h plans); paid plans keep exact official numbers.
+	 */
+	function applyUsageFloor(prevUsage, nextUsage, { apply = false, nowMs = Date.now() } = {}) {
+		if (!apply || !prevUsage || !nextUsage) return nextUsage;
+		const out = { ...nextUsage };
+		for (const key of ['five_hour', 'seven_day']) {
+			const prev = prevUsage[key];
+			const next = nextUsage[key];
+			if (num(prev?.utilization) === null || num(next?.utilization) === null) continue;
+			const prevReset = base.parseResetMs ? base.parseResetMs(prev.resets_at) : null;
+			const nextReset = base.parseResetMs ? base.parseResetMs(next.resets_at) : null;
+			const sameWindow = prevReset && nextReset && Math.abs(prevReset - nextReset) < 60000;
+			if (sameWindow && nowMs < prevReset && next.utilization < prev.utilization) {
+				out[key] = { ...next, utilization: prev.utilization, floored: true };
+			}
+		}
+		return out;
+	}
+
+	// ---------- Pacific peak-hours model ----------
+	const PEAK_TZ = 'America/Los_Angeles';
+	/** Wall-clock parts in a timezone via Intl (no tz database of our own). */
+	function zonedParts(nowMs, timeZone) {
+		try {
+			const parts = new Intl.DateTimeFormat('en-US', {
+				timeZone, weekday: 'short', hour: 'numeric', minute: 'numeric', hourCycle: 'h23'
+			}).formatToParts(new Date(nowMs));
+			const get = (t) => parts.find((p) => p.type === t)?.value;
+			const weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(get('weekday'));
+			return { weekday, hour: parseInt(get('hour'), 10) % 24, minute: parseInt(get('minute'), 10) };
+		} catch {
+			return null;
+		}
+	}
+
+	/**
+	 * Peak model: weekday 05:00-11:00 America/Los_Angeles by default
+	 * (settings peakMode 'pacific' | 'local' | 'off'; peakStartHour /
+	 * peakEndHour override the window in the chosen zone; multiplier
+	 * is a user heuristic, NOT an Anthropic-published rule — labelled
+	 * as such everywhere it renders). Hidden (null) for plans with no
+	 * 5h window / Ultra, where peak weighting does not apply.
+	 * Returns {isPeak, warnBeforePeak, multiplier, changesInMs,
+	 * deferAdvice, label, zone} or null.
+	 */
+	function pacificPeakInfo(nowMs = Date.now(), settings = {}, usage = null) {
+		const s = base.normalizeSettings ? base.normalizeSettings(settings) : settings;
+		if (s.showPeak === false || s.peakMode === 'off') return null;
+		if (usage && base.isNoFiveHourPlan && base.isNoFiveHourPlan(usage)) return null;
+		if (usage && typeof usage.plan === 'string' && /ultra/i.test(usage.plan)) return null;
+		const pacific = s.peakMode !== 'local';
+		// Pacific defaults 5-11; local mode keeps the user's configured
+		// hours as-is. Explicit non-default hours override either zone.
+		const start = pacific && s.peakStartHour === 9 ? 5 : (num(s.peakStartHour) ?? 5);
+		const end = pacific && s.peakEndHour === 17 ? 11 : (num(s.peakEndHour) ?? 11);
+		const multiplier = num(s.peakMultiplier) ?? 1.25;
+		let weekday, hourFloat;
+		if (pacific) {
+			const zp = zonedParts(nowMs, PEAK_TZ);
+			if (!zp) return null;
+			weekday = zp.weekday;
+			hourFloat = zp.hour + zp.minute / 60;
+		} else {
+			const d = new Date(nowMs);
+			weekday = d.getDay();
+			hourFloat = d.getHours() + d.getMinutes() / 60;
+		}
+		const isWeekday = weekday >= 1 && weekday <= 5;
+		const isPeak = isWeekday && hourFloat >= start && hourFloat < end;
+		const warnBeforePeak = isWeekday && !isPeak && hourFloat < start && (start - hourFloat) <= 1;
+		const changesInMs = isPeak ? Math.round((end - hourFloat) * 3600000)
+			: warnBeforePeak ? Math.round((start - hourFloat) * 3600000) : null;
+		const zoneLabel = pacific ? 'Pacific' : 'local';
+		const fmtH = (h) => `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
+		return {
+			isPeak, warnBeforePeak,
+			multiplier: isPeak ? multiplier : 1, peakMultiplier: multiplier,
+			startHour: start, endHour: end, zone: pacific ? PEAK_TZ : 'local',
+			changesInMs,
+			deferAdvice: isPeak
+				? `peak window (heuristic) ends in ~${base.formatDurationMs ? base.formatDurationMs(changesInMs) : ''} — deferring heavy work may stretch quota`
+				: warnBeforePeak
+					? `peak window (heuristic) starts in ~${base.formatDurationMs ? base.formatDurationMs(changesInMs) : ''} ${zoneLabel} — front-load heavy work`
+					: null,
+			label: isPeak
+				? `peak hours ${fmtH(start)}–${fmtH(end)} ${zoneLabel} (heuristic ×${multiplier}, not an official rule)`
+				: warnBeforePeak
+					? `peak starts ${fmtH(start)} ${zoneLabel} (heuristic)`
+					: `off-peak (heuristic, ${fmtH(start)}–${fmtH(end)} ${zoneLabel} weekdays)`
+		};
+	}
+
+	// ---------- Working-hours pace ----------
+	/**
+	 * Pace measured in working time only: weekends excluded unless
+	 * settings.workWeekends, hours outside [workStartHour,
+	 * workEndHour) local excluded. Returns time ahead/behind in
+	 * working ms plus the catch-up multiplier (burn rate needed from
+	 * now to finish exactly at cap, relative to even working pace;
+	 * >1 means you must burn faster than even to use it all, <1
+	 * means slow down). Null when the window has no working time.
+	 */
+	function workingPace(w, nowMs = Date.now(), settings = {}) {
+		const s = base.normalizeSettings ? base.normalizeSettings(settings) : settings;
+		const pct = num(w?.utilization);
+		const resetMs = base.parseResetMs ? base.parseResetMs(w?.resets_at) : null;
+		if (pct === null || !resetMs) return null;
+		const totalMs = (num(w.window_hours) > 0 ? w.window_hours : 168) * 3600000;
+		const startMs = resetMs - totalMs;
+		const workStart = num(s.workStartHour) ?? 9;
+		const workEnd = num(s.workEndHour) ?? 17;
+		if (workEnd <= workStart) return null;
+		// Integrate working ms in [from,to] in 15-min steps (max 672
+		// steps for a 7d window — cheap, no tz math beyond local).
+		const workingMsBetween = (from, to) => {
+			if (to <= from) return 0;
+			const step = 15 * 60000;
+			let sum = 0;
+			for (let t = from; t < to; t += step) {
+				const mid = new Date(Math.min(t + step / 2, to));
+				const day = mid.getDay();
+				if (!s.workWeekends && (day === 0 || day === 6)) continue;
+				const h = mid.getHours() + mid.getMinutes() / 60;
+				if (h >= workStart && h < workEnd) sum += Math.min(step, to - t);
+			}
+			return sum;
+		};
+		const totalWorkingMs = workingMsBetween(startMs, resetMs);
+		if (totalWorkingMs <= 0) return null;
+		const elapsedWorkingMs = workingMsBetween(startMs, Math.min(nowMs, resetMs));
+		const remainingWorkingMs = Math.max(0, totalWorkingMs - elapsedWorkingMs);
+		const expectedPct = (elapsedWorkingMs / totalWorkingMs) * 100;
+		const deltaPct = pct - expectedPct;
+		const timeAheadMs = (deltaPct / 100) * totalWorkingMs; // + = ahead of pace (burned early)
+		const remainingPct = Math.max(0, 100 - pct);
+		const evenRatePerWorkingHour = 100 / (totalWorkingMs / 3600000);
+		const requiredRate = remainingWorkingMs > 0 ? remainingPct / (remainingWorkingMs / 3600000) : null;
+		const catchUpMultiplier = requiredRate !== null && evenRatePerWorkingHour > 0
+			? requiredRate / evenRatePerWorkingHour : null;
+		const fmt = base.formatDurationMs ? base.formatDurationMs(Math.abs(timeAheadMs)) : '';
+		return {
+			pct, expectedPct, deltaPct, timeAheadMs,
+			totalWorkingMs, elapsedWorkingMs, remainingWorkingMs,
+			catchUpMultiplier,
+			status: deltaPct > 2 ? 'over' : deltaPct < -2 ? 'under' : 'on',
+			label: Math.abs(deltaPct) <= 2
+				? 'on working-hours pace'
+				: `${fmt} ${deltaPct > 0 ? 'ahead of' : 'behind'} working-hours pace${catchUpMultiplier !== null ? ` · burn ×${catchUpMultiplier.toFixed(2)} even pace to finish at cap` : ''}`
+		};
+	}
+
+	// ---------- Queue-at-reset reminder (local only, no auto-send) ----------
+	/**
+	 * Pure state for "remind me when the binding limit resets".
+	 * armed: {resetMs, notifiedForMs} persisted by the caller.
+	 * Returns {nextResetMs, shouldNotify, armed} — notify exactly
+	 * once per reset, never sends anything itself.
+	 */
+	function queueReminderState(usage, settings = {}, armed = null, nowMs = Date.now()) {
+		const s = base.normalizeSettings ? base.normalizeSettings(settings) : settings;
+		if (!s.queueReminder) return { nextResetMs: null, shouldNotify: false, armed: null };
+		const resets = [usage?.five_hour, usage?.seven_day]
+			.map((w) => (base.parseResetMs ? base.parseResetMs(w?.resets_at) : null))
+			.filter((ms) => ms && ms > nowMs);
+		const nextResetMs = resets.length ? Math.min(...resets) : null;
+		const prevArmed = armed && num(armed.resetMs) ? armed : null;
+		if (prevArmed && nowMs >= prevArmed.resetMs && prevArmed.notifiedForMs !== prevArmed.resetMs) {
+			return {
+				nextResetMs, shouldNotify: true,
+				armed: nextResetMs ? { resetMs: nextResetMs, notifiedForMs: prevArmed.resetMs } : { resetMs: prevArmed.resetMs, notifiedForMs: prevArmed.resetMs }
+			};
+		}
+		return {
+			nextResetMs, shouldNotify: false,
+			armed: nextResetMs ? { resetMs: nextResetMs, notifiedForMs: prevArmed?.notifiedForMs ?? null } : prevArmed
+		};
+	}
+
+	// ---------- Tick scheduling (event-driven timers) ----------
+	/**
+	 * Delay until the next UI tick: align to the next second boundary
+	 * while a per-second countdown is live (cache timer, reset <60s),
+	 * otherwise wake at the next minute boundary (pace/markers are
+	 * minute-granular) — and never tick while hidden (caller pauses
+	 * and re-arms on visibilitychange). Returns ms or null = pause.
+	 */
+	function nextTickDelayMs({ nowMs = Date.now(), hidden = false, cacheUntilMs = null, resetMsList = [] } = {}) {
+		if (hidden) return null;
+		const perSecond = (cacheUntilMs && cacheUntilMs > nowMs)
+			|| resetMsList.some((ms) => ms && ms > nowMs && ms - nowMs < 60000);
+		const period = perSecond ? 1000 : 60000;
+		return period - (nowMs % period);
+	}
+
+	// ---------- postMessage boundary validation ----------
+	/**
+	 * @typedef {Object} BridgeRequest
+	 * @property {'ClaudeCounter'} cc
+	 * @property {'cc:request'} type
+	 * @property {string} requestId
+	 * @property {'usage'|'conversation'|'hash'} kind
+	 * @property {Object} payload
+	 * @typedef {Object} BridgeMessage
+	 * @property {'ClaudeCounter'} cc
+	 * @property {string} type
+	 * @property {Object} [payload]
+	 */
+	const BRIDGE_KINDS = Object.freeze(['usage', 'conversation', 'hash']);
+	const BRIDGE_EVENT_TYPES = Object.freeze([
+		'cc:response', 'cc:generation_start', 'cc:conversation',
+		'cc:message_limit', 'cc:measured_usage', 'cc:limit_refused'
+	]);
+	const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
+	/** Validate an inbound bridge request (page side). */
+	function validateBridgeRequest(data) {
+		if (!data || typeof data !== 'object' || Array.isArray(data)) return { ok: false, error: 'not an object' };
+		if (data.cc !== 'ClaudeCounter' || data.type !== 'cc:request') return { ok: false, error: 'bad marker/type' };
+		if (typeof data.requestId !== 'string' || data.requestId.length > 128) return { ok: false, error: 'bad requestId' };
+		if (!BRIDGE_KINDS.includes(data.kind)) return { ok: false, error: 'bad kind' };
+		const payload = data.payload;
+		if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { ok: false, error: 'bad payload' };
+		if (data.kind === 'usage' && !ID_RE.test(String(payload.orgId || ''))) return { ok: false, error: 'bad orgId' };
+		if (data.kind === 'conversation'
+			&& (!ID_RE.test(String(payload.orgId || '')) || !ID_RE.test(String(payload.conversationId || '')))) {
+			return { ok: false, error: 'bad orgId/conversationId' };
+		}
+		if (data.kind === 'hash' && (typeof payload.text !== 'string' || payload.text.length > 2000000)) {
+			return { ok: false, error: 'bad hash text' };
+		}
+		return { ok: true, requestId: data.requestId, kind: data.kind, payload };
+	}
+
+	/** Validate an inbound bridge event/response (content-script side). */
+	function validateBridgeEvent(data) {
+		if (!data || typeof data !== 'object' || Array.isArray(data)) return { ok: false, error: 'not an object' };
+		if (data.cc !== 'ClaudeCounter') return { ok: false, error: 'bad marker' };
+		if (!BRIDGE_EVENT_TYPES.includes(data.type)) return { ok: false, error: 'bad type' };
+		if (data.type === 'cc:response') {
+			if (typeof data.requestId !== 'string' || data.requestId.length > 128) return { ok: false, error: 'bad requestId' };
+			if (typeof data.ok !== 'boolean') return { ok: false, error: 'bad ok flag' };
+		} else if (data.payload !== undefined
+			&& (typeof data.payload !== 'object' || data.payload === null || Array.isArray(data.payload))) {
+			return { ok: false, error: 'bad payload' };
+		}
+		return { ok: true, type: data.type, payload: data.payload ?? null };
+	}
+
+	Object.assign(base, {
+		makeSnapshot, mergeSnapshot, snapshotStaleInfo, hasUsableUsage, isAllZeroUsage,
+		isRetryableStatus, retryDelayMs,
+		parseLimitRefused, extractStreamLimit, applyUsageFloor,
+		pacificPeakInfo, workingPace, queueReminderState, nextTickDelayMs,
+		validateBridgeRequest, validateBridgeEvent, BRIDGE_KINDS, BRIDGE_EVENT_TYPES,
+		clamp100
+	});
+	CC.shared = base;
+	if (typeof module !== 'undefined' && module.exports) module.exports = base;
+})();

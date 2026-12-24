@@ -1,0 +1,165 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync } from 'node:fs';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const shared = require('../src/shared/usage.js');
+const popupHtml = readFileSync(new URL('../src/popup/popup.html', import.meta.url), 'utf8');
+const popupJs = readFileSync(new URL('../src/popup/popup.js', import.meta.url), 'utf8');
+
+/** Minimal DOM shim: just enough surface for popup.js render paths. */
+class El {
+	constructor(tag = 'div') {
+		this.tagName = tag.toUpperCase();
+		this.children = [];
+		this.style = {};
+		this.dataset = {};
+		this.attributes = {};
+		this._classes = new Set();
+		this.textContent = '';
+		this.hidden = false;
+		this.checked = false;
+		this.disabled = false;
+		this.value = '';
+		this.title = '';
+		this.classList = {
+			add: (...c) => c.forEach((x) => this._classes.add(x)),
+			remove: (...c) => c.forEach((x) => this._classes.delete(x)),
+			toggle: (c, force) => {
+				if (force === undefined) force = !this._classes.has(c);
+				if (force) this._classes.add(c); else this._classes.delete(c);
+				return force;
+			},
+			contains: (c) => this._classes.has(c)
+		};
+	}
+	set className(v) { this._classes = new Set(String(v).split(/\s+/).filter(Boolean)); }
+	get className() { return [...this._classes].join(' '); }
+	appendChild(child) { this.children.push(child); return child; }
+	replaceChildren(...kids) { this.children = kids; }
+	addEventListener() {}
+	setAttribute(k, v) { this.attributes[k] = String(v); }
+	getAttribute(k) { return this.attributes[k] ?? null; }
+	removeAttribute(k) { delete this.attributes[k]; }
+	toggleAttribute(k, force) {
+		if (force) this.attributes[k] = ''; else delete this.attributes[k];
+		if (k === 'hidden') this.hidden = !!force;
+	}
+	click() {}
+}
+
+function makeDocument() {
+	const byId = new Map();
+	for (const m of popupHtml.matchAll(/id="([^"]+)"/g)) {
+		if (!byId.has(m[1])) byId.set(m[1], new El());
+	}
+	const i18n = [...popupHtml.matchAll(/data-i18n="([^"]+)"/g)].map((m) => {
+		const el = new El();
+		el.dataset.i18n = m[1];
+		return el;
+	});
+	const settingInputs = [...popupHtml.matchAll(/data-setting="([^"]+)"/g)].map((m) => {
+		const el = new El('input');
+		el.dataset.setting = m[1];
+		return el;
+	});
+	return {
+		byId,
+		activeElement: null,
+		getElementById: (id) => byId.get(id) || null,
+		createElement: (tag) => new El(tag),
+		querySelectorAll: (sel) => (sel === '[data-i18n]' ? i18n
+			: sel === '[data-setting]' ? settingInputs : [])
+	};
+}
+
+function runPopup(demo) {
+	const document = makeDocument();
+	const context = vm.createContext({
+		console, setTimeout, clearTimeout, URL, Blob, Intl, Date, Math, JSON,
+		navigator: { language: 'en-US' },
+		document,
+		__CC_DEMO__: demo
+	});
+	context.window = context;
+	context.globalThis = context;
+	for (const file of ['usage.js', 'analytics.js', 'advanced.js', 'reliability.js']) {
+		vm.runInContext(readFileSync(new URL(`../src/shared/${file}`, import.meta.url), 'utf8'), context);
+	}
+	vm.runInContext(popupJs, context);
+	return document;
+}
+
+const now = Date.now();
+const history = Array.from({ length: 20 }, (_, i) => ({
+	t: now - (20 - i) * 3600000, session: 10 + i * 3, weekly: 5 + i, model: 'claude-opus-4'
+}));
+
+test('popup renders limits-shape usage (both windows + buckets + peak/working rows)', () => {
+	const doc = runPopup({
+		snapshot: {
+			usage: {
+				five_hour: { utilization: 73.4, resets_at: new Date(now + 3600000).toISOString(), window_hours: 5 },
+				seven_day: { utilization: 41.2, resets_at: new Date(now + 3 * 86400000).toISOString(), window_hours: 168 },
+				buckets: [{ key: 'seven_day_opus', label: 'Opus', pct: 55 }],
+				plan: 'Max 20x'
+			},
+			state: 'ok', updatedAt: now, fetchedAt: now, source: 'usage', orgId: 'org-a'
+		},
+		settings: {}, history, context: null, profiles: null, draft: null, observations: []
+	});
+	assert.match(doc.byId.get('session-pct').textContent, /73\.4%/);
+	assert.match(doc.byId.get('weekly-pct').textContent, /41\.2%/);
+	assert.equal(doc.byId.get('empty').hidden, true);
+	assert.match(doc.byId.get('freshness').textContent, /via usage/);
+	// Peak row renders (or is hidden only if model says so); working pace renders.
+	assert.equal(typeof doc.byId.get('peak-info').hidden, 'boolean');
+	assert.equal(doc.byId.get('working-pace').hidden, false);
+	assert.match(doc.byId.get('working-pace').textContent, /Working-hours pace/);
+});
+
+test('popup renders free-plan / no-limits and null usage without zeros', () => {
+	const doc = runPopup({
+		snapshot: { usage: null, state: 'no-limits', updatedAt: now, fetchedAt: now, source: 'usage', orgId: 'org-free' },
+		settings: {}, history: [], context: null, profiles: null, draft: null, observations: []
+	});
+	assert.equal(doc.byId.get('no-limits').hidden, false);
+	assert.match(doc.byId.get('no-limits').textContent, /free plan/);
+	assert.equal(doc.byId.get('session-pct').textContent, '—');
+	assert.equal(doc.byId.get('empty').hidden, true);
+});
+
+test('popup survives malformed snapshot/history/settings', () => {
+	assert.doesNotThrow(() => runPopup({
+		snapshot: { usage: { five_hour: 'junk', seven_day: { utilization: 'high' }, buckets: [null, { pct: 'x' }] }, state: 'ok', updatedAt: 'soon' },
+		settings: { peakMode: 42, alertThresholds: 'nope' },
+		history: [{ t: 'x' }, null, { t: now, session: 'a' }],
+		context: { composition: null }, profiles: 'junk', draft: { forecast: null }, observations: null
+	}));
+	assert.doesNotThrow(() => runPopup({
+		snapshot: null, settings: null, history: null, context: null, profiles: null, draft: null, observations: []
+	}));
+});
+
+test('popup inventory: every id popup.js looks up exists in popup.html', () => {
+	const htmlIds = new Set([...popupHtml.matchAll(/id="([^"]+)"/g)].map((m) => m[1]));
+	const used = new Set();
+	for (const m of popupJs.matchAll(/\$\('([^']+)'\)/g)) used.add(m[1]);
+	for (const m of popupJs.matchAll(/renderWindow\('([^']+)'/g)) {
+		for (const suffix of ['pct', 'fill', 'bar', 'reset', 'pace', 'marker']) used.add(`${m[1]}-${suffix}`);
+	}
+	const missing = [...used].filter((id) => !htmlIds.has(id));
+	assert.deepEqual(missing, [], `popup.js references missing ids: ${missing}`);
+	// Settings checkboxes map to real settings keys.
+	for (const m of popupHtml.matchAll(/data-setting="([^"]+)"/g)) {
+		assert.ok(m[1] in shared.DEFAULT_SETTINGS, `unknown setting ${m[1]}`);
+	}
+	// Script tags point at files that exist, reliability included.
+	const scripts = [...popupHtml.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]);
+	assert.ok(scripts.some((s) => s.endsWith('reliability.js')));
+	for (const src of scripts) {
+		assert.ok(existsSync(new URL(`../src/popup/${src}`, import.meta.url)), `missing script ${src}`);
+	}
+});

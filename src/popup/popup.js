@@ -107,7 +107,8 @@
 		const bucketsEl = $('buckets');
 		const bits = [];
 		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
-			bits.push(`${b.label} weekly: ${Math.round(b.pct * 10) / 10}%${b.resets_at ? ` · resets in ${shared.formatDurationMs(Date.parse(b.resets_at) - Date.now())}` : ''}`);
+			if (!b || typeof b.pct !== 'number') continue;
+			bits.push(`${b.label || b.key || 'Limit'} weekly: ${Math.round(b.pct * 10) / 10}%${b.resets_at ? ` · resets in ${shared.formatDurationMs(Date.parse(b.resets_at) - Date.now())}` : ''}`);
 		}
 		if (usage?.credits) {
 			const c = usage.credits;
@@ -197,6 +198,15 @@
 		const splitEl = $('burn-split');
 		splitEl.hidden = !split;
 		if (split) splitEl.textContent = split.label + (split.routineAdvisor ? ` · ${split.routineAdvisor}` : '');
+		const peak = shared.pacificPeakInfo ? shared.pacificPeakInfo(Date.now(), settings, usage) : null;
+		const peakEl = $('peak-info');
+		peakEl.hidden = !peak;
+		if (peak) peakEl.textContent = peak.deferAdvice ? `${peak.label} · ${peak.deferAdvice}` : peak.label;
+		const work = usage?.seven_day && shared.workingPace
+			? shared.workingPace(usage.seven_day, Date.now(), settings) : null;
+		const workEl = $('working-pace');
+		workEl.hidden = !work;
+		if (work) workEl.textContent = `Working-hours pace: ${work.label} (modelled)`;
 		const provEl = $('provenance');
 		const provRows = shared.provenanceRows ? shared.provenanceRows(usage, context) : [];
 		provEl.hidden = !provRows.length;
@@ -253,6 +263,9 @@
 		if (document.activeElement !== $('peak-start')) $('peak-start').value = settings.peakStartHour;
 		if (document.activeElement !== $('peak-end')) $('peak-end').value = settings.peakEndHour;
 		if (document.activeElement !== $('peak-multiplier')) $('peak-multiplier').value = settings.peakMultiplier;
+		$('peak-mode').value = settings.peakMode;
+		if (document.activeElement !== $('work-start')) $('work-start').value = settings.workStartHour;
+		if (document.activeElement !== $('work-end')) $('work-end').value = settings.workEndHour;
 	}
 
 	function render() {
@@ -268,12 +281,15 @@
 		if (!noLimits.hidden) noLimits.textContent = shared.t('noLimits', locale);
 
 		const freshness = $('freshness');
-		if (snapshot?.updatedAt) {
-			const stale = shared.isStale(snapshot.updatedAt);
-			freshness.textContent = stale
-				? `Stale — last updated ${shared.formatAge(snapshot.updatedAt)}. Open claude.ai to refresh.`
-				: `Updated ${shared.formatAge(snapshot.updatedAt)}`;
-			freshness.classList.toggle('stale', stale);
+		const staleInfo = shared.snapshotStaleInfo ? shared.snapshotStaleInfo(snapshot) : null;
+		if (snapshot?.state === 'limit-refused') {
+			freshness.textContent = `Limit refused${snapshot.resetsAtMs ? ` · resets in ${shared.formatDurationMs(snapshot.resetsAtMs - Date.now())}` : ''} · showing last good reading (${shared.formatAge(snapshot.updatedAt)})`;
+			freshness.classList.add('stale');
+		} else if (staleInfo) {
+			freshness.textContent = staleInfo.stale
+				? `Stale — ${staleInfo.label}. Open claude.ai to refresh.`
+				: `Updated ${shared.formatAge(snapshot.updatedAt)}${snapshot.source ? ` via ${snapshot.source}` : ''}`;
+			freshness.classList.toggle('stale', staleInfo.stale);
 		} else {
 			freshness.textContent = '';
 		}
@@ -338,7 +354,7 @@
 	for (const input of document.querySelectorAll('[data-setting]')) {
 		input.addEventListener('change', async () => {
 			const key = input.dataset.setting;
-			if (key === 'alerts' && input.checked && ext?.permissions) {
+			if ((key === 'alerts' || key === 'queueReminder') && input.checked && ext?.permissions) {
 				const granted = await ext.permissions.request({ permissions: ['notifications'] });
 				if (!granted) {
 					input.checked = false;
@@ -404,6 +420,17 @@
 		await saveSettings(); render();
 	};
 	for (const id of ['peak-start', 'peak-end', 'peak-multiplier']) $(id).addEventListener('change', savePeak);
+	$('peak-mode').addEventListener('change', async () => {
+		settings = shared.normalizeSettings({ ...settings, peakMode: $('peak-mode').value });
+		await saveSettings(); render();
+	});
+	const saveWork = async () => {
+		settings = shared.normalizeSettings({ ...settings,
+			workStartHour: parseFloat($('work-start').value),
+			workEndHour: parseFloat($('work-end').value) });
+		await saveSettings(); render();
+	};
+	for (const id of ['work-start', 'work-end']) $(id).addEventListener('change', saveWork);
 	$('export-digest').addEventListener('click', () => {
 		if (!shared.weeklyDigest) return;
 		const digest = shared.weeklyDigest(history, snapshot?.usage || null);

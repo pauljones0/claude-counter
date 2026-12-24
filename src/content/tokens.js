@@ -45,18 +45,15 @@
 		}
 	}
 
-	function getTokenizer() {
-		return globalThis.GPTTokenizer_o200k_base || null;
-	}
-
 	function countTokens(text) {
+		// Lazy tokenizer (tokenizer-loader.js): real o200k count once
+		// loaded, chars/token estimate until then — never 0/blank.
+		if (CC.tokenizer?.countTokens) return CC.tokenizer.countTokens(text);
 		if (!text) return 0;
-		const tokenizer = getTokenizer();
-		if (!tokenizer?.countTokens) return 0;
 		try {
-			return tokenizer.countTokens(text);
+			return globalThis.GPTTokenizer_o200k_base?.countTokens(text) ?? Math.ceil(text.length / 3.5);
 		} catch {
-			return 0;
+			return Math.ceil(text.length / 3.5);
 		}
 	}
 
@@ -127,27 +124,6 @@
 		if (Array.isArray(item.content)) minimal.content = item.content;
 		if (Object.keys(minimal).length === 0) return '';
 		return stableStringify(minimal);
-	}
-
-	function stringifyMessageCountables(message) {
-		const parts = [];
-
-		// Message content blocks (primary source for tools, text, etc).
-		const content = Array.isArray(message?.content) ? message.content : [];
-		for (const item of content) {
-			const s = stringifyCountableContentItem(item);
-			if (s) parts.push(s);
-		}
-
-		// Attachment extracted content (observable, already text).
-		const attachments = Array.isArray(message?.attachments) ? message.attachments : [];
-		for (const a of attachments) {
-			if (typeof a?.extracted_content === 'string' && a.extracted_content) {
-				parts.push(a.extracted_content);
-			}
-		}
-
-		return parts.join('\n');
 	}
 
 	async function hashString(str) {
@@ -228,6 +204,15 @@
 	}
 
 	async function computeConversationMetrics(conversation) {
+		// Conversation exists => tokenizer is worth its 2MB parse now.
+		// Bounded wait: a slow/blocked import must not stall metrics;
+		// the chars/token fallback covers this round.
+		if (CC.tokenizer?.ensureLoaded && !CC.tokenizer.isLoaded()) {
+			await Promise.race([
+				CC.tokenizer.ensureLoaded('conversation'),
+				new Promise((resolve) => setTimeout(resolve, 3000))
+			]);
+		}
 		const trunk = buildTrunk(conversation);
 		const trunkIds = trunk.map((m) => m.uuid).filter(Boolean);
 		tokenCache.pruneToMessageIds(trunkIds);
@@ -283,7 +268,7 @@
 			trunkMessageCount: trunk.length,
 			totalTokens, rawTokens: totalTokens, planningTokens, calibrated,
 			composition, turnsToFull: turns, compaction, cache, model, contextLimit: limit,
-			lastAssistantMs, cachedUntil
+			lastAssistantMs, cachedUntil, tokenizerLoaded: !!(CC.tokenizer?.isLoaded())
 		};
 	}
 

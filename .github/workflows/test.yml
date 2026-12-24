@@ -11,33 +11,45 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-      - name: Unit tests
+      - name: Unit tests (incl. security guards + version consistency)
         run: node --test "test/*.test.mjs"
+      - name: Lint (ESLint sole devDependency; guards run regardless)
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          if [ -x node_modules/.bin/eslint ]; then npm run lint; else echo "eslint unavailable; guards already ran"; fi
       - name: Syntax check
         run: |
-          for f in src/shared/usage.js src/shared/analytics.js src/shared/advanced.js companion/lib.mjs companion/mcp-server.mjs companion/statusline.mjs src/background.js src/popup/popup.js src/welcome/welcome.js src/content/*.js src/injected/bridge.js; do
+          for f in src/shared/usage.js src/shared/analytics.js src/shared/advanced.js src/shared/reliability.js companion/lib.mjs companion/mcp-server.mjs companion/statusline.mjs src/background.js src/popup/popup.js src/welcome/welcome.js src/content/*.js src/injected/bridge.js eslint.config.mjs; do
             node --check "$f"
           done
-      - name: Manifests are valid JSON with existing files
+      - name: Manifests valid, files exist, version consistent
         run: |
           python3 - <<'PY'
           import json, os, sys
+          versions = set()
           for name in ["manifest.json", "manifest_firefox.json", "manifest_chrome.json"]:
               m = json.load(open(name))
+              versions.add(m["version"])
               paths = list(m.get("icons", {}).values())
               paths.append(m["action"]["default_popup"])
               bg = m.get("background", {})
               paths += bg.get("scripts", []) + ([bg["service_worker"]] if "service_worker" in bg else [])
               for cs in m["content_scripts"]:
                   paths += cs.get("js", []) + cs.get("css", [])
+              for war in m.get("web_accessible_resources", []):
+                  paths += war.get("resources", [])
               missing = [p for p in paths if not os.path.exists(p)]
               if missing:
                   sys.exit(f"{name}: missing {missing}")
               print(name, "ok")
+          versions.add(json.load(open("package.json"))["version"])
+          if len(versions) != 1:
+              sys.exit(f"version disagreement: {versions}")
+          print("version consistent:", versions.pop())
           PY
-      - name: Build packages
+      - name: Build packages (verifies contents, emits SHA256SUMS.txt)
         run: bash build.sh

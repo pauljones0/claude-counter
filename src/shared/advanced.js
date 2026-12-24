@@ -35,7 +35,8 @@
 		if (usage?.five_hour) rows.push({ label: 'Session %', provenance: 'official' });
 		if (usage?.seven_day) rows.push({ label: 'Weekly %', provenance: 'official' });
 		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
-			rows.push({ label: `${b.label} %`, provenance: 'official' });
+			if (!b || typeof b.pct !== 'number') continue;
+			rows.push({ label: `${b.label || b.key || 'Limit'} %`, provenance: 'official' });
 		}
 		if (usage?.credits) rows.push({ label: 'Credits', provenance: 'official' });
 		if (context?.calibrated) {
@@ -141,7 +142,14 @@
 	 * Peak heuristic: weekday local hours [peakStartHour, peakEndHour).
 	 * Not an Anthropic-published rule; multiplier/start/end are settings.
 	 */
-	function peakHourInfo(nowMs = Date.now(), settings = {}) {
+	function peakHourInfo(nowMs = Date.now(), settings = {}, usage = null) {
+		// Pacific model (reliability.js) is the default; local mode and
+		// older load orders fall through to the local-hours heuristic.
+		if (base.pacificPeakInfo && settings?.peakMode !== 'local') {
+			const info = base.pacificPeakInfo(nowMs, settings, usage);
+			if (info) return info;
+			return { isPeak: false, multiplier: 1, peakMultiplier: num(settings?.peakMultiplier) ?? 1.25, label: 'peak model hidden for this plan', hidden: true };
+		}
 		const s = base.normalizeSettings ? base.normalizeSettings(settings) : settings;
 		const start = num(s.peakStartHour) ?? 9;
 		const end = num(s.peakEndHour) ?? 17;
@@ -335,7 +343,7 @@
 		const output = num(expectedOutputTokens) > 0 ? expectedOutputTokens
 			: (EFFORT_OUTPUT_TOKENS[effortKey] ?? 1000);
 		const contextWeight = cacheWarm ? 0.05 : 0.5;
-		const peak = peakHourInfo(nowMs, settings);
+		const peak = peakHourInfo(nowMs, settings, usage);
 		const weightedTokens = Math.round(
 			(draft + attach + (num(contextTokens) || 0) * contextWeight + output * 5 * effortWeight(effortKey))
 			* peak.multiplier
@@ -651,7 +659,8 @@
 		if (session) parts.push(session);
 		if (weekly) parts.push(weekly);
 		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
-			parts.push(`${b.label} ${Math.round(b.pct)}%`);
+			if (!b || typeof b.pct !== 'number') continue;
+			parts.push(`${b.label || b.key || 'Limit'} ${Math.round(b.pct)}%`);
 		}
 		return parts.length ? `Claude ${parts.join(' · ')}` : 'Claude usage unknown';
 	}

@@ -1,0 +1,81 @@
+/**
+ * @file tokenizer-loader.js — Lazy o200k_base tokenizer.
+ *
+ * The vendored tokenizer is ~2MB; parsing it on every claude.ai page
+ * load (the old content_scripts entry) taxed startup for a counter
+ * that is only needed once a conversation/composer exists. It is now
+ * a web_accessible_resource loaded on demand via dynamic import() of
+ * the extension URL from the content script's isolated world: the
+ * UMD bundle sets globalThis.GPTTokenizer_o200k_base in that world,
+ * no eval / Function / blob script (all CSP- or security-hostile),
+ * and no extra permission (scripting.executeScript would need one).
+ * Tradeoff: first count after load may use the chars/token fallback
+ * below until the import resolves; if import is blocked (older
+ * Firefox), the fallback stays and counts are labelled ~ as before.
+ * Userscript builds keep their @require copy and skip this loader.
+ */
+(() => {
+	'use strict';
+	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
+
+	let loadPromise = null;
+	let lastFailureMs = 0;
+
+	function getRuntime() {
+		return globalThis.browser?.runtime || globalThis.chrome?.runtime || null;
+	}
+
+	function isLoaded() {
+		return typeof globalThis.GPTTokenizer_o200k_base?.countTokens === 'function';
+	}
+
+	/**
+	 * Load the tokenizer once. Safe to call repeatedly / concurrently.
+	 * @param {string} [reason] - 'conversation' | 'composer-focus' | 'idle' (diagnostics only)
+	 * @returns {Promise<boolean>} true when the real tokenizer is ready.
+	 */
+	function ensureLoaded(reason = 'demand') {
+		if (isLoaded()) return Promise.resolve(true);
+		if (loadPromise) return loadPromise;
+		if (Date.now() - lastFailureMs < 60000) return Promise.resolve(false);
+		const runtime = getRuntime();
+		if (!runtime?.getURL) return Promise.resolve(false); // userscript: @require copy or fallback
+		const url = runtime.getURL('src/vendor/o200k_base.js');
+		loadPromise = import(url)
+			.then(() => isLoaded())
+			.catch(() => {
+				lastFailureMs = Date.now();
+				return false;
+			})
+			.finally(() => { loadPromise = null; });
+		void reason;
+		return loadPromise;
+	}
+
+	/** Schedule a load during idle time (never blocks first paint). */
+	function ensureLoadedIdle() {
+		if (isLoaded()) return;
+		if (typeof requestIdleCallback === 'function') {
+			requestIdleCallback(() => { void ensureLoaded('idle'); }, { timeout: 5000 });
+		} else {
+			setTimeout(() => { void ensureLoaded('idle'); }, 2000);
+		}
+	}
+
+	/**
+	 * Count tokens: real tokenizer when loaded, else a chars/3.5
+	 * estimate (same ratio the pre-send forecast uses) so the UI
+	 * shows an approximate count immediately instead of 0/blank.
+	 */
+	function countTokens(text) {
+		if (!text) return 0;
+		if (isLoaded()) {
+			try {
+				return globalThis.GPTTokenizer_o200k_base.countTokens(text);
+			} catch { /* fall through to estimate */ }
+		}
+		return Math.ceil(text.length / 3.5);
+	}
+
+	CC.tokenizer = { ensureLoaded, ensureLoadedIdle, isLoaded, countTokens };
+})();

@@ -92,7 +92,7 @@ export function handleMcpMessage(message, snapshot) {
 			return reply({
 				protocolVersion: params?.protocolVersion || '2024-11-05',
 				capabilities: { tools: {} },
-				serverInfo: { name: 'claude-counter', version: '0.4.3' }
+				serverInfo: { name: 'claude-counter', version: '0.5.0' }
 			});
 		case 'notifications/initialized':
 			return null;

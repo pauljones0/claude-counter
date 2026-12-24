@@ -17,20 +17,35 @@
 		MODEL_SELECTOR_DROPDOWN: '[data-testid="model-selector-dropdown"]',
 		CHAT_PROJECT_WRAPPER: '.chat-project-wrapper',
 		BRIDGE_SCRIPT_ID: 'cc-bridge-script',
-		// Ordered fallbacks so a claude.ai layout rename degrades to a
-		// nearby anchor instead of no UI at all. First match wins.
+		// Selector cascade, first match wins: semantic/data-attr ->
+		// ARIA role -> class -> structural. A claude.ai layout rename
+		// degrades to a nearby anchor; if nothing matches, ui.js shows
+		// the floating pill (ui-floating.js) and retries every 30s.
 		USAGE_ANCHORS: Object.freeze([
 			'[data-testid="model-selector-dropdown"]',
 			'[data-testid="chat-input-grid-container"]',
 			'[data-testid="chat-input-grid-area"]',
+			'[data-testid="chat-input"]',
+			'div[contenteditable="true"][role="textbox"][aria-label]',
 			'div[contenteditable="true"][role="textbox"]',
+			'.chat-input-grid-container',
+			'form div[contenteditable="true"]',
+			'main textarea[placeholder]',
 			'textarea[placeholder]'
 		]),
 		HEADER_ANCHORS: Object.freeze([
 			'[data-testid="chat-menu-trigger"]',
 			'[data-testid="chat-title"]',
 			'header button[aria-haspopup="menu"]',
+			'header [role="heading"]',
+			'.chat-project-wrapper',
 			'header'
+		]),
+		// Scope for the shared MutationObserver once anchors exist.
+		MAIN_SCOPES: Object.freeze([
+			'[data-testid="chat-input-grid-container"]',
+			'main',
+			'[role="main"]'
 		])
 	});
 

@@ -118,6 +118,39 @@ to notifications when you cross 80% / 95% of a limit.
   `get_statusline`) and a statusline command reading a snapshot you
   export from the popup. See [companion/README.md](./companion/README.md).
 
+### Performance, Reliability, Peak & Working Pace
+
+- **Lazy tokenizer + event-driven timers**: no 2MB parse on page load,
+  no fixed 1-second tick (visibility-aware scheduling aligned to the
+  next second only while a countdown is live), draft forecast on
+  debounced input with a hash skip instead of polling.
+- **Stale/error contract**: snapshots record when/where they were
+  fetched; a failed, empty, or all-zero refresh never overwrites a
+  good reading. Bridge fetches time out at 10s; 429/5xx retries back
+  off exponentially with jitter. History compacts to material
+  changes only (hourly after 7d, daily after 30d, ~200KB cap).
+- **Free-plan defensive parsing**: compressed stream limit frames
+  and limit-refused error bodies are understood; the stored reading
+  is a floor until reset. Absent data stays hidden, never zero.
+- **Pacific peak model**: weekday 05:00–11:00 America/Los_Angeles
+  (DST-aware via `Intl`) with warn-before-peak and defer advice,
+  always labelled heuristic — it is not an Anthropic-published rule.
+  Hidden for no-5h/Ultra plans; model/window/multiplier are settings.
+- **Working-hours pace**: ahead/behind in working time only
+  (weekends and off-hours excluded, configurable) plus the catch-up
+  multiplier to finish exactly at cap.
+- **Queue-at-reset reminder** (optional): a local notification when
+  the binding limit resets. It never auto-sends anything, and is
+  best-effort while the browser is alive (no alarms permission).
+
+### Deliberately not included
+
+Webhook delivery, cross-device sync, and multi-provider support are
+**not** implemented. Claude Counter is local-only by design — no
+external servers, no data leaves the browser — and each of those
+features would break that contract. The popup's snapshot export plus
+the `companion/` MCP/statusline tools cover integration locally.
+
 ## Why This Matters
 
 Claude subscriptions use an internal credit system. Your plan has both a 5-hour session limit and a 7-day weekly limit — and the actual economics are surprising:
@@ -158,6 +191,9 @@ Install from [Firefox Add-ons (AMO)](https://addons.mozilla.org/en-CA/firefox/ad
 # Or individually
 ./build.sh chrome    # -> dist/claude-counter-<version>-chrome.zip
 ./build.sh firefox   # -> dist/claude-counter-<version>-firefox.xpi
+# build.sh verifies package contents against manifest references and
+# writes dist/SHA256SUMS.txt. Bump versions with:
+scripts/bump-version.sh 0.5.0   # syncs manifests, package.json, companion, CHANGELOG
 ```
 
 ## How It Works
@@ -166,8 +202,8 @@ The extension intercepts Claude's own API traffic (read-only) to extract the dat
 
 1. **Fetch interception** — Wraps `window.fetch` in the page context to read SSE streams and conversation tree responses without breaking claude.ai
 2. **SSE parsing** — Extracts `message_limit` events from completion streams for real-time, full-precision usage data
-3. **Token counting** — Walks the conversation tree from leaf to root, tokenizes visible content blocks (text, tool_use, tool_result) using a vendored o200k_base tokenizer, and caches results by content fingerprint
-4. **DOM injection** — Uses MutationObserver to attach UI elements and re-attach them when claude.ai's SPA navigation replaces DOM nodes
+3. **Token counting** — Walks the conversation tree from leaf to root, tokenizes visible content blocks (text, tool_use, tool_result) using a vendored o200k_base tokenizer, and caches results by content fingerprint. The ~2MB tokenizer is **not** a content script: it loads on demand (conversation present, composer focus, or idle) via dynamic `import()` of its web-accessible extension URL in the isolated world — no eval, no extra permission — with a chars/token estimate until it arrives
+4. **DOM injection** — One throttled, scoped MutationObserver (anchor searches ≤1/sec, own-UI mutations ignored) attaches UI via a selector cascade (data-attr → ARIA → class → structural); if no anchor matches, a floating pill in a closed Shadow DOM shows usage and retries anchoring every 30s
 5. **Bridge architecture** — A content script <-> page script bridge over `window.postMessage` allows the content script to request data that requires page-origin cookies
 
 ## Architecture
@@ -178,6 +214,7 @@ src/
     usage.js          # Pure helpers: badge, pace, history, export, i18n (tested)
     analytics.js      # Buckets, calibration, context, cache, forecasting (tested)
     advanced.js       # limits[], pre-send, profiles, attribution, digest (tested)
+    reliability.js    # snapshot contract, backoff, free-plan parsing, Pacific peak, working pace (tested)
   popup/              # Toolbar popup: usage, pace, history, settings
   welcome/            # First-install guide page
   background.js       # Toolbar badge + optional 80%/95% notifications

@@ -132,8 +132,16 @@
 					if (!raw) continue;
 					try {
 						const json = JSON.parse(raw);
-						if (json?.type === 'message_limit' && json.message_limit) {
-							post('cc:message_limit', json.message_limit);
+						// Tolerate compressed frames ({t:'ml',ml:{...}},
+						// {type:'limit',limit:{...}}, bare windows/limits).
+						const limit = json?.message_limit || json?.ml || json?.limit || json?.usage_limit
+							|| ((json?.windows || Array.isArray(json?.limits)) ? json : null);
+						if (limit && (limit.windows || limit.limits || limit.five_hour || limit.seven_day)) {
+							post('cc:message_limit', limit);
+						}
+						const errType = String(json?.error?.type ?? json?.type ?? '').toLowerCase();
+						if (/rate_?limit|limit_?refused|usage_?limit|quota/.test(errType) || json?.error?.resets_at) {
+							post('cc:limit_refused', { error: json.error || json, status: null });
 						}
 						if (json?.usage?.input_tokens || json?.message?.usage?.input_tokens) {
 							post('cc:measured_usage', json.usage || json.message.usage);
@@ -148,11 +156,47 @@
 		}
 	}
 
+	/**
+	 * @typedef {Object} BridgeRequest
+	 * @property {'ClaudeCounter'} cc
+	 * @property {'cc:request'} type
+	 * @property {string} requestId
+	 * @property {'usage'|'conversation'|'hash'} kind
+	 * @property {Object} payload
+	 * Runtime mirror of shared/reliability.js validateBridgeRequest
+	 * (the page world cannot load extension shared code). Keep in sync.
+	 */
+	const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+	function validateRequest(data) {
+		if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+		if (data.cc !== CC_MARKER || data.type !== 'cc:request') return null;
+		if (typeof data.requestId !== 'string' || data.requestId.length > 128) return null;
+		if (!['usage', 'conversation', 'hash'].includes(data.kind)) return null;
+		const payload = data.payload;
+		if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+		if (data.kind === 'usage' && !ID_RE.test(String(payload.orgId || ''))) return null;
+		if (data.kind === 'conversation'
+			&& (!ID_RE.test(String(payload.orgId || '')) || !ID_RE.test(String(payload.conversationId || '')))) return null;
+		if (data.kind === 'hash' && (typeof payload.text !== 'string' || payload.text.length > 2000000)) return null;
+		return data;
+	}
+
+	/** fetch with a hard 10s timeout (AbortController). */
+	async function fetchWithTimeout(url, opts = {}, timeoutMs = 10000) {
+		const controller = new AbortController();
+		const timer = setTimeout(() => controller.abort(), timeoutMs);
+		try {
+			return await originalFetch(url, { ...opts, signal: controller.signal });
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+
 	window.addEventListener('message', async (event) => {
 		if (event.source !== window) return;
-		const data = event.data;
-		if (!data || data.cc !== CC_MARKER) return;
-		if (data.type !== 'cc:request') return;
+		if (event.origin && event.origin !== window.location.origin) return;
+		const data = validateRequest(event.data);
+		if (!data) return;
 
 		const { requestId, kind, payload } = data;
 		try {
@@ -172,12 +216,13 @@
 			if (kind === 'usage') {
 				const orgId = payload?.orgId;
 				if (!orgId) throw new Error('Missing orgId');
-				const res = await originalFetch(`https://claude.ai/api/organizations/${orgId}/usage`, {
+				const res = await fetchWithTimeout(`https://claude.ai/api/organizations/${orgId}/usage`, {
 					method: 'GET',
 					credentials: 'include'
 				});
 				const json = await res.json().catch(() => null);
-				postResponse(requestId, true, { status: res.status, body: json }, null);
+				const retryAfter = Number(res.headers.get('retry-after')) || null;
+				postResponse(requestId, true, { status: res.status, body: json, retryAfterSec: retryAfter }, null);
 				return;
 			}
 
@@ -187,7 +232,7 @@
 				if (!orgId || !conversationId) throw new Error('Missing orgId/conversationId');
 
 				const url = `https://claude.ai/api/organizations/${orgId}/chat_conversations/${conversationId}?tree=true&rendering_mode=messages&render_all_tools=true`;
-				const res = await originalFetch(url, {
+				const res = await fetchWithTimeout(url, {
 					method: 'GET',
 					credentials: 'include'
 				});

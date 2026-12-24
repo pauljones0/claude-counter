@@ -11,7 +11,7 @@
 'use strict';
 
 if (typeof importScripts === 'function' && !globalThis.ClaudeCounter?.shared) {
-	importScripts('shared/usage.js', 'shared/analytics.js', 'shared/advanced.js');
+	importScripts('shared/usage.js', 'shared/analytics.js', 'shared/advanced.js', 'shared/reliability.js');
 }
 
 const shared = globalThis.ClaudeCounter.shared;
@@ -74,11 +74,43 @@ async function maybeWeeklyDigest() {
 	await ext.storage.local.set({ ccDigestLastWeek: digest.weekKey });
 }
 
+/**
+ * Queue-at-reset reminder: local notification only, never auto-sends
+ * a message. Triggered by the content script (which sees the reset
+ * pass) or re-checked here on snapshot changes/startup. No alarms
+ * permission is requested, so delivery is best-effort while the
+ * browser/content script is alive — documented in README.
+ */
+async function maybeQueueResetNotify() {
+	const stored = await ext.storage.local.get(['ccSettings', 'ccSnapshot', 'ccQueueReminder']);
+	const settings = shared.normalizeSettings(stored.ccSettings);
+	if (!settings.queueReminder || !shared.queueReminderState) return;
+	const result = shared.queueReminderState(stored.ccSnapshot?.usage || null, settings, stored.ccQueueReminder || null);
+	if (JSON.stringify(result.armed) !== JSON.stringify(stored.ccQueueReminder || null)) {
+		await ext.storage.local.set({ ccQueueReminder: result.armed });
+	}
+	if (!result.shouldNotify) return;
+	if (!ext.notifications || !(await ext.permissions.contains({ permissions: ['notifications'] }))) return;
+	await ext.notifications.create(`cc-queue-reset-${Date.now()}`, {
+		type: 'basic',
+		iconUrl: ext.runtime.getURL('icons/icon128.png'),
+		title: 'Claude limit reset',
+		message: 'Your queued work can go now — Claude Counter never sends it for you.'
+	});
+}
+ext.runtime.onMessage?.addListener((message, sender) => {
+	// Only our own content script (same extension id) may trigger this.
+	if (message?.type === 'cc:queue-reset' && sender?.id === ext.runtime.id) {
+		maybeQueueResetNotify();
+	}
+});
+
 ext.storage.onChanged.addListener((changes, area) => {
 	if (area !== 'local') return;
 	if (changes.ccSnapshot || changes.ccSettings) refreshBadge();
 	if (changes.ccSnapshot) {
 		maybeAlert(changes.ccSnapshot.oldValue, changes.ccSnapshot.newValue);
+		maybeQueueResetNotify();
 	}
 });
 
@@ -88,6 +120,6 @@ ext.runtime.onInstalled.addListener((details) => {
 		ext.tabs?.create({ url: ext.runtime.getURL('src/welcome/welcome.html') }).catch?.(() => {});
 	}
 });
-ext.runtime.onStartup?.addListener(() => { refreshBadge(); maybeWeeklyDigest(); });
+ext.runtime.onStartup?.addListener(() => { refreshBadge(); maybeWeeklyDigest(); maybeQueueResetNotify(); });
 refreshBadge();
 maybeWeeklyDigest();

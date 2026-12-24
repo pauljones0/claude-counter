@@ -31,8 +31,14 @@
 
 			window.addEventListener('message', (event) => {
 				if (event.source !== window) return;
+				if (event.origin && event.origin !== window.location.origin) return;
 				const data = event.data;
-				if (!data || data.cc !== 'ClaudeCounter') return;
+				// Runtime validation at the postMessage boundary
+				// (shared/reliability.js validateBridgeEvent).
+				const verdict = CC.shared?.validateBridgeEvent
+					? CC.shared.validateBridgeEvent(data)
+					: (data && data.cc === 'ClaudeCounter' ? { ok: true } : { ok: false });
+				if (!verdict.ok) return;
 
 				if (data.type === 'cc:response') {
 					const { requestId, ok, payload, error } = data;

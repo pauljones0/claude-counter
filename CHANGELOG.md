@@ -1,0 +1,95 @@
+# Changelog
+
+All notable changes to Claude Counter are documented here.
+Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
+versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.5.0] - 2026-12-23
+
+### Added
+- Pacific peak-hours model: weekday 05:00–11:00 America/Los_Angeles
+  (via `Intl`, DST-aware) with warn-before-peak and defer advice,
+  labelled heuristic everywhere; hidden for no-5h/Ultra plans.
+  Settings override: peak model (Pacific/local/off), window hours,
+  multiplier.
+- Working-hours pace: time ahead/behind measured in working time
+  only (weekends and off-hours excluded, configurable), with a
+  catch-up multiplier for finishing exactly at cap.
+- Queue-at-reset reminder: optional local notification when the
+  binding limit resets. It never auto-sends a message.
+- Floating fallback pill in a closed Shadow DOM when no composer or
+  header anchor matches the selector cascade; retries anchoring
+  every 30 seconds.
+- Release automation: `scripts/bump-version.sh`, SHA256SUMS from
+  `build.sh`, package-content verification against manifest
+  references, CI version-consistency and security-guard tests,
+  ESLint flat config (sole devDependency, `--ignore-scripts`).
+- DOM-shim integration tests for the popup (limits shape, free/null,
+  malformed payloads) plus a popup id inventory test.
+
+### Changed
+- The ~2MB o200k_base tokenizer is no longer a content script. It is
+  a web-accessible resource loaded on demand (conversation present,
+  composer focus, or idle) via dynamic `import()` in the isolated
+  world — no eval, no new permission. Until it loads (or if import
+  is blocked), counts use a chars/token estimate.
+- Event-driven timers: the fixed 1-second tick is replaced by
+  visibility-aware scheduling aligned to the next second only while
+  a per-second countdown is live (next minute otherwise, paused
+  while hidden). Draft forecast is input-driven, debounced 300ms
+  with a hash skip, instead of an 800ms poll.
+- One throttled, scoped MutationObserver for all DOM watching
+  (anchor searches at most once per second, own-UI mutations
+  ignored, scoped to the main/composer container when found).
+- History compaction: only material changes are stored, points older
+  than 7 days downsample to hourly and older than 30 days to daily,
+  with a ~200KB byte cap pruning oldest first.
+- Selector cascade widened: semantic/data-attr → ARIA → class →
+  structural, then the floating pill.
+- `ui.js` split: floating pill lives in `ui-floating.js`, DOM
+  watching in `dom-watch.js`, tokenizer loading in
+  `tokenizer-loader.js`. `advanced.js` was not split further: its
+  sections share helpers and load-order risk outweighed the gain.
+
+### Fixed
+- Stale/error contract: snapshots carry `fetchedAt`/`source`/`orgId`;
+  a failed, empty, or implausible all-zero refresh never overwrites
+  a good reading (genuine post-reset zeros still accepted). Bridge
+  fetches time out after 10s via `AbortController`; 429/5xx retries
+  use jittered exponential backoff honouring `Retry-After`.
+- Free-plan defensive parsing: compressed stream limit frames,
+  limit-refused error bodies (state shown with reset time, last good
+  reading kept), and a stored-reading floor until reset for
+  free/no-5h plans. Absent data stays hidden, never zero.
+- postMessage boundary validation (marker, type/kind allowlists,
+  payload shape, id patterns, origin check) with JSDoc typedefs on
+  both bridge sides.
+- Popup no longer crashes on malformed bucket entries in a stored
+  snapshot.
+
+### Not included (deliberate)
+- Webhook, cross-device sync, and multi-provider support are not
+  implemented: Claude Counter is local-only by design (no external
+  servers, no data leaves the browser), and each of those would
+  break that contract. The local snapshot export + companions cover
+  the integration use case without a network path.
+
+## [0.4.3] - 2026-12-23
+
+### Added
+- Modern `limits[]` array parsing (every listed limit shown,
+  per-model weekly included), no-5h plan handling with weekly as
+  headline.
+- Pre-send forecast in the composer with attachment weighing,
+  learned limit-size calibration, and forecast-error tracking.
+- Multi-account profiles, attribution, period comparison, weekly
+  digest, provenance tags, streaming double-count guard.
+- Local MCP/statusline companions reading an exported snapshot.
+- Buckets, token calibration tiers, context composition, cache
+  economics, forecasting, waste math, advisor, usage heatmap.
+- Pace forecast, local history with CSV/JSON export/import,
+  conversation Markdown export, welcome guide.
+- Toolbar badge, popup settings, stale state, sponsored slot
+  (disabled, hardcoded), tests and CI.

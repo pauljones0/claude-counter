@@ -39,8 +39,11 @@ COMMON_FILES=(
   icons/icon96.png
   src/content/bridge-client.js
   src/content/constants.js
+  src/content/dom-watch.js
   src/content/main.js
+  src/content/tokenizer-loader.js
   src/content/tokens.js
+  src/content/ui-floating.js
   src/content/ui.js
   src/background.js
   src/injected/bridge.js
@@ -50,6 +53,7 @@ COMMON_FILES=(
   src/shared/usage.js
   src/shared/analytics.js
   src/shared/advanced.js
+  src/shared/reliability.js
   src/welcome/welcome.css
   src/welcome/welcome.html
   src/welcome/welcome.js
@@ -149,5 +153,46 @@ case "$TARGET" in
     exit 1
     ;;
 esac
+
+# Verify each archive contains every file its manifest references
+# (content scripts, web-accessible resources, icons, popup, background),
+# then emit SHA256SUMS.txt for whatever was built.
+verify_archive() {
+  local archive="$1"
+  python3 - "$archive" <<'PY'
+import json, sys, zipfile
+archive = sys.argv[1]
+with zipfile.ZipFile(archive) as zf:
+    names = set(zf.namelist())
+    manifest = json.loads(zf.read("manifest.json"))
+refs = list(manifest.get("icons", {}).values())
+refs.append(manifest["action"]["default_popup"])
+bg = manifest.get("background", {})
+refs += bg.get("scripts", []) + ([bg["service_worker"]] if "service_worker" in bg else [])
+for cs in manifest.get("content_scripts", []):
+    refs += cs.get("js", []) + cs.get("css", [])
+for war in manifest.get("web_accessible_resources", []):
+    refs += war.get("resources", [])
+missing = [r for r in refs if r not in names]
+if missing:
+    sys.exit(f"{archive}: manifest references missing from package: {missing}")
+print(f"  verified {archive}: {len(names)} files, all {len(refs)} manifest refs present")
+PY
+}
+
+CHECKSUMS="${DIST_DIR}/SHA256SUMS.txt"
+: > "$CHECKSUMS"
+for archive in "${DIST_DIR}/claude-counter-${VERSION}-chrome.zip" "${DIST_DIR}/claude-counter-${VERSION}-firefox.xpi"; do
+  if [ -f "$archive" ]; then
+    verify_archive "$archive"
+    if command -v sha256sum &>/dev/null; then
+      (cd "$DIST_DIR" && sha256sum "$(basename "$archive")") >> "$CHECKSUMS"
+    else
+      (cd "$DIST_DIR" && shasum -a 256 "$(basename "$archive")") >> "$CHECKSUMS"
+    fi
+  fi
+done
+echo "  -> $CHECKSUMS"
+cat "$CHECKSUMS"
 
 echo "Done!"
