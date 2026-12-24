@@ -6,6 +6,18 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (less-is-more GUI)
+- Popup default view is now only session/weekly bars, reset, pace and
+  messages left. Everything else (forecasts, buckets, provenance,
+  history, attribution, context, heatmap, events) is behind a collapsed
+  **Details** disclosure; all settings behind collapsed **Settings**.
+  Welcome block, "(official)"/"(modelled)" footnotes and the
+  always-on freshness line removed from the default view (stale /
+  limit-refused still show). No feature removed.
+- In-page row: pace only (working-hours/peak heuristics move to popup
+  Details), per-model buckets only at >=80%, pre-send forecast only
+  when the draft won't fit, export button shortened to "↓ MD".
+
 ### Fixed (round 2 audit)
 - Token counter was dead: `computeConversationMetrics` threw a TDZ
   ReferenceError on every call. Fixed, with a smoke test and

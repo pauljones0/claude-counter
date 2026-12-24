@@ -91,3 +91,22 @@ select,input[type=number],input[type=text]{background:var(--card);color:var(--fg
 @media (forced-colors: active){.fill,.marker{forced-color-adjust:none;background:Highlight}.bar{border:1px solid CanvasText}button,select,input{border:1px solid ButtonText}}
 @media (prefers-contrast: more){:root{--muted:var(--fg);--border:var(--fg)}}
 #events-section{border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:var(--card)}
+
+/* Less is more: default view is bars/reset/pace/messages only. */
+main { gap: 10px; }
+#usage { display: grid; gap: 2px; }
+#messages-left { margin-top: 6px; }
+details { border-top: 1px solid var(--border); }
+details > summary {
+	cursor: pointer; padding: 8px 0 2px; font-size: 12px;
+	text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+	list-style: none; user-select: none;
+}
+details > summary::-webkit-details-marker { display: none; }
+details > summary::after { content: " +"; }
+details[open] > summary::after { content: " –"; }
+details > summary:hover { color: var(--fg); }
+.details-body { display: grid; gap: 10px; padding-top: 6px; }
+.details-body > section { border-top: 1px solid var(--border); padding-top: 8px; }
+#settings { border-top: none; padding-top: 6px; }
+#history { border-top: 1px solid var(--border); }

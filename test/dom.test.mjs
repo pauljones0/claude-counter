@@ -113,7 +113,8 @@ test('popup renders limits-shape usage (both windows + buckets + peak/working ro
 	assert.match(doc.byId.get('session-pct').textContent, /73\.4%/);
 	assert.match(doc.byId.get('weekly-pct').textContent, /41\.2%/);
 	assert.equal(doc.byId.get('empty').hidden, true);
-	assert.match(doc.byId.get('freshness').textContent, /via usage/);
+	assert.equal(doc.byId.get('freshness').hidden, true); // fresh = silent
+	assert.doesNotMatch(doc.byId.get('session-pct').textContent, /official/);
 	// Peak row renders (or is hidden only if model says so); working pace renders.
 	assert.equal(typeof doc.byId.get('peak-info').hidden, 'boolean');
 	assert.equal(doc.byId.get('working-pace').hidden, false);
@@ -183,4 +184,25 @@ test('tokens smoke: computeConversationMetrics runs (TDZ regression)', async () 
 	});
 	assert.ok(metrics && metrics.totalTokens > 0, 'metrics computed');
 	assert.ok(metrics.composition && Array.isArray(metrics.composition.parts));
+});
+
+test('popup default view is minimal: extras collapsed behind Details/Settings', () => {
+	// No welcome block, no open-by-default disclosures.
+	assert.doesNotMatch(popupHtml, /id="welcome"/);
+	assert.doesNotMatch(popupHtml, /<details[^>]*\bopen\b/);
+	const detailsAt = popupHtml.indexOf('<details id="details">');
+	const settingsAt = popupHtml.indexOf('<details id="settings-details">');
+	assert.ok(detailsAt > 0 && settingsAt > detailsAt);
+	// Default view (before Details) carries only bars/reset/pace/messages.
+	const head = popupHtml.slice(0, detailsAt);
+	for (const id of ['session-pct', 'weekly-pct', 'session-reset', 'weekly-reset',
+		'session-pace', 'weekly-pace', 'messages-left']) {
+		assert.ok(head.includes(`id="${id}"`), `${id} should be in default view`);
+	}
+	for (const id of ['pre-send', 'burn-split', 'daily-budget', 'reply-cost', 'peak-info',
+		'working-pace', 'provenance', 'buckets', 'forecast', 'waste', 'history',
+		'attribution-section', 'context', 'heatmap-section', 'settings']) {
+		assert.ok(!head.includes(`id="${id}"`), `${id} must be collapsed, not default`);
+		assert.ok(popupHtml.indexOf(`id="${id}"`) > detailsAt, `${id} still accessible`);
+	}
 });

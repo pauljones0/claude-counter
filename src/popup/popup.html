@@ -8,17 +8,13 @@
 <body>
 <main>
 	<header>
-		<img src="../../icons/icon48.png" alt="" width="24" height="24">
+		<img src="../../icons/icon48.png" alt="" width="20" height="20">
 		<h1>Claude Counter</h1>
-		<span id="version" class="muted"></span>
+		<span id="version" class="muted small"></span>
 	</header>
 
-	<section id="welcome" hidden aria-labelledby="welcome-title">
-		<h2 id="welcome-title" data-i18n="welcomeTitle">Welcome to Claude Counter</h2>
-		<p data-i18n="welcomeBody">Usage bars and pace live in the composer on claude.ai; this popup shows the same numbers anywhere. Everything is local: no tracking, no external servers.</p>
-		<button id="welcome-dismiss" type="button" data-i18n="welcomeDismiss">Got it</button>
-	</section>
-
+	<!-- Default view: bars, reset, pace, messages left. Everything else
+	     lives behind Details / Settings below. -->
 	<section id="usage" aria-live="polite">
 		<div id="session-block">
 		<div class="row"><span data-i18n="session">Session (5h)</span><strong id="session-pct">—</strong></div>
@@ -29,70 +25,10 @@
 		<div class="bar" role="progressbar" id="weekly-bar" aria-label="Weekly usage" aria-valuemin="0" aria-valuemax="100"><div id="weekly-fill" class="fill"></div><div id="weekly-marker" class="marker" hidden></div></div>
 		<div class="row muted small"><span id="weekly-reset"></span><span id="weekly-pace"></span></div>
 		<p id="messages-left" class="small" hidden></p>
-		<p id="pre-send" class="small" hidden></p>
-		<p id="burn-split" class="small muted" hidden></p>
-		<p id="daily-budget" class="small muted" hidden></p>
-		<p id="reply-cost" class="small muted" hidden></p>
-		<p id="peak-info" class="small muted" hidden></p>
-		<p id="working-pace" class="small muted" hidden></p>
-		<p id="provenance" class="small muted" hidden></p>
-		<div id="buckets" class="small" hidden></div>
-		<p id="forecast" class="small" hidden></p>
-		<p id="waste" class="small muted" hidden></p>
 		<p id="drain" class="small warn-text" hidden></p>
-		<p id="freshness" class="muted small"></p>
-		<p id="empty" class="muted" hidden>No usage yet. Open <a href="https://claude.ai" target="_blank" rel="noreferrer">claude.ai</a> and it will load here.</p>
+		<p id="freshness" class="muted small" hidden></p>
+		<p id="empty" class="muted" hidden>No usage yet. Open <a href="https://claude.ai" target="_blank" rel="noreferrer">claude.ai</a>.</p>
 		<p id="no-limits" class="muted" hidden></p>
-	</section>
-
-	<section id="events-section" hidden aria-labelledby="events-title">
-		<h2 id="events-title" data-i18n="events">Events</h2>
-		<div id="events" class="small" role="status"></div>
-	</section>
-
-	<section id="history" aria-labelledby="history-title">
-		<div class="row"><h2 id="history-title" data-i18n="history">History (local only)</h2><span id="history-delta" class="muted small"></span></div>
-		<svg id="sparkline" viewBox="0 0 272 48" role="img" aria-label="Usage history trend" preserveAspectRatio="none" hidden>
-			<polyline id="spark-weekly" fill="none" stroke-width="1.5"></polyline>
-			<polyline id="spark-session" fill="none" stroke-width="1.5"></polyline>
-		</svg>
-		<p id="history-empty" class="muted small">No history yet. Points are recorded locally while you use claude.ai.</p>
-		<div class="button-row">
-			<button id="export-csv" type="button" data-i18n="exportCsv">Export CSV</button>
-			<button id="export-json" type="button" data-i18n="exportJson">Export JSON</button>
-			<button id="clear-history" type="button">Clear</button>
-			<label class="import-label">Import JSON<input id="import-history" type="file" accept="application/json,.json" hidden></label>
-		</div>
-	</section>
-
-	<section id="profiles-section" hidden aria-labelledby="profiles-title">
-		<h2 id="profiles-title">Accounts (local profiles)</h2>
-		<div id="profiles" class="small"></div>
-	</section>
-
-	<section id="attribution-section" hidden aria-labelledby="attribution-title">
-		<h2 id="attribution-title">Attribution (local history, modelled)</h2>
-		<div id="attribution" class="small"></div>
-		<p id="attribution-summary" class="small"></p>
-		<p id="period-compare" class="small muted"></p>
-		<div class="button-row">
-			<button id="export-digest" type="button">Weekly digest (.md)</button>
-			<button id="export-snapshot" type="button">Export snapshot JSON</button>
-		</div>
-		<p class="muted small">Snapshot feeds the MCP/statusline companions in <code>companion/</code>.</p>
-	</section>
-
-	<section id="context" hidden aria-labelledby="context-title">
-		<h2 id="context-title">Context (this chat)</h2>
-		<div id="composition" class="stack" role="img" aria-label="Context composition"></div>
-		<p id="context-detail" class="small muted"></p>
-		<p id="advisor" class="small" hidden></p>
-	</section>
-
-	<section id="heatmap-section" hidden aria-labelledby="heatmap-title">
-		<h2 id="heatmap-title">When you burn weekly quota</h2>
-		<div id="heatmap" class="heatmap" role="img" aria-label="Usage heatmap by weekday and hour" aria-describedby="heatmap-summary"></div>
-		<p id="heatmap-summary" class="muted small">Rows Sun–Sat, columns hour of day. Local history only.</p>
 	</section>
 
 	<section id="sponsored" hidden>
@@ -101,8 +37,69 @@
 		<button id="sponsored-dismiss" type="button">Hide sponsored lines</button>
 	</section>
 
-	<section id="settings">
-		<h2 data-i18n="settings">Settings</h2>
+	<details id="details">
+		<summary>Details</summary>
+		<div class="details-body">
+		<p id="pre-send" class="small" hidden></p>
+		<p id="burn-split" class="small muted" hidden></p>
+		<p id="daily-budget" class="small muted" hidden></p>
+		<p id="reply-cost" class="small muted" hidden></p>
+		<p id="peak-info" class="small muted" hidden></p>
+		<p id="working-pace" class="small muted" hidden></p>
+		<div id="buckets" class="small" hidden></div>
+		<p id="forecast" class="small" hidden></p>
+		<p id="waste" class="small muted" hidden></p>
+		<p id="provenance" class="small muted" hidden></p>
+	<section id="events-section" hidden aria-labelledby="events-title">
+		<h2 id="events-title" data-i18n="events">Events</h2>
+		<div id="events" class="small" role="status"></div>
+	</section>
+	<section id="history" aria-labelledby="history-title">
+		<div class="row"><h2 id="history-title" data-i18n="history">History</h2><span id="history-delta" class="muted small"></span></div>
+		<svg id="sparkline" viewBox="0 0 272 48" role="img" aria-label="Usage history trend" preserveAspectRatio="none" hidden>
+			<polyline id="spark-weekly" fill="none" stroke-width="1.5"></polyline>
+			<polyline id="spark-session" fill="none" stroke-width="1.5"></polyline>
+		</svg>
+		<p id="history-empty" class="muted small">No history yet.</p>
+		<div class="button-row">
+			<button id="export-csv" type="button" data-i18n="exportCsv">Export CSV</button>
+			<button id="export-json" type="button" data-i18n="exportJson">Export JSON</button>
+			<button id="clear-history" type="button">Clear</button>
+			<label class="import-label">Import JSON<input id="import-history" type="file" accept="application/json,.json" hidden></label>
+		</div>
+	</section>
+	<section id="profiles-section" hidden aria-labelledby="profiles-title">
+		<h2 id="profiles-title">Accounts</h2>
+		<div id="profiles" class="small"></div>
+	</section>
+	<section id="attribution-section" hidden aria-labelledby="attribution-title">
+		<h2 id="attribution-title">Attribution</h2>
+		<div id="attribution" class="small"></div>
+		<p id="attribution-summary" class="small"></p>
+		<p id="period-compare" class="small muted"></p>
+		<div class="button-row">
+			<button id="export-digest" type="button">Weekly digest (.md)</button>
+			<button id="export-snapshot" type="button">Export snapshot JSON</button>
+		</div>
+	</section>
+	<section id="context" hidden aria-labelledby="context-title">
+		<h2 id="context-title">Context</h2>
+		<div id="composition" class="stack" role="img" aria-label="Context composition"></div>
+		<p id="context-detail" class="small muted"></p>
+		<p id="advisor" class="small" hidden></p>
+	</section>
+	<section id="heatmap-section" hidden aria-labelledby="heatmap-title">
+		<h2 id="heatmap-title">Heatmap</h2>
+		<div id="heatmap" class="heatmap" role="img" aria-label="Usage heatmap by weekday and hour" aria-describedby="heatmap-summary"></div>
+		<p id="heatmap-summary" class="muted small">Sun–Sat × hour.</p>
+	</section>
+		<p class="muted small"><a href="https://github.com/pauljones0/claude-counter" target="_blank" rel="noreferrer">Source</a> · <a href="../welcome/welcome.html" target="_blank" rel="noreferrer">Guide</a> · Local only.</p>
+		</div>
+	</details>
+
+	<details id="settings-details">
+		<summary data-i18n="settings">Settings</summary>
+		<section id="settings">
 		<label><input type="checkbox" data-setting="showTokens"> Token counter</label>
 		<label><input type="checkbox" data-setting="showCacheTimer"> Cache timer</label>
 		<label><input type="checkbox" data-setting="showUsageBars"> Usage bars on claude.ai</label>
@@ -174,13 +171,8 @@
 			<input id="alert-thresholds" type="text" placeholder="80, 95">
 		</label>
 		<button id="sponsored-reset" type="button" hidden>Show sponsored lines again</button>
-	</section>
-
-	<footer class="muted small">
-		<span data-i18n="localOnly">Local only. No tracking, no external servers.</span>
-		<a href="https://github.com/pauljones0/claude-counter" target="_blank" rel="noreferrer">Source</a>
-		· <a href="../welcome/welcome.html" target="_blank" rel="noreferrer">Guide</a>
-	</footer>
+		</section>
+	</details>
 </main>
 <script src="../shared/usage.js"></script>
 <script src="../shared/analytics.js"></script>

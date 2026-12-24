@@ -40,7 +40,7 @@
 		const pct = w && typeof w.utilization === 'number' ? w.utilization : null;
 		const shown = pct === null ? null : (shared.displayPct ? shared.displayPct(pct, settings) : pct);
 		$(`${prefix}-pct`).textContent = shown === null ? '—'
-			: `${Math.round(shown * 10) / 10}%${settings.usageDisplay === 'remaining' ? ' left' : ''} (official)`;
+			: `${Math.round(shown * 10) / 10}%${settings.usageDisplay === 'remaining' ? ' left' : ''}`;
 		const fill = $(`${prefix}-fill`);
 		fill.style.width = `${pct === null ? 0 : Math.max(0, Math.min(100, pct))}%`;
 		fill.classList.toggle('warn', pct !== null && pct >= 90);
@@ -96,8 +96,8 @@
 		el.hidden = left === null;
 		if (left !== null) {
 			el.textContent = left === 0
-				? 'Session limit reached.'
-				: `~${left} typical messages left this session${v2 && v2.thisChat !== v2.fresh ? ` (~${v2.thisChat} in this chat)` : ''} (from your local history).`;
+				? 'Session limit reached'
+				: `~${left} messages left${v2 && v2.thisChat !== v2.fresh ? ` (~${v2.thisChat} in this chat)` : ''}`;
 		}
 	}
 
@@ -215,7 +215,7 @@
 			? shared.workingPace(usage.seven_day, Date.now(), settings) : null;
 		const workEl = $('working-pace');
 		workEl.hidden = !work;
-		if (work) workEl.textContent = `Working-hours pace: ${work.label} (modelled)`;
+		if (work) workEl.textContent = `Working-hours pace: ${work.label}`;
 		const provEl = $('provenance');
 		const provRows = shared.provenanceRows ? shared.provenanceRows(usage, context) : [];
 		provEl.hidden = !provRows.length;
@@ -223,8 +223,8 @@
 		// Enterprise / API spend when a payload carried it
 		if (usage?.enterprise || usage?.apiSpend) {
 			const bits2 = [];
-			if (usage.enterprise) bits2.push(`Enterprise: ${shared.formatMoney(usage.enterprise.spent, usage.enterprise.currency)}${usage.enterprise.limit ? ` / ${shared.formatMoney(usage.enterprise.limit, usage.enterprise.currency)}` : ''} (official)`);
-			if (usage.apiSpend) bits2.push(`API spend: ${shared.formatMoney(usage.apiSpend.spent, usage.apiSpend.currency)}${usage.apiSpend.keys?.length ? ` · top keys: ${usage.apiSpend.keys.slice(0, 3).map((k) => k.name).join(', ')}` : ''} (official)`);
+			if (usage.enterprise) bits2.push(`Enterprise: ${shared.formatMoney(usage.enterprise.spent, usage.enterprise.currency)}${usage.enterprise.limit ? ` / ${shared.formatMoney(usage.enterprise.limit, usage.enterprise.currency)}` : ''}`);
+			if (usage.apiSpend) bits2.push(`API spend: ${shared.formatMoney(usage.apiSpend.spent, usage.apiSpend.currency)}${usage.apiSpend.keys?.length ? ` · top keys: ${usage.apiSpend.keys.slice(0, 3).map((k) => k.name).join(', ')}` : ''}`);
 			const extra = document.createElement('div');
 			extra.className = 'row';
 			extra.textContent = bits2.join(' · ');
@@ -256,7 +256,7 @@
 				return d;
 			}));
 			const summary = shared.attributionSummary ? shared.attributionSummary(attr.rows.map((r) => ({ label: r.key, points: r.points }))) : null;
-		$('attribution-summary').textContent = summary ? `${summary.text} (inferred from local history)` : '';
+		$('attribution-summary').textContent = summary ? summary.text : '';
 		const cmp = shared.periodComparison ? shared.periodComparison(history) : null;
 			$('period-compare').textContent = cmp ? cmp.windows
 				.filter((w) => w.current > 0 || w.hasPrevious)
@@ -290,7 +290,6 @@
 		$('session-block').hidden = !!(usage && !usage.five_hour && usage.seven_day);
 		renderWindow('session', usage?.five_hour, pace.five_hour);
 		renderWindow('weekly', usage?.seven_day, pace.seven_day);
-		$('welcome').hidden = settings.welcomeDismissed;
 		$('empty').hidden = !!usage || snapshot?.state === 'no-limits';
 		const noLimits = $('no-limits');
 		noLimits.hidden = snapshot?.state !== 'no-limits';
@@ -299,14 +298,15 @@
 		const freshness = $('freshness');
 		const staleInfo = shared.snapshotStaleInfo ? shared.snapshotStaleInfo(snapshot) : null;
 		if (snapshot?.state === 'limit-refused') {
-			freshness.textContent = `Limit refused${snapshot.resetsAtMs ? ` · resets in ${shared.formatDurationMs(snapshot.resetsAtMs - Date.now())}` : ''} · showing last good reading (${shared.formatAge(snapshot.updatedAt)})`;
+			freshness.hidden = false;
+			freshness.textContent = `Limit refused${snapshot.resetsAtMs ? ` · resets in ${shared.formatDurationMs(snapshot.resetsAtMs - Date.now())}` : ''}`;
 			freshness.classList.add('stale');
 		} else if (staleInfo) {
-			freshness.textContent = staleInfo.stale
-				? `Stale — ${staleInfo.label}. Open claude.ai to refresh.`
-				: `Updated ${shared.formatAge(snapshot.updatedAt)}${snapshot.source ? ` via ${snapshot.source}` : ''}`;
+			freshness.hidden = !staleInfo.stale;
+			freshness.textContent = staleInfo.stale ? `Stale — open claude.ai to refresh.` : '';
 			freshness.classList.toggle('stale', staleInfo.stale);
 		} else {
+			freshness.hidden = true;
 			freshness.textContent = '';
 		}
 
@@ -363,12 +363,6 @@
 		if (!demo) await ext.storage.local.set({ ccHistory: [], ccForecastLog: [], ccProfiles: profiles || {} });
 		render();
 	});
-	$('welcome-dismiss').addEventListener('click', async () => {
-		settings = { ...settings, welcomeDismissed: true };
-		await saveSettings();
-		render();
-	});
-
 	for (const input of document.querySelectorAll('[data-setting]')) {
 		input.addEventListener('change', async () => {
 			const key = input.dataset.setting;

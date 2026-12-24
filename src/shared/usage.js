@@ -681,7 +681,7 @@
 			session: 'Session (5h)',
 			weekly: 'Weekly (7d)',
 			settings: 'Settings',
-			history: 'History (local only)',
+			history: 'History',
 			exportCsv: 'Export CSV',
 			exportJson: 'Export JSON',
 			noUsage: 'No usage yet. Open claude.ai and it will load here.',

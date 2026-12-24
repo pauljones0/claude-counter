@@ -216,7 +216,8 @@
 			this.exportButton = document.createElement('button');
 			this.exportButton.type = 'button';
 			this.exportButton.className = 'cc-exportButton cc-hidden';
-			this.exportButton.textContent = 'Export MD';
+			this.exportButton.textContent = '↓ MD';
+				this.exportButton.title = 'Export conversation as Markdown';
 			this.exportButton.title = 'Download this conversation as Markdown (generated locally)';
 			this.exportButton.setAttribute('aria-label', 'Export conversation as Markdown');
 			this.exportButton.addEventListener('click', (e) => {
@@ -387,13 +388,13 @@
 
 			setupTooltip(
 				this.sessionGroup,
-				makeTooltip("5-hour session window.\nThe bar shows your usage.\nThe line marks where you are in the window."),
+				makeTooltip("Session (5h). Line = even pace."),
 				{ topOffset: 8 }
 			);
 
 			setupTooltip(
 				this.weeklyGroup,
-				makeTooltip("7-day usage window.\nThe bar shows your usage.\nThe line marks where you are in the window."),
+				makeTooltip("Weekly (7d). Line = even pace."),
 				{ topOffset: 8 }
 			);
 		}
@@ -464,16 +465,11 @@
 			const binding = CC.shared.bindingUsage(this.lastUsage);
 			const chosen = binding ? (pace[binding.key] || pace.seven_day || pace.five_hour) : null;
 			const text = chosen ? CC.shared.paceText(chosen) : '';
-			const bits = text ? [`pace: ${text}`] : [];
-			// Working-hours pace (weekends/off-hours excluded) and the
-			// Pacific peak heuristic, only when they say something.
-			const weeklyWindow = this.lastUsage?.seven_day;
-			const work = weeklyWindow && CC.shared.workingPace
-				? CC.shared.workingPace(weeklyWindow, Date.now(), this.settings || {}) : null;
-			if (work && work.status !== 'on') bits.push(work.label);
+			const bits = text ? [text] : [];
+			// Working-hours / peak heuristics live in popup Details;
+			// in-page they only ride along as the pace tooltip.
 			const peak = CC.shared.pacificPeakInfo
 				? CC.shared.pacificPeakInfo(Date.now(), this.settings || {}, this.lastUsage) : null;
-			if (peak && (peak.isPeak || peak.warnBeforePeak)) bits.push(peak.label);
 			this.paceSpan.textContent = bits.join(' · ');
 			this.paceSpan.title = peak?.deferAdvice || '';
 			this.paceSpan.classList.toggle('cc-hidden', !bits.length);
@@ -493,14 +489,13 @@
 		setPreSend(forecast) {
 			this.lastPreSend = forecast || null;
 			if (!this.preSendSpan) return;
-			const show = forecast && (!this.settings || this.settings.showPreSendForecast !== false);
-			this.preSendSpan.textContent = show ? forecast.label : '';
-			this.preSendSpan.title = show
-				? 'Pre-send forecast (estimated). Percentages above are official; this is modelled from your local history.'
-				: '';
-			this.preSendSpan.classList.toggle('cc-hidden', !show);
-			const warn = show && ((forecast.session && forecast.session.fits === false) ||
+			const warn = forecast && ((forecast.session && forecast.session.fits === false) ||
 				(forecast.weekly && forecast.weekly.fits === false));
+			// Silent unless the draft won't fit; full forecast in popup.
+			const show = warn && (!this.settings || this.settings.showPreSendForecast !== false);
+			this.preSendSpan.textContent = show ? forecast.label : '';
+			this.preSendSpan.title = show ? 'Pre-send forecast (estimated).' : '';
+			this.preSendSpan.classList.toggle('cc-hidden', !show);
 			this.preSendSpan.classList.toggle('cc-pace--over', !!warn);
 		}
 
@@ -747,13 +742,12 @@
 			// Per-model/extra buckets + credits/routines, only when present.
 			if (this.bucketSpan) {
 				const bits = [];
-				for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) { if (b && typeof b.pct === 'number') bits.push(`${b.label || b.key || 'Limit'} ${Math.round(b.pct)}%`); }
-				if (usage?.credits?.pct !== null && usage?.credits?.pct !== undefined) bits.push(`credits ${Math.round(usage.credits.pct)}%`);
-				else if (typeof usage?.credits?.balance === 'number') bits.push(`credits ${usage.credits.balance}`);
-				if (usage?.routines?.pct !== null && usage?.routines?.pct !== undefined) bits.push(`routines ${Math.round(usage.routines.pct)}%`);
-				if (usage?.enterprise?.pct !== null && usage?.enterprise?.pct !== undefined) bits.push(`enterprise ${Math.round(usage.enterprise.pct)}%`);
-				if (usage?.apiSpend?.pct !== null && usage?.apiSpend?.pct !== undefined) bits.push(`API ${Math.round(usage.apiSpend.pct)}%`);
-				if (usage?.plan) bits.push(String(usage.plan));
+				// Less is more: in-page only a bucket near its cap earns
+				// pixels; the full list lives in the popup's Details.
+				for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) { if (b && typeof b.pct === 'number' && b.pct >= 80) bits.push(`${b.label || b.key || 'Limit'} ${Math.round(b.pct)}%`); }
+				for (const [label, v] of [['credits', usage?.credits?.pct], ['routines', usage?.routines?.pct], ['enterprise', usage?.enterprise?.pct], ['API', usage?.apiSpend?.pct]]) {
+					if (typeof v === 'number' && v >= 80) bits.push(`${label} ${Math.round(v)}%`);
+				}
 				this.bucketSpan.textContent = bits.join(' · ');
 				this.bucketSpan.classList.toggle('cc-hidden', !bits.length);
 			}
