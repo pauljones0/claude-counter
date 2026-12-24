@@ -70,8 +70,6 @@
 		PROGRESS_FILL_LIGHT: '#c15f3c',
 		PROGRESS_OUTLINE_DARK: '#4d4a40',
 		PROGRESS_OUTLINE_LIGHT: '#e0dacb',
-		PROGRESS_MARKER_DARK: '#ffffff',
-		PROGRESS_MARKER_LIGHT: '#111111',
 		RED_WARNING: '#b3261e',
 		// Severity fills (state, not brand), matched to the popup.
 		SEV_OK_LIGHT: '#4c7a57', SEV_WATCH_LIGHT: '#b7791f', SEV_RISK_LIGHT: '#b3261e',

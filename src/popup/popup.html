@@ -13,25 +13,24 @@
 		<button id="refresh" type="button" aria-label="Refresh usage" title="Refresh usage (asks claude.ai for fresh numbers)"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.7 1.8v3h-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 	</header>
 
-	<!-- Default view, only this: title + refresh above, then per
-	     window % left (Low pill under 30% left), bar (fill = % left,
-	     even-pace tick labelled small under the first bar only),
-	     verdict + reset on one line; messages left in this session
-	     under Session; Updated footer; Details/Settings with a tiny
-	     preview. No recommendation or separate verdict row. -->
+	<!-- Default view, only this: messages-left hero, ONE verdict, then two quiet % left
+	     bars with resets under each.
+	     No pace tick, no low pill, no per-window verdicts: hero and
+	     the one verdict say it once. Freshness only when stale. -->
 	<section id="usage" aria-live="polite">
+		<div id="hero" hidden>
+			<p id="messages-left"><span id="messages-count"></span> <span id="messages-label"></span></p>
+			<p id="verdict" hidden><span id="verdict-text"></span></p>
+		</div>
 		<div id="session-block" class="metric">
-		<div class="metric-head"><span class="metric-label" data-i18n="session">Session</span><span class="low-label" id="session-low" hidden>Low</span><span class="metric-pct" id="session-pct">—</span></div>
-		<div class="bar" role="progressbar" id="session-bar" aria-label="Session, percent left" aria-valuemin="0" aria-valuemax="100"><div id="session-fill" class="fill"></div><div id="session-marker" class="marker" hidden></div></div>
-		<div class="tick-label-row" id="session-tick-row" hidden><span class="tick-label" id="session-tick-label">even pace</span></div>
-		<div class="metric-meta"><span class="verdict" id="session-verdict"></span><span id="session-reset"></span></div>
-		<p id="messages-left" hidden></p>
+		<div class="metric-head"><span class="metric-label" data-i18n="session">Session (5h)</span><span class="metric-pct" id="session-pct">—</span></div>
+		<div class="bar" role="progressbar" id="session-bar" aria-label="Session, percent left" aria-valuemin="0" aria-valuemax="100"><div id="session-fill" class="fill"></div></div>
+		<div class="metric-meta" id="session-meta"><span id="session-reset"></span></div>
 		</div>
 		<div id="weekly-block" class="metric">
-		<div class="metric-head"><span class="metric-label" data-i18n="weekly">Weekly</span><span class="low-label" id="weekly-low" hidden>Low</span><span class="metric-pct" id="weekly-pct">—</span></div>
-		<div class="bar" role="progressbar" id="weekly-bar" aria-label="Weekly, percent left" aria-valuemin="0" aria-valuemax="100"><div id="weekly-fill" class="fill"></div><div id="weekly-marker" class="marker" hidden></div></div>
-		<div class="tick-label-row" id="weekly-tick-row" hidden><span class="tick-label" id="weekly-tick-label">even pace</span></div>
-		<div class="metric-meta"><span class="verdict" id="weekly-verdict"></span><span id="weekly-reset"></span></div>
+		<div class="metric-head"><span class="metric-label" data-i18n="weekly">Weekly (7d)</span><span class="metric-pct" id="weekly-pct">—</span></div>
+		<div class="bar" role="progressbar" id="weekly-bar" aria-label="Weekly, percent left" aria-valuemin="0" aria-valuemax="100"><div id="weekly-fill" class="fill"></div></div>
+		<div class="metric-meta" id="weekly-meta"><span id="weekly-reset"></span></div>
 		</div>
 		<p id="empty" class="muted" hidden>No usage yet. Open <a href="https://claude.ai" target="_blank" rel="noreferrer">claude.ai</a>.</p>
 		<p id="no-limits" class="muted" hidden></p>
@@ -45,7 +44,7 @@
 	</section>
 
 	<details id="details">
-		<summary><span class="summary-title">Details</span><span class="summary-preview">history · forecasts</span></summary>
+		<summary><span class="summary-title">Details</span></summary>
 		<div class="details-body">
 		<p id="drain" class="small warn-text" hidden></p>
 		<p id="pre-send" class="small" hidden></p>
@@ -106,12 +105,12 @@
 	</details>
 
 	<details id="settings-details">
-		<summary><span class="summary-title" data-i18n="settings">Settings</span><span class="summary-preview">bars · badge · alerts</span></summary>
+		<summary><span class="summary-title" data-i18n="settings">Settings</span></summary>
 		<section id="settings">
 		<label><input type="checkbox" data-setting="showTokens"> Token counter</label>
 		<label><input type="checkbox" data-setting="showCacheTimer"> Cache timer</label>
 		<label><input type="checkbox" data-setting="showUsageBars"> Usage bars on claude.ai</label>
-		<label><input type="checkbox" data-setting="showPace"> Pace tick and messages left</label>
+		<label><input type="checkbox" data-setting="showPace"> Messages left and pace</label>
 		<label><input type="checkbox" data-setting="showExport"> Conversation export button</label>
 		<label><input type="checkbox" data-setting="showBadge"> Toolbar badge</label>
 		<label><input type="checkbox" data-setting="recordHistory"> Keep history on this device</label>

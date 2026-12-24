@@ -256,8 +256,8 @@ test('conversationToMarkdown exports current branch, omits thinking', () => {
 });
 
 test('i18n scaffold falls back to English then key', () => {
-	assert.equal(shared.t('session'), 'Session');
-	assert.equal(shared.t('session', 'fr'), 'Session');
-	assert.equal(shared.t('session', 'xx'), 'Session');
+	assert.equal(shared.t('session'), 'Session (5h)');
+	assert.equal(shared.t('session', 'fr'), 'Session (5h)');
+	assert.equal(shared.t('session', 'xx'), 'Session (5h)');
 	assert.equal(shared.t('nope'), 'nope');
 });

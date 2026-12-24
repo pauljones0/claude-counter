@@ -32,14 +32,11 @@
 		return shared.resetLabel ? shared.resetLabel(w) : '';
 	}
 
-	function renderWindow(prefix, w, pace, showTickLabel = false) {
+	function renderWindow(prefix, w) {
 		const pct = w && typeof w.utilization === 'number' ? w.utilization : null;
-		// One number, whole percent: % left (or % used if the user flipped
-		// the setting). The bar fill IS that number; the tick is even pace
-		// in the same direction, labelled small under the first bar only.
-		// The verdict rides in the reset line ("On pace · Resets …"), not
-		// as its own row; no recommendation, no runs-out-first. A Low
-		// pill appears under 30% left (red fill still only under 10%).
+		// Quiet supporting bar: % left (or % used if flipped) + reset.
+		// No tick, no Low pill, no per-window verdict — the hero and
+		// the one verdict above say it once.
 		const leadLeft = settings.usageDisplay !== 'used';
 		const pctEl = $(`${prefix}-pct`);
 		const shown = pct === null ? null : Math.max(0, Math.min(100, leadLeft ? 100 - pct : pct));
@@ -56,9 +53,6 @@
 		fill.style.width = `${shown === null ? 0 : Math.round(shown * 10) / 10}%`;
 		// One accent on both bars; red only under 10% left.
 		fill.className = `fill${pct !== null && 100 - pct < 10 ? ' low' : ''}`;
-		$(`${prefix}-low`).hidden = !(pct !== null && 100 - pct < 30);
-		const verdict = settings.showPace && shared.paceVerdictShort
-			? shared.paceVerdictShort(pace) : null;
 		const reset = resetText(w);
 		const bar = $(`${prefix}-bar`);
 		bar.setAttribute('aria-label', `${prefix === 'session' ? 'Session' : 'Weekly'}, percent ${leadLeft ? 'left' : 'used'}`);
@@ -66,29 +60,10 @@
 		else {
 			bar.setAttribute('aria-valuenow', String(Math.round(shown)));
 			bar.setAttribute('aria-valuetext',
-				`${prefix}: ${Math.round(shown)}% ${leadLeft ? 'left' : 'used'}${pct !== null && 100 - pct < 30 ? ', low' : ''}${verdict ? ', ' + verdict : ''}${reset ? ', ' + reset : ''}`);
+				`${prefix}: ${Math.round(shown)}% ${leadLeft ? 'left' : 'used'}${reset ? ', ' + reset : ''}`);
 		}
-		const verdictEl = $(`${prefix}-verdict`);
-		verdictEl.textContent = verdict && reset ? `${verdict} · ` : (verdict || '');
-		verdictEl.className = `verdict${verdict === 'Burning too fast' ? ' burning' : verdict === 'Limit reached' ? ' limit' : ''}`;
 		$(`${prefix}-reset`).textContent = reset;
-		const marker = $(`${prefix}-marker`);
-		const tickRow = $(`${prefix}-tick-row`);
-		if (settings.showPace && pace && pace.expectedPct !== null && pace.expectedPct !== undefined) {
-			const tick = Math.max(0, Math.min(100, leadLeft ? 100 - pace.expectedPct : pace.expectedPct));
-			marker.hidden = false;
-			marker.style.left = `${Math.round(tick * 10) / 10}%`;
-			// Teach the tick once: label under the first bar only,
-			// centred on the tick, clamped so it never clips an edge.
-			tickRow.hidden = !showTickLabel;
-			if (showTickLabel) {
-				$(`${prefix}-tick-label`).style.left =
-					`${Math.max(9, Math.min(91, Math.round(tick * 10) / 10))}%`;
-			}
-		} else {
-			marker.hidden = true;
-			tickRow.hidden = true;
-		}
+		$(`${prefix}-meta`).hidden = !reset;
 	}
 
 	function sparkPoints(series) {
@@ -119,17 +94,36 @@
 
 		const v2 = settings.showPace && shared.messagesLeftV2
 			? shared.messagesLeftV2(history, usage, { model: context?.model, contextTokens: context?.planningTokens }) : null;
-		const range = v2?.range || (settings.showPace && shared.estimateMessagesRange
+		let range = v2?.range || (settings.showPace && shared.estimateMessagesRange
 			? shared.estimateMessagesRange(history, usage) : null);
+		// Hero window is the session, or the week on no-session plans.
+		// A weekly limit already reached caps messages at zero too.
+		const weeklyPct = typeof usage?.seven_day?.utilization === 'number' ? usage.seven_day.utilization : null;
+		const heroWeekly = !usage?.five_hour || (weeklyPct !== null && weeklyPct >= 100);
+		if (heroWeekly && weeklyPct !== null && weeklyPct >= 100 && range) range = { low: 0, high: 0 };
+		const pace = shared.paceForecast ? shared.paceForecast(usage) : {};
+		const verdict = settings.showPace && shared.paceVerdictShort
+			? shared.paceVerdictShort(heroWeekly ? pace.seven_day : pace.five_hour) : null;
+		$('hero').hidden = !range && !verdict;
 		const el = $('messages-left');
 		el.hidden = !range;
 		if (range) {
-			// Name the window the estimate is for: this session, or
-			// this week when the account has no session limit.
-			const where = usage?.five_hour ? 'in this session' : 'this week';
-			el.textContent = range.high === 0
-				? 'Session limit reached'
-				: `About ${range.low === range.high ? range.high : `${range.low}–${range.high}`} message${range.high === 1 ? '' : 's'} left ${where}`;
+			// Range already says estimate; tilde only on a single number.
+			$('messages-count').textContent = range.high === 0 ? '0'
+				: range.low === range.high ? `~${range.high}` : `${range.low}–${range.high}`;
+			$('messages-label').textContent =
+				`message${range.high === 1 ? '' : 's'} left ${heroWeekly ? 'this week' : 'this session'}, at your usual length`;
+		}
+		// The one verdict, warning only: silence means it lasts
+		// until reset (a reassurance next to a low hero number
+		// read as a contradiction). Resets under their own bars.
+		const vEl = $('verdict');
+		vEl.hidden = !verdict || verdict === 'On pace';
+		if (!vEl.hidden) {
+			$('verdict-text').textContent = verdict === 'Burning too fast'
+				? 'May run out before reset' : verdict;
+			vEl.className = verdict === 'Burning too fast' ? 'burning'
+				: verdict === 'Limit reached' ? 'limit' : '';
 		}
 	}
 
@@ -325,9 +319,10 @@
 		} else if (snapshot?.state === 'no-limits') {
 			text = '';
 		} else if (staleInfo) {
+			// Fresh is silent; only staleness earns a line.
 			text = staleInfo.stale
 				? `Updated ${shared.formatAge(snapshot.updatedAt)} — open claude.ai to refresh`
-				: `Updated ${shared.formatAge(snapshot.updatedAt)}`;
+				: '';
 			stale = staleInfo.stale;
 		}
 		el.textContent = text;
@@ -341,11 +336,9 @@
 		const evts = demo?.events || (shared.detectEvents && snapshot?.previousUsage ? shared.detectEvents(snapshot.previousUsage, usage, Date.now(), { currAt: snapshot.updatedAt || null, prevAt: snapshot.previousUsageAt || null }) : []);
 		$('events-section').hidden = !evts.length;
 		if (evts.length) $('events').replaceChildren(...evts.map((e) => { const d = document.createElement('p'); d.textContent = e.text; if (e.severity === 'warn') d.className = 'warn-text'; return d; }));
-		const pace = shared.paceForecast(usage);
 		$('session-block').hidden = !!(usage && !usage.five_hour && usage.seven_day);
-		// Tick label under the first visible bar only.
-		renderWindow('session', usage?.five_hour, pace.five_hour, !$('session-block').hidden);
-		renderWindow('weekly', usage?.seven_day, pace.seven_day, $('session-block').hidden);
+		renderWindow('session', usage?.five_hour);
+		renderWindow('weekly', usage?.seven_day);
 		renderFreshness();
 		$('empty').hidden = !!usage || snapshot?.state === 'no-limits';
 		const noLimits = $('no-limits');

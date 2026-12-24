@@ -788,8 +788,8 @@
 	// --- i18n scaffold: add locales here; popup uses data-i18n keys. ---
 	const STRINGS = Object.freeze({
 		en: Object.freeze({
-			session: 'Session',
-			weekly: 'Weekly',
+			session: 'Session (5h)',
+			weekly: 'Weekly (7d)',
 			settings: 'Settings',
 			history: 'History',
 			exportCsv: 'Export CSV',
@@ -803,8 +803,8 @@
 			events: 'Events'
 		}),
 		de: Object.freeze({
-			session: "Sitzung",
-			weekly: "Wöchentlich",
+			session: "Sitzung (5h)",
+			weekly: "Wöchentlich (7d)",
 			settings: "Einstellungen",
 			history: "Verlauf (nur lokal)",
 			exportCsv: "CSV exportieren",
@@ -818,8 +818,8 @@
 			events: "Ereignisse"
 		}),
 		fr: Object.freeze({
-			session: "Session",
-			weekly: "Hebdomadaire",
+			session: "Session (5h)",
+			weekly: "Hebdomadaire (7d)",
 			settings: "Paramètres",
 			history: "Historique (local uniquement)",
 			exportCsv: "Exporter CSV",
@@ -833,8 +833,8 @@
 			events: "Événements"
 		}),
 		es: Object.freeze({
-			session: "Sesión",
-			weekly: "Semanal",
+			session: "Sesión (5h)",
+			weekly: "Semanal (7d)",
 			settings: "Ajustes",
 			history: "Historial (solo local)",
 			exportCsv: "Exportar CSV",
@@ -848,8 +848,8 @@
 			events: "Eventos"
 		}),
 		pt: Object.freeze({
-			session: "Sessão",
-			weekly: "Semanal",
+			session: "Sessão (5h)",
+			weekly: "Semanal (7d)",
 			settings: "Configurações",
 			history: "Histórico (apenas local)",
 			exportCsv: "Exportar CSV",

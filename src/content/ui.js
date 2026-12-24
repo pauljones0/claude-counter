@@ -121,8 +121,6 @@
 			this.weeklyBarFill = null;
 			this.sessionResetMs = null;
 			this.weeklyResetMs = null;
-			this.sessionMarker = null;
-			this.weeklyMarker = null;
 			this.sessionWindowStartMs = null;
 			this.weeklyWindowStartMs = null;
 			this.refreshingUsage = false;
@@ -154,7 +152,6 @@
 				isDark,
 				strokeColor: isDark ? CC.COLORS.PROGRESS_OUTLINE_DARK : CC.COLORS.PROGRESS_OUTLINE_LIGHT,
 				fillColor: isDark ? CC.COLORS.PROGRESS_FILL_DARK : CC.COLORS.PROGRESS_FILL_LIGHT,
-				markerColor: isDark ? CC.COLORS.PROGRESS_MARKER_DARK : CC.COLORS.PROGRESS_MARKER_LIGHT,
 				boldColor: isDark ? CC.COLORS.BOLD_DARK : CC.COLORS.BOLD_LIGHT,
 				sevOk: isDark ? CC.COLORS.SEV_OK_DARK : CC.COLORS.SEV_OK_LIGHT,
 				sevWatch: isDark ? CC.COLORS.SEV_WATCH_DARK : CC.COLORS.SEV_WATCH_LIGHT,
@@ -164,14 +161,13 @@
 
 		refreshProgressChrome() {
 			const chrome = this.getProgressChrome();
-			const { strokeColor, fillColor, markerColor } = chrome;
+			const { strokeColor, fillColor } = chrome;
 
 			const applyBarChrome = (bar, { fillWarn } = {}) => {
 				if (!bar) return;
 				bar.style.setProperty('--cc-stroke', strokeColor);
 				bar.style.setProperty('--cc-fill', fillColor);
 				bar.style.setProperty('--cc-fill-warn', fillWarn ?? fillColor);
-				bar.style.setProperty('--cc-marker', markerColor);
 				bar.style.setProperty('--cc-sev-ok', chrome.sevOk);
 				bar.style.setProperty('--cc-sev-watch', chrome.sevWatch);
 				bar.style.setProperty('--cc-sev-risk', chrome.sevRisk);
@@ -296,11 +292,7 @@
 			this.sessionBar.className = 'cc-bar cc-bar--usage';
 			this.sessionBarFill = document.createElement('div');
 			this.sessionBarFill.className = 'cc-bar__fill';
-			this.sessionMarker = document.createElement('div');
-			this.sessionMarker.className = 'cc-bar__marker cc-hidden';
-			this.sessionMarker.style.left = '0%';
 			this.sessionBar.appendChild(this.sessionBarFill);
-			this.sessionBar.appendChild(this.sessionMarker);
 
 			this.weeklyUsageSpan = document.createElement('span');
 			this.weeklyUsageSpan.className = 'cc-usageText';
@@ -309,11 +301,7 @@
 			this.weeklyBar.className = 'cc-bar cc-bar--usage';
 			this.weeklyBarFill = document.createElement('div');
 			this.weeklyBarFill.className = 'cc-bar__fill';
-			this.weeklyMarker = document.createElement('div');
-			this.weeklyMarker.className = 'cc-bar__marker cc-hidden';
-			this.weeklyMarker.style.left = '0%';
 			this.weeklyBar.appendChild(this.weeklyBarFill);
-			this.weeklyBar.appendChild(this.weeklyMarker);
 
 			this.sessionGroup = document.createElement('div');
 			this.sessionGroup.className = 'cc-usageGroup';
@@ -396,9 +384,9 @@
 				{ topOffset: 8 }
 			);
 
-			this.sessionTooltip = makeTooltip("Session · 5 hours. Bar shows % left; fill past the tick means on track.");
+			this.sessionTooltip = makeTooltip("Session · 5 hours. Bar shows % left.");
 			setupTooltip(this.sessionGroup, this.sessionTooltip, { topOffset: 8 });
-			this.weeklyTooltip = makeTooltip("Weekly · 7 days. Bar shows % left; fill past the tick means on track.");
+			this.weeklyTooltip = makeTooltip("Weekly · 7 days. Bar shows % left.");
 			setupTooltip(this.weeklyGroup, this.weeklyTooltip, { topOffset: 8 });
 		}
 
@@ -475,7 +463,7 @@
 			const peak = CC.shared.pacificPeakInfo
 				? CC.shared.pacificPeakInfo(Date.now(), this.settings || {}, this.lastUsage) : null;
 			this.paceSpan.textContent = bits.join(' · ');
-			this.paceSpan.title = [chosen ? CC.shared.paceText(chosen) : '', 'Fill past the tick means on track', peak?.deferAdvice || '']
+			this.paceSpan.title = [chosen ? CC.shared.paceText(chosen) : '', peak?.deferAdvice || '']
 				.filter(Boolean).join(' · ');
 			this.paceSpan.classList.toggle('cc-hidden', !bits.length);
 			const severity = chosen && CC.shared.severityFor ? CC.shared.severityFor(chosen.pct, chosen) : null;
@@ -706,8 +694,7 @@
 				span.textContent = `${label} ${plainPct(rawPct)}`;
 				span.classList.toggle('cc-binding', !!isBinding);
 				span.title = isBinding ? 'Runs out first' : '';
-				// Fill IS the headline number (% left by default), never
-				// its opposite; the tick uses the same direction.
+				// Fill IS the headline number (% left by default), never its opposite.
 				const shown = leadLeft ? 100 - rawPct : rawPct;
 				fill.style.width = `${Math.round(Math.max(0, Math.min(100, shown)) * 10) / 10}%`;
 				const severity = CC.shared?.severityFor ? CC.shared.severityFor(rawPct, pace) : null;
@@ -715,7 +702,7 @@
 				if (tip) {
 					tip.textContent = `${label} · ${Math.round(shown)}% ${leadLeft ? 'left' : 'used'}`
 						+ `${isBinding ? ' · runs out first' : ''}`
-						+ `${CC.shared?.resetLabel ? `\n${CC.shared.resetLabel(win)}` : ''}\nFill past the tick means on track.`;
+						+ `${CC.shared?.resetLabel ? `\n${CC.shared.resetLabel(win)}` : ''}`;
 				}
 			};
 
@@ -766,27 +753,10 @@
 				this.bucketSpan.textContent = bits.join(' · ');
 				this.bucketSpan.classList.toggle('cc-hidden', !bits.length);
 			}
-			this._updateMarkers();
 			this._renderPace();
 			this._renderStale();
 			this._renderSponsored();
 			if (this.floating?.isVisible()) this.floating.update(this._floatingText());
-		}
-
-		_updateMarkers() {
-			const now = Date.now();
-			const leadLeft = !this.settings || this.settings.usageDisplay !== 'used';
-			const place = (marker, startMs, resetMs) => {
-				if (!marker || !startMs || !resetMs) return;
-				const total = resetMs - startMs;
-				const elapsed = Math.max(0, Math.min(total, now - startMs));
-				const expectedUsed = total > 0 ? (elapsed / total) * 100 : 0;
-				const tick = leadLeft ? 100 - expectedUsed : expectedUsed;
-				marker.classList.remove('cc-hidden');
-				marker.style.left = `${Math.max(0, Math.min(100, tick))}%`;
-			};
-			place(this.sessionMarker, this.sessionWindowStartMs, this.sessionResetMs);
-			place(this.weeklyMarker, this.weeklyWindowStartMs, this.weeklyResetMs);
 		}
 
 		tick() {
@@ -806,7 +776,6 @@
 			}
 
 			// Time markers + pace verdict (reset lives in the tooltip).
-			this._updateMarkers();
 			this._renderPace();
 			this._renderStale();
 		}

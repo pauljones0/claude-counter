@@ -22,23 +22,19 @@ Approximate token count for your current conversation, with a mini progress bar 
 Live countdown showing how long your conversation stays cached. This matters because **cache reads are free on subscription plans** — if you send a message while cached (within 5 minutes of the last response), your entire conversation history costs zero credits. The timer tells you the optimal window to keep chatting.
 
 ### Usage Bars
-Session and weekly usage bars leading with one whole-percent
-**% left** number — the bar fill is that same number, never its
-opposite — plus when each limit resets and roughly how many
-messages are left in this session. The popup default view is only
-that: title, refresh, the two bars with verdict + reset on one line
-("On pace · Resets in 1h 04m (2:33 AM)"), "Updated just now",
-Details and Settings with a tiny preview of what is inside.
+The popup leads with roughly how many **messages are left** this
+session ("4–6 messages left this session"), a warning-only verdict ("May run out before reset";
+silence means it lasts), then quiet session
+and weekly **% left** bars — fill is that same number, never its
+opposite. Details and Settings are title-only rows; freshness is silent unless the numbers are stale.
 These are **more accurate than Claude's own /usage page** because
 they use the unrounded utilization fractions from Claude's live SSE
 stream rather than the rounded percentages.
 
-- One accent colour on both bars; a Low pill under 30% left, red
-  fill only under 10% left
-- A tick marks even pace (fill past it = using the limit slower
-  than the clock), labelled small under the first bar only; the
-  reset line says "On pace" or "Burning too fast", and the weekly
-  reset carries its time ("Resets Sun in 3d (3:29 AM)")
+- One accent colour on both bars; red fill only under 10% left.
+  No pace tick, no Low pill, no per-window verdicts — the hero
+  and the one verdict say it once; the weekly reset carries its
+  time ("Resets Sun in 3d (3:29 AM)")
 - Refresh button in the popup and composer row
 - Stale data is labelled with its age instead of silently showing old numbers
 
@@ -50,9 +46,10 @@ toggle the token counter, cache timer, usage bars, and badge, or opt in
 to notifications when you cross 80% / 95% of a limit.
 
 ### Pace Forecast, History, and Export
-- **Pace:** each bar's tick is even pace. "About 4–6 messages
-  left in this session" is a range from your own recorded usage
-  jumps, never from a server.
+- **Pace:** "4–6 messages left this session" is a range from
+  your own recorded usage jumps, never from a server; the one
+  warning-only verdict ("May run out before reset") compares
+  usage with the clock for the hero window.
 - **Local history:** usage points are recorded in your browser only
   (throttled, capped at 90 days), shown as a trend sparkline in the
   popup, and exportable as CSV/JSON. Clear or disable it in settings.

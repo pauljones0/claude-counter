@@ -6,6 +6,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (messages-left hero)
+- Popup default view is now a messages-left hero ("4–6 messages
+  left this session, at your usual length"), a warning-only
+  verdict ("May run out before reset"; silence means it lasts),
+  then two quiet % left bars with resets under each.
+  The even-pace tick, Low pill, per-window verdicts and the
+  duplicate session reset are gone (popup, welcome mock and the
+  in-page composer row); freshness is silent unless stale.
+  A weekly limit already reached caps the hero at 0 messages.
+
 ### Changed (UX round 6)
 - Compromise on the round 5 subtraction: the popup default view
   stays bars/resets/messages only, but the verdict is integrated
