@@ -320,7 +320,7 @@ test('popup: ~8 common settings visible, Forecast/Advanced nested collapsed', ()
 	assert.doesNotMatch(html, /binding-callout/);
 	assert.match(html, /legend-session">— Session</);
 	assert.match(html, /legend-weekly">— Weekly</);
-	assert.match(html, /github\.com\/pauljones0\/claude-counter\/issues\/new/);
+	assert.match(html, /mailto:claudecounter@pauljones0\.uk/);
 	assert.match(html, /id="alerts-label">Alerts at 80% \/ 95%</);
 	// Default view still collapsed: no open disclosures, nested included.
 	assert.doesNotMatch(html, /<details[^>]*\bopen\b/);
@@ -336,6 +336,7 @@ test('welcome: checklist steps are storage-aware, alerts opt-in noted', () => {
 		assert.ok(html.includes(`data-step="${step}"`), step);
 	}
 	assert.match(html, /Alerts are opt-in in Settings\./);
+	assert.match(html, /Optional alerts/);
 	assert.match(js, /ccSnapshot/);
 	assert.match(js, /ccSettings/);
 	assert.doesNotMatch(js, /storage\.local\.set/); // read-only

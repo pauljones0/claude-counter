@@ -4,14 +4,23 @@
 // itself when the extension can tell it is already done.
 (() => {
 	const shared = globalThis.ClaudeCounter?.shared;
-	const locale = shared?.resolveLocale
-		? shared.resolveLocale(navigator.language, null) : (navigator.language || 'en').slice(0, 2);
-	document.documentElement.lang = locale;
-	if (shared?.t) {
-		for (const el of document.querySelectorAll('[data-i18n]')) {
-			el.textContent = shared.t(el.dataset.i18n, locale);
+	const apply = (language) => {
+		const locale = shared?.resolveLocale
+			? shared.resolveLocale(navigator.language, language) : (navigator.language || 'en').slice(0, 2);
+		document.documentElement.lang = locale;
+		if (shared?.t) {
+			for (const el of document.querySelectorAll('[data-i18n]')) {
+				el.textContent = shared.t(el.dataset.i18n, locale);
+			}
 		}
-	}
+	};
+	apply(null);
+	globalThis.browser?.storage?.local?.get?.(['ccSettings'])
+		?.then?.((stored) => apply(stored?.ccSettings?.language || null))
+		?.catch?.(() => {});
+	globalThis.chrome?.storage?.local?.get?.(['ccSettings'])
+		?.then?.((stored) => apply(stored?.ccSettings?.language || null))
+		?.catch?.(() => {});
 })();
 
 (() => {

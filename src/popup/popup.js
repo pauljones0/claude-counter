@@ -76,7 +76,7 @@
 		const fill = $(`${prefix}-fill`);
 		// Width lands instantly (no CSS transition), so the fill
 		// always pixel-matches the label beside it.
-		fill.style.width = `${shown === null ? 0 : Math.round(shown * 10) / 10}%`;
+		fill.style.width = `${shown === null ? 0 : Math.round(shown)}%`;
 		// Severity colour, one rule: tightest bar accent, any bar
 		// under 10% left red (red wins), the rest charcoal.
 		fill.className = `fill${tightest ? ' binding' : ''}${pct !== null && 100 - pct < 10 ? ' low' : ''}`;

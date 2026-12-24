@@ -127,8 +127,8 @@ test('popup renders limits-shape usage (both windows + buckets + peak/working ro
 	assert.equal(doc.byId.get('weekly-used'), undefined);
 	// Bar fill IS the % left number. No tick, no Low pill, no
 	// per-window verdicts: hero + ONE verdict say it once.
-	assert.equal(doc.byId.get('session-fill').style.width, '26.6%');
-	assert.equal(doc.byId.get('weekly-fill').style.width, '58.8%');
+	assert.equal(doc.byId.get('session-fill').style.width, '27%');
+	assert.equal(doc.byId.get('weekly-fill').style.width, '59%');
 	assert.equal(doc.byId.get('session-bar').getAttribute('aria-valuenow'), '27');
 	assert.match(doc.byId.get('session-bar').getAttribute('aria-valuetext'),
 		/^Session: 27% left, Resets in 1h 04m/);
@@ -353,7 +353,7 @@ test('welcome: single column, steps + CTA near top, Example mock, badge visual',
 	// mock, privacy. CTA near the top, not after the mock.
 	const at = (needle) => welcome.indexOf(needle);
 	assert.ok(at('<h1>') < at('Pin it'));
-	assert.ok(at('Pin it') < at('Open claude.ai</h2>') && at('Read it') < at('>Open claude.ai</a>'));
+	assert.ok(at('Pin it') < at('Open claude.ai</h2>') && at('Optional alerts') < at('>Open claude.ai</a>'));
 	assert.ok(at('>Open claude.ai</a>') < at('example-label') && at('example-label') < at('mock-popup'));
 	assert.ok(at('mock-popup') < at('class="privacy"'));
 	assert.equal((welcome.match(/<li[ >]/g) || []).length, 3);
