@@ -179,6 +179,7 @@
 			if (this.usageLine) {
 				this.usageLine.style.setProperty('--cc-ok-text', chrome.isDark ? '#9cc7a6' : '#38603f');
 				this.usageLine.style.setProperty('--cc-risk-text', chrome.isDark ? '#f08a80' : '#b3261e');
+				this.usageLine.style.setProperty('--cc-watch-text', chrome.isDark ? '#e0a458' : '#8a5a00');
 			}
 
 			applyBarChrome(this.lengthBar, { fillWarn: fillColor });
@@ -395,9 +396,9 @@
 				{ topOffset: 8 }
 			);
 
-			this.sessionTooltip = makeTooltip("Session · 5h. Tick = even pace.");
+			this.sessionTooltip = makeTooltip("Session · 5 hours. Bar shows % left; fill past the tick means on track.");
 			setupTooltip(this.sessionGroup, this.sessionTooltip, { topOffset: 8 });
-			this.weeklyTooltip = makeTooltip("Weekly · 7d. Tick = even pace.");
+			this.weeklyTooltip = makeTooltip("Weekly · 7 days. Bar shows % left; fill past the tick means on track.");
 			setupTooltip(this.weeklyGroup, this.weeklyTooltip, { topOffset: 8 });
 		}
 
@@ -474,12 +475,13 @@
 			const peak = CC.shared.pacificPeakInfo
 				? CC.shared.pacificPeakInfo(Date.now(), this.settings || {}, this.lastUsage) : null;
 			this.paceSpan.textContent = bits.join(' · ');
-			this.paceSpan.title = [chosen ? CC.shared.paceText(chosen) : '', 'Tick = even pace', peak?.deferAdvice || '']
+			this.paceSpan.title = [chosen ? CC.shared.paceText(chosen) : '', 'Fill past the tick means on track', peak?.deferAdvice || '']
 				.filter(Boolean).join(' · ');
 			this.paceSpan.classList.toggle('cc-hidden', !bits.length);
-			this.paceSpan.classList.toggle('cc-pace--over', chosen?.status === 'over');
-			this.paceSpan.classList.toggle('cc-pace--under', chosen?.status === 'under');
-			this.paceSpan.classList.toggle('cc-pace--on', chosen?.status === 'on');
+			const severity = chosen && CC.shared.severityFor ? CC.shared.severityFor(chosen.pct, chosen) : null;
+			for (const state of ['ok', 'watch', 'risk', 'limit']) {
+				this.paceSpan.classList.toggle(`cc-pace--${state}`, severity === state);
+			}
 		}
 
 		_renderStale() {
@@ -487,7 +489,7 @@
 			const stale = this.lastUsage && CC.shared.isStale(this.usageUpdatedAtMs);
 			this.staleSpan.classList.toggle('cc-hidden', !stale);
 			if (stale) {
-				this.staleSpan.textContent = `stale \u00b7 updated ${CC.shared.formatAge(this.usageUpdatedAtMs)}`;
+				this.staleSpan.textContent = `old numbers \u00b7 updated ${CC.shared.formatAge(this.usageUpdatedAtMs)}`;
 			}
 		}
 
@@ -501,7 +503,7 @@
 			this.preSendSpan.textContent = show ? forecast.label : '';
 			this.preSendSpan.title = show ? 'Pre-send forecast (estimated).' : '';
 			this.preSendSpan.classList.toggle('cc-hidden', !show);
-			this.preSendSpan.classList.toggle('cc-pace--over', !!warn);
+			this.preSendSpan.classList.toggle('cc-pace--risk', !!warn);
 		}
 
 		attach() {
@@ -703,15 +705,17 @@
 				const rawPct = win.utilization;
 				span.textContent = `${label} ${plainPct(rawPct)}`;
 				span.classList.toggle('cc-binding', !!isBinding);
-				span.title = isBinding ? 'Binding limit' : '';
-				const width = Math.max(0, Math.min(100, rawPct));
-				fill.style.width = `${width}%`;
+				span.title = isBinding ? 'Runs out first' : '';
+				// Fill IS the headline number (% left by default), never
+				// its opposite; the tick uses the same direction.
+				const shown = leadLeft ? 100 - rawPct : rawPct;
+				fill.style.width = `${Math.round(Math.max(0, Math.min(100, shown)) * 10) / 10}%`;
 				const severity = CC.shared?.severityFor ? CC.shared.severityFor(rawPct, pace) : null;
 				fill.className = `cc-bar__fill${severity ? ` sev-${severity}` : ''}`;
 				if (tip) {
-					tip.textContent = `${label} · ${Math.round((100 - rawPct) * 10) / 10}% left · ${Math.round(rawPct * 10) / 10}% used`
-						+ `${isBinding ? ' · binding limit' : ''}`
-						+ `${CC.shared?.resetLabel ? `\n${CC.shared.resetLabel(win)}` : ''}\nTick = even pace.`;
+					tip.textContent = `${label} · ${Math.round(shown)}% ${leadLeft ? 'left' : 'used'}`
+						+ `${isBinding ? ' · runs out first' : ''}`
+						+ `${CC.shared?.resetLabel ? `\n${CC.shared.resetLabel(win)}` : ''}\nFill past the tick means on track.`;
 				}
 			};
 
@@ -771,28 +775,18 @@
 
 		_updateMarkers() {
 			const now = Date.now();
-
-			if (this.sessionMarker && this.sessionWindowStartMs && this.sessionResetMs) {
-				const total = this.sessionResetMs - this.sessionWindowStartMs;
-				const elapsed = Math.max(0, Math.min(total, now - this.sessionWindowStartMs));
-				const ratio = total > 0 ? elapsed / total : 0;
-				const pct = Math.max(0, Math.min(100, ratio * 100));
-				this.sessionMarker.classList.remove('cc-hidden');
-				this.sessionMarker.style.left = `${pct}%`;
-			} else if (this.sessionMarker) {
-				this.sessionMarker.classList.add('cc-hidden');
-			}
-
-			if (this.weeklyMarker && this.weeklyWindowStartMs && this.weeklyResetMs) {
-				const total = this.weeklyResetMs - this.weeklyWindowStartMs;
-				const elapsed = Math.max(0, Math.min(total, now - this.weeklyWindowStartMs));
-				const ratio = total > 0 ? elapsed / total : 0;
-				const pct = Math.max(0, Math.min(100, ratio * 100));
-				this.weeklyMarker.classList.remove('cc-hidden');
-				this.weeklyMarker.style.left = `${pct}%`;
-			} else if (this.weeklyMarker) {
-				this.weeklyMarker.classList.add('cc-hidden');
-			}
+			const leadLeft = !this.settings || this.settings.usageDisplay !== 'used';
+			const place = (marker, startMs, resetMs) => {
+				if (!marker || !startMs || !resetMs) return;
+				const total = resetMs - startMs;
+				const elapsed = Math.max(0, Math.min(total, now - startMs));
+				const expectedUsed = total > 0 ? (elapsed / total) * 100 : 0;
+				const tick = leadLeft ? 100 - expectedUsed : expectedUsed;
+				marker.classList.remove('cc-hidden');
+				marker.style.left = `${Math.max(0, Math.min(100, tick))}%`;
+			};
+			place(this.sessionMarker, this.sessionWindowStartMs, this.sessionResetMs);
+			place(this.weeklyMarker, this.weeklyWindowStartMs, this.weeklyResetMs);
 		}
 
 		tick() {

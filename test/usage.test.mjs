@@ -39,7 +39,7 @@ test('badge color encodes severity state', () => {
 	assert.equal(shared.badgeColor(null), '#6b7280');
 });
 
-test('severityFor + paceVerdict: plain states, shape plus words', () => {
+test('severityFor + paceVerdict: plain, quantified, one status system', () => {
 	assert.equal(shared.severityFor(41, { status: 'under' }), 'ok');
 	assert.equal(shared.severityFor(41, { status: 'over' }), 'watch');
 	assert.equal(shared.severityFor(73.4, { status: 'under' }), 'watch');
@@ -47,13 +47,33 @@ test('severityFor + paceVerdict: plain states, shape plus words', () => {
 	assert.equal(shared.severityFor(95, null), 'risk');
 	assert.equal(shared.severityFor(100, null), 'limit');
 	assert.equal(shared.severityFor(null, null), null);
-	const v = (status, pct = 50) => shared.paceVerdict({ status, pct, expectedPct: 50 });
-	assert.deepEqual(v('under'), { key: 'ahead', label: 'Ahead', shape: '●' });
-	assert.deepEqual(v('on'), { key: 'on-pace', label: 'On pace', shape: '◆' });
-	assert.deepEqual(v('over'), { key: 'at-risk', label: 'At risk', shape: '▲' });
-	assert.equal(v('over', 100).label, 'Limit reached');
+	const now = 1_700_000_000_000;
+	const v = (pace) => shared.paceVerdict({ pct: 50, expectedPct: 50, ...pace }, now);
+	// "Ahead" is gone: on track with spare time, or burning too fast
+	// with time until the limit. Both quantified, neither ambiguous.
+	assert.deepEqual(v({ status: 'under', timeOverMs: -16 * 60000 }),
+		{ key: 'on-track', label: 'On track · 16m to spare', shape: '●' });
+	assert.deepEqual(v({ status: 'on' }), { key: 'on-track', label: 'On track', shape: '●' });
+	assert.deepEqual(v({ status: 'over', etaToLimitMs: now + 40 * 60000 }),
+		{ key: 'burning', label: 'Burning too fast · runs out in ~40m', shape: '▲' });
+	assert.equal(v({ status: 'over', pct: 100 }).label, 'Limit reached');
 	assert.equal(shared.paceVerdict({ status: 'unknown', pct: 50, expectedPct: null }), null);
 	assert.equal(shared.paceVerdict(null), null);
+});
+
+test('recommendation: one plain line from the limit that runs out first', () => {
+	const now = 1_700_000_000_000;
+	const mk = (session, weekly, sResetH, wResetH) => ({
+		five_hour: { utilization: session, resets_at: new Date(now + sResetH * 3600000).toISOString(), window_hours: 5 },
+		seven_day: { utilization: weekly, resets_at: new Date(now + wResetH * 3600000).toISOString(), window_hours: 168 }
+	});
+	const rec = (u) => shared.recommendation(u, shared.paceForecast(u, now), now);
+	assert.equal(rec(mk(73.4, 41.2, 64 / 60, 74)),
+		"Keep going — you're on track, and session resets in 1h 04m.");
+	assert.match(rec(mk(90, 10, 4, 100)), /^Slow down or wait — session runs out in ~/);
+	assert.match(rec(mk(100, 10, 1, 100)), /^Wait for the reset/);
+	assert.match(rec(mk(88, 10, 0.2, 100)), /^Use it sparingly — 12% left/);
+	assert.equal(shared.recommendation(null, null), null);
 });
 
 test('resetLabel: absolute time plus precise relative', () => {
@@ -164,11 +184,11 @@ test('paceForWindow: over pace, projection, ETA, time-over', () => {
 		{ utilization: 20, resets_at: iso(now + 84 * H), window_hours: 168 }, now);
 	assert.equal(under.status, 'under');
 	assert.equal(under.willHitLimit, false);
-	assert.match(shared.paceText(under), /under pace/);
+	assert.match(shared.paceText(under, now), /On track — .* to spare/);
 	// No reset time -> unknown, no crash. At limit -> limit reached.
 	assert.equal(shared.paceForWindow({ utilization: 50, resets_at: null }, now).status, 'unknown');
 	assert.equal(shared.paceText(shared.paceForWindow(
-		{ utilization: 100, resets_at: iso(now + H), window_hours: 5 }, now)), 'limit reached');
+		{ utilization: 100, resets_at: iso(now + H), window_hours: 5 }, now), now), 'Limit reached');
 	assert.equal(shared.paceForWindow(null, now), null);
 });
 
@@ -206,6 +226,14 @@ test('estimateMessagesLeft uses median jump, refuses to guess', () => {
 	assert.equal(shared.estimateMessagesLeft(h.slice(0, 2), usage(40, 20)), null);
 	assert.equal(shared.estimateMessagesLeft(h, usage(100, 20)), 0);
 	assert.equal(shared.estimateMessagesLeft([], usage(40, 20)), null);
+	// Range, not a point: varied jumps widen it, thin history refuses.
+	const jumps = [2, 3, 4, 6, 3, 5, 2, 4, 3, 7, 3, 4, 2, 5, 3, 6, 4, 3, 5];
+	let acc = 0;
+	const varied = [{ t: t0, session: 0, weekly: 0 },
+		...jumps.map((j, i) => ({ t: t0 + (i + 1) * H, session: (acc += j), weekly: i }))];
+	assert.deepEqual(shared.estimateMessagesRange(varied, usage(73.4, 41.2)), { low: 4, high: 6 });
+	assert.equal(shared.estimateMessagesRange([], usage(40, 20)), null);
+	assert.deepEqual(shared.estimateMessagesRange(varied, usage(100, 20)), { low: 0, high: 0 });
 });
 
 test('conversationToMarkdown exports current branch, omits thinking', () => {
@@ -233,8 +261,8 @@ test('conversationToMarkdown exports current branch, omits thinking', () => {
 });
 
 test('i18n scaffold falls back to English then key', () => {
-	assert.equal(shared.t('session'), 'Session · 5h');
+	assert.equal(shared.t('session'), 'Session · 5 hours');
 	assert.equal(shared.t('session', 'fr'), 'Session (5 h)');
-	assert.equal(shared.t('session', 'xx'), 'Session · 5h');
+	assert.equal(shared.t('session', 'xx'), 'Session · 5 hours');
 	assert.equal(shared.t('nope'), 'nope');
 });

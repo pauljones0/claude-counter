@@ -30,7 +30,6 @@
 		weeklyDigest: true,
 		keepAccountProfiles: true,
 		usageDisplay: 'remaining', // remaining (% left leads) | used
-		paceLegendDismissed: false, // one-time tick legend, then tooltip only
 		effortLevel: 'auto', // auto | low | medium | high | max
 		peakStartHour: 9,
 		peakEndHour: 17,
@@ -122,13 +121,48 @@
 		return 'ok';
 	}
 
-	/** Plain pace verdict + shape (never colour alone). */
-	function paceVerdict(pace) {
+	/**
+	 * Plain verdict + shape (never colour alone), quantified in time:
+	 * "On track · 16m to spare" / "Burning too fast · runs out in ~40m".
+	 * "Ahead" said neither good nor bad; these say both, with the number
+	 * that matters (spare time, or time until the limit) up front.
+	 */
+	function paceVerdict(pace, nowMs = Date.now()) {
 		if (!pace || pace.status === 'unknown' || pace.expectedPct === null || pace.expectedPct === undefined) return null;
 		if (pace.pct >= 100) return { key: 'limit', label: 'Limit reached', shape: '▲' };
-		if (pace.status === 'over') return { key: 'at-risk', label: 'At risk', shape: '▲' };
-		if (pace.status === 'under') return { key: 'ahead', label: 'Ahead', shape: '●' };
-		return { key: 'on-pace', label: 'On pace', shape: '◆' };
+		if (pace.status === 'over') {
+			const eta = pace.etaToLimitMs ? formatDurationMs(Math.max(0, pace.etaToLimitMs - nowMs)) : '';
+			return { key: 'burning', label: eta ? `Burning too fast · runs out in ~${eta}` : 'Burning too fast', shape: '▲' };
+		}
+		if (pace.status === 'under') {
+			const spare = formatDurationMs(Math.abs(pace.timeOverMs || 0));
+			return { key: 'on-track', label: spare && spare !== '0s' ? `On track · ${spare} to spare` : 'On track', shape: '●' };
+		}
+		return { key: 'on-track', label: 'On track', shape: '●' };
+	}
+
+	/**
+	 * One plain recommendation from the limit that runs out first:
+	 * keep going / use sparingly / slow down / wait. The popup leads
+	 * with this; the bars below are the evidence for it.
+	 */
+	function recommendation(usage, pace, nowMs = Date.now()) {
+		const binding = bindingUsage(usage);
+		if (!binding) return null;
+		const name = binding.key === 'five_hour' ? 'session'
+			: binding.key === 'seven_day' ? 'weekly' : (binding.label || 'limit');
+		const left = Math.round(Math.max(0, 100 - binding.pct));
+		const p = pace?.[binding.key] || null;
+		const resetsIn = p?.remainingMs > 0 ? formatDurationPrecise(p.remainingMs) : '';
+		if (binding.pct >= 100) return `Wait for the reset — the ${name} limit is reached.`;
+		if (p?.willHitLimit && p.etaToLimitMs) {
+			return `Slow down or wait — ${name} runs out in ~${formatDurationMs(Math.max(0, p.etaToLimitMs - nowMs))} at this rate, before it resets.`;
+		}
+		if (left <= 15) return `Use it sparingly — ${left}% left${resetsIn ? `, resets in ${resetsIn}` : ''}.`;
+		if (p?.status === 'over') return `Ease off — you're burning ${name} faster than the clock.`;
+		return resetsIn
+			? `Keep going — you're on track, and ${name} resets in ${resetsIn}.`
+			: `Keep going — ${name} runs out first, with ${left}% left.`;
 	}
 
 	/** Toolbar badge text: % left ("27"), or "W5" when weekly binds.
@@ -441,17 +475,17 @@
 		};
 	}
 
-	function paceText(pace) {
+	function paceText(pace, nowMs = Date.now()) {
 		if (!pace || pace.status === 'unknown') return '';
-		if (pace.pct >= 100) return 'limit reached';
-		const over = formatDurationMs(Math.abs(pace.timeOverMs || 0));
+		if (pace.pct >= 100) return 'Limit reached';
+		const gap = formatDurationMs(Math.abs(pace.timeOverMs || 0));
 		if (pace.status === 'over') {
-			return pace.willHitLimit
-				? `${over} over pace · limit in ~${formatDurationMs(pace.etaToLimitMs - Date.now())} at this rate`
-				: `${over} over pace`;
+			return pace.willHitLimit && pace.etaToLimitMs
+				? `Burning too fast — runs out in ~${formatDurationMs(Math.max(0, pace.etaToLimitMs - nowMs))} at this rate, before the reset`
+				: `Burning too fast — ${gap} more used than the clock allows`;
 		}
-		if (pace.status === 'under') return `${over} under pace`;
-		return 'on pace';
+		if (pace.status === 'under') return `On track — ${gap} to spare against the clock`;
+		return 'On track with the clock';
 	}
 
 	// --- Local usage history (storage.local only, never leaves device) ---
@@ -671,6 +705,35 @@
 		return Math.max(0, Math.floor((100 - pct) / median));
 	}
 
+	/**
+	 * Messages-left as a range, not a point: high uses the median
+	 * message cost, low the 90th-percentile cost. A single "~8" claims
+	 * precision the jumps don't support. Null when history is too thin.
+	 */
+	function estimateMessagesRange(rawHistory, usage) {
+		const useWeekly = windowPct(usage?.five_hour) === null;
+		const pct = useWeekly ? windowPct(usage?.seven_day) : windowPct(usage?.five_hour);
+		if (pct === null) return null;
+		if (pct >= 100) return { low: 0, high: 0 };
+		const field = useWeekly ? 'weekly' : 'session';
+		const pts = normalizeHistory(rawHistory).filter((pt) => pt[field] !== null);
+		const jumps = [];
+		for (let i = 1; i < pts.length; i++) {
+			const jump = pts[i][field] - pts[i - 1][field];
+			if (jump > 0.05 && jump < 50 && pts[i].t - pts[i - 1].t < 6 * 3600 * 1000) jumps.push(jump);
+		}
+		if (jumps.length < 3) return null;
+		const sorted = [...jumps].sort((a, b) => a - b);
+		const median = sorted[Math.floor(sorted.length / 2)];
+		const p90 = sorted[Math.min(sorted.length - 1, Math.floor(0.9 * sorted.length))];
+		if (!median || median <= 0) return null;
+		const left = 100 - pct;
+		return {
+			low: Math.max(0, Math.floor(left / p90)),
+			high: Math.max(0, Math.floor(left / median))
+		};
+	}
+
 	// --- Conversation export (Markdown, generated locally) ---
 
 	function messageTextForExport(message) {
@@ -742,8 +805,8 @@
 	// --- i18n scaffold: add locales here; popup uses data-i18n keys. ---
 	const STRINGS = Object.freeze({
 		en: Object.freeze({
-			session: 'Session · 5h',
-			weekly: 'Weekly · 7d',
+			session: 'Session · 5 hours',
+			weekly: 'Weekly · 7 days',
 			settings: 'Settings',
 			history: 'History',
 			exportCsv: 'Export CSV',
@@ -847,6 +910,7 @@
 		bindingUsage,
 		severityFor,
 		paceVerdict,
+		recommendation,
 		badgeText,
 		badgeColor,
 		isStale,
@@ -872,6 +936,7 @@
 		historyToJson,
 		trendSummary,
 		estimateMessagesLeft,
+		estimateMessagesRange,
 		conversationTrunk,
 		conversationToMarkdown,
 		exportFilename,

@@ -36,7 +36,7 @@ async function refreshBadgeNow() {
 	// Stale readings grey out instead of looking live.
 	const stale = shared.snapshotStaleInfo ? shared.snapshotStaleInfo(stored.ccSnapshot)?.stale : false;
 	const title = binding
-		? `Claude Counter — ${binding.label || binding.key} ${Math.round(100 - binding.pct)}% left (${Math.round(binding.pct)}% used)${stale ? ` (stale, updated ${shared.formatAge(stored.ccSnapshot.updatedAt)})` : ''}`
+		? `Claude Counter — ${binding.label || binding.key} ${Math.round(100 - binding.pct)}% left, runs out first${stale ? ` (old numbers, updated ${shared.formatAge(stored.ccSnapshot.updatedAt)})` : ''}`
 		: 'Claude Counter';
 	const sig = `${text}|${title}|${stale ? 'stale' : 'fresh'}`;
 	if (sig === lastBadge) return;

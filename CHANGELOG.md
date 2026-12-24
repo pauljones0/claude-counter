@@ -6,6 +6,27 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (UX round 4)
+- Fixed the inverted bar: fill is now % left, matching the headline
+  number exactly (round 3 filled % used under a % left headline, so
+  the bar said the opposite of the number). The even-pace tick uses
+  the same direction — fill past the tick means on track — and its
+  label rides under the tick; the legend row is gone.
+- One whole-percent number per window; the redundant % used is gone.
+  "Binding" is now plain "Runs out first"; "Ahead / On pace / At
+  risk" is now quantified "On track · 16m to spare" / "Burning too
+  fast · runs out in ~40m".
+- A recommendation line leads the popup ("Keep going — you're on
+  track, and session resets in 1h 04m" / "Slow down or wait — …").
+  Messages left is a range ("About 4–6 messages"), not a point.
+- One status colour system (green/amber/red) drives bar fill,
+  verdict, badge and stale warning alike; freshness is demoted from
+  the header to a quiet footer line.
+- Welcome mock is larger and shows the exact popup numbers/status;
+  pinning is written as an instruction, not a fake button. Jargon
+  cut across popup, settings and welcome ("5 hours", "Breakdown",
+  "Whichever runs out first", …).
+
 ### Changed (UX round 3)
 - % left leads everywhere (popup, composer row, toolbar badge, floating
   pill); % used is secondary. Settings can flip the lead back to used.

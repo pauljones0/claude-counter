@@ -32,58 +32,63 @@
 		return shared.resetLabel ? shared.resetLabel(w) : '';
 	}
 
-	const fmtPct = (v) => `${Math.round(v * 10) / 10}%`;
-
 	function renderWindow(prefix, w, pace, isBinding) {
 		const pct = w && typeof w.utilization === 'number' ? w.utilization : null;
-		// Lead with % left (used secondary), unless the user flipped the
-		// setting. Both numbers always show; direction is never ambiguous.
+		// One number, whole percent: % left (or % used if the user flipped
+		// the setting). The bar fill IS that number and the tick is even
+		// pace in the same direction — fill past the tick means on track.
+		// (Round 3 filled the bar with % used under a % left headline:
+		// the bar said the opposite of the number. Never again.)
 		const leadLeft = settings.usageDisplay !== 'used';
 		const pctEl = $(`${prefix}-pct`);
-		const usedEl = $(`${prefix}-used`);
+		const shown = pct === null ? null : Math.max(0, Math.min(100, leadLeft ? 100 - pct : pct));
 		if (pct === null) {
 			pctEl.textContent = '—';
-			usedEl.textContent = '';
 		} else {
-			const left = Math.max(0, 100 - pct);
-			pctEl.textContent = fmtPct(leadLeft ? left : pct);
+			pctEl.textContent = `${Math.round(shown)}%`;
 			const unit = document.createElement('span');
 			unit.className = 'pct-unit';
 			unit.textContent = leadLeft ? ' left' : ' used';
 			pctEl.appendChild(unit);
-			usedEl.textContent = leadLeft ? `${fmtPct(pct)} used` : `${fmtPct(left)} left`;
 		}
 		$(`${prefix}-binding`).hidden = !isBinding || pct === null;
 		const fill = $(`${prefix}-fill`);
-		fill.style.width = `${pct === null ? 0 : Math.max(0, Math.min(100, pct))}%`;
-		// Bar colour encodes severity state, not which window it is.
+		fill.style.width = `${shown === null ? 0 : Math.round(shown * 10) / 10}%`;
+		// One status colour per window: fill and verdict share it.
 		const severity = shared.severityFor ? shared.severityFor(pct, pace) : null;
 		fill.className = `fill${severity ? ` sev-${severity}` : ''}`;
 		const bar = $(`${prefix}-bar`);
-		if (pct === null) bar.removeAttribute('aria-valuenow');
+		bar.setAttribute('aria-label', `${prefix === 'session' ? 'Session' : 'Weekly'}, percent ${leadLeft ? 'left' : 'used'}`);
+		if (pct === null) { bar.removeAttribute('aria-valuenow'); bar.removeAttribute('aria-valuetext'); }
 		else {
-			bar.setAttribute('aria-valuenow', String(Math.round(pct)));
+			bar.setAttribute('aria-valuenow', String(Math.round(shown)));
 			bar.setAttribute('aria-valuetext',
-				`${prefix}: ${fmtPct(Math.max(0, 100 - pct))} left, ${fmtPct(pct)} used${isBinding ? ', binding limit' : ''}${resetText(w) ? ', ' + resetText(w) : ''}`);
+				`${prefix}: ${Math.round(shown)}% ${leadLeft ? 'left' : 'used'}${isBinding ? ', runs out first' : ''}${resetText(w) ? ', ' + resetText(w) : ''}`);
 		}
 		$(`${prefix}-reset`).textContent = resetText(w);
 		const paceEl = $(`${prefix}-pace`);
 		const marker = $(`${prefix}-marker`);
+		const tickLabel = $(`${prefix}-tick-label`);
 		const verdict = settings.showPace && shared.paceVerdict ? shared.paceVerdict(pace) : null;
 		if (verdict) {
-			// Plain verdict + shape; the precise gap lives in the tooltip.
 			paceEl.textContent = `${verdict.shape} ${verdict.label}`;
-			paceEl.className = `verdict verdict-${verdict.key}`;
-			paceEl.title = `${shared.paceText(pace)} · tick = even pace`;
+			paceEl.className = `verdict${severity ? ` sev-${severity}` : ''}`;
+			paceEl.title = shared.paceText(pace);
 			paceEl.hidden = false;
+			const tick = Math.max(0, Math.min(100, leadLeft ? 100 - pace.expectedPct : pace.expectedPct));
 			marker.hidden = false;
-			marker.style.left = `${Math.max(0, Math.min(100, pace.expectedPct))}%`;
-			marker.title = 'Tick = even pace';
+			marker.style.left = `${Math.round(tick * 10) / 10}%`;
+			marker.title = 'Even pace: fill past this tick means on track';
+			// Label rides with the tick itself; no legend row. Clamped so
+			// it never spills out of the popup at the edges.
+			tickLabel.hidden = false;
+			tickLabel.style.left = `${Math.round(Math.max(11, Math.min(89, tick)) * 10) / 10}%`;
 		} else {
 			paceEl.textContent = '';
 			paceEl.className = 'verdict';
 			paceEl.hidden = true;
 			marker.hidden = true;
+			tickLabel.hidden = true;
 		}
 	}
 
@@ -115,13 +120,14 @@
 
 		const v2 = settings.showPace && shared.messagesLeftV2
 			? shared.messagesLeftV2(history, usage, { model: context?.model, contextTokens: context?.planningTokens }) : null;
-		const left = v2 ? v2.fresh : (settings.showPace ? shared.estimateMessagesLeft(history, usage) : null);
+		const range = v2?.range || (settings.showPace && shared.estimateMessagesRange
+			? shared.estimateMessagesRange(history, usage) : null);
 		const el = $('messages-left');
-		el.hidden = left === null;
-		if (left !== null) {
-			el.textContent = left === 0
+		el.hidden = !range;
+		if (range) {
+			el.textContent = range.high === 0
 				? 'Session limit reached'
-				: `~${left} messages left in this session${v2 && v2.thisChat !== v2.fresh ? ` · ~${v2.thisChat} in this chat` : ''}`;
+				: `About ${range.low === range.high ? range.high : `${range.low}–${range.high}`} messages left in this session${v2 && v2.thisChat !== v2.fresh ? ` · about ${v2.thisChat} in this chat` : ''}`;
 		}
 	}
 
@@ -131,7 +137,7 @@
 		const bits = [];
 		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
 			if (!b || typeof b.pct !== 'number') continue;
-			bits.push(`${b.label || b.key || 'Limit'} weekly: ${fmtPct(Math.max(0, 100 - b.pct))} left · ${fmtPct(b.pct)} used${b.resets_at ? ` · ${shared.resetLabel(b)}` : ''}`);
+			bits.push(`${b.label || b.key || 'Limit'} weekly: ${Math.round(Math.max(0, 100 - b.pct))}% left${b.resets_at ? ` · ${shared.resetLabel(b)}` : ''}`);
 		}
 		if (usage?.credits) {
 			const c = usage.credits;
@@ -171,7 +177,7 @@
 			&& Date.now() - (context.updatedAt || 0) < 24 * 3600000;
 		ctxEl.hidden = !contextFresh;
 		if (contextFresh) {
-			const colors = { history: 'var(--accent)', tools: 'var(--accent-soft)', files: 'var(--ok)', project: 'var(--warn)' };
+			const colors = { history: 'var(--accent)', tools: 'var(--accent-soft)', files: 'var(--muted)', project: 'var(--fg)' };
 			const stack = $('composition');
 			stack.replaceChildren(...context.composition.parts.map((part) => {
 				const d = document.createElement('div');
@@ -239,7 +245,7 @@
 			? shared.workingPace(usage.seven_day, Date.now(), settings) : null;
 		const workEl = $('working-pace');
 		workEl.hidden = !work;
-		if (work) workEl.textContent = `Working-hours pace: ${work.label}`;
+		if (work) workEl.textContent = `Weekly, counting working hours only: ${work.label}`;
 		const provEl = $('provenance');
 		const provRows = shared.provenanceRows ? shared.provenanceRows(usage, context) : [];
 		provEl.hidden = !provRows.length;
@@ -304,29 +310,29 @@
 		if (document.activeElement !== $('work-end')) $('work-end').value = settings.workEndHour;
 	}
 
-	// Header status is freshness, always: how old the numbers are is
-	// part of reading them. (Version lives in Details.)
-	function renderStatus() {
-		const el = $('status');
+	// Freshness is a quiet footer line, not header furniture: the
+	// header is title + refresh, the recommendation leads, and how
+	// old the numbers are sits under them. Only stale/refused earns
+	// the risk colour (same status system as the bars).
+	function renderFreshness() {
+		const el = $('freshness');
 		const staleInfo = shared.snapshotStaleInfo ? shared.snapshotStaleInfo(snapshot) : null;
-		let text;
+		let text = '';
 		let stale = false;
 		if (snapshot?.state === 'limit-refused') {
-			text = 'Limit reached';
+			text = `Limit reached${snapshot.resetsAtMs ? ` · resets in ${shared.formatDurationMs(snapshot.resetsAtMs - Date.now())}` : ''}`;
 			stale = true;
 		} else if (snapshot?.state === 'no-limits') {
-			text = 'No limits reported';
+			text = '';
 		} else if (staleInfo) {
-			text = `Updated ${shared.formatAge(snapshot.updatedAt)}`;
+			text = staleInfo.stale
+				? `Updated ${shared.formatAge(snapshot.updatedAt)} — open claude.ai to refresh`
+				: `Updated ${shared.formatAge(snapshot.updatedAt)}`;
 			stale = staleInfo.stale;
-		} else {
-			text = 'No data yet';
-			stale = true;
 		}
-		$('status-text').textContent = text;
+		el.textContent = text;
+		el.hidden = !text;
 		el.classList.toggle('stale', stale);
-		el.title = stale && snapshot?.updatedAt
-			? 'Open claude.ai to refresh' : 'Usage freshness';
 	}
 
 	function render() {
@@ -340,37 +346,22 @@
 		$('session-block').hidden = !!(usage && !usage.five_hour && usage.seven_day);
 		renderWindow('session', usage?.five_hour, pace.five_hour, binding?.key === 'five_hour');
 		renderWindow('weekly', usage?.seven_day, pace.seven_day, binding?.key === 'seven_day');
-		// A per-model bucket can bind instead of either headline window;
-		// name it rather than leaving the chip missing.
+		// A per-model bucket can run out before either headline window;
+		// name it in plain words rather than leaving it unmarked.
 		const bindingNote = $('binding-note');
 		const bucketBinds = binding && binding.key !== 'five_hour' && binding.key !== 'seven_day';
 		bindingNote.hidden = !bucketBinds;
 		if (bucketBinds) {
-			bindingNote.textContent = `Binding limit: ${binding.label || binding.key} · ${fmtPct(Math.max(0, 100 - binding.pct))} left (${fmtPct(binding.pct)} used)`;
+			bindingNote.textContent = `${binding.label || binding.key} runs out first · ${Math.round(Math.max(0, 100 - binding.pct))}% left`;
 		}
-		// Tick legend is a one-time hint: dismissible, then tooltip only.
-		$('pace-legend').hidden = settings.paceLegendDismissed
-			|| ($('session-marker').hidden && $('weekly-marker').hidden);
-		renderStatus();
+		const rec = usage && shared.recommendation ? shared.recommendation(usage, pace) : null;
+		$('recommendation').hidden = !rec;
+		$('recommendation').textContent = rec || '';
+		renderFreshness();
 		$('empty').hidden = !!usage || snapshot?.state === 'no-limits';
 		const noLimits = $('no-limits');
 		noLimits.hidden = snapshot?.state !== 'no-limits';
 		if (!noLimits.hidden) noLimits.textContent = shared.t('noLimits', locale);
-
-		const freshness = $('freshness');
-		const staleInfo = shared.snapshotStaleInfo ? shared.snapshotStaleInfo(snapshot) : null;
-		if (snapshot?.state === 'limit-refused') {
-			freshness.hidden = false;
-			freshness.textContent = `Limit refused${snapshot.resetsAtMs ? ` · resets in ${shared.formatDurationMs(snapshot.resetsAtMs - Date.now())}` : ''}`;
-			freshness.classList.add('stale');
-		} else if (staleInfo) {
-			freshness.hidden = !staleInfo.stale;
-			freshness.textContent = staleInfo.stale ? `Stale — open claude.ai to refresh.` : '';
-			freshness.classList.toggle('stale', staleInfo.stale);
-		} else {
-			freshness.hidden = true;
-			freshness.textContent = '';
-		}
 
 		renderHistory(usage);
 
@@ -452,12 +443,6 @@
 		render();
 	});
 
-	$('pace-legend-dismiss').addEventListener('click', async () => {
-		settings = { ...settings, paceLegendDismissed: true };
-		await saveSettings();
-		render();
-	});
-
 	// Refresh affordance: ask any open claude.ai tab (via a storage flag
 	// the content script watches — no new permission) to re-fetch usage.
 	// The spinner clears when a newer snapshot lands, or after a timeout
@@ -469,15 +454,15 @@
 		const btn = $('refresh');
 		btn.classList.remove('spinning');
 		btn.disabled = false;
-		if (hint) $('status-text').textContent = hint;
+		if (hint) { const el = $('freshness'); el.textContent = hint; el.hidden = false; }
 	}
 	$('refresh').addEventListener('click', async () => {
 		const btn = $('refresh');
 		if (btn.disabled) return;
 		btn.disabled = true;
 		btn.classList.add('spinning');
-		$('status-text').textContent = 'Refreshing…';
-		if (demo) { refreshTimer = setTimeout(() => { stopRefreshing(); renderStatus(); }, 600); return; }
+		{ const el = $('freshness'); el.textContent = 'Refreshing…'; el.hidden = false; }
+		if (demo) { refreshTimer = setTimeout(() => { stopRefreshing(); renderFreshness(); }, 600); return; }
 		await ext.storage.local.set({ ccRefreshRequest: Date.now() });
 		refreshTimer = setTimeout(() => stopRefreshing('Open claude.ai to refresh'), 5000);
 	});

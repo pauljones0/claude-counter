@@ -10,33 +10,32 @@
 	<header>
 		<img src="../../icons/icon48.png" alt="" width="20" height="20">
 		<h1>Claude Counter</h1>
-		<span id="status" class="status"><span class="status-dot" aria-hidden="true"></span><span id="status-text"></span></span>
 		<button id="refresh" type="button" aria-label="Refresh usage" title="Refresh usage (asks claude.ai for fresh numbers)"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.7 1.8v3h-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 	</header>
 
-	<!-- Default view: % left first (used secondary), plain pace verdict,
-	     absolute + relative reset, binding limit named. Rest is behind
-	     Details / Settings below. -->
+	<!-- Default view: recommendation first, then the evidence. Bar fill
+	     is % left, matching the headline number exactly; the tick is
+	     labelled in place (fill past the tick = on track). -->
+	<p id="recommendation" hidden></p>
 	<section id="usage" aria-live="polite">
 		<div id="session-block" class="metric">
-		<div class="metric-head"><span class="metric-label" data-i18n="session">Session · 5h</span><span id="session-binding" class="binding-chip" hidden>Binding</span><span id="session-pace" class="verdict" hidden></span></div>
-		<div class="metric-main"><span class="metric-pct" id="session-pct">—</span><span class="metric-used" id="session-used"></span></div>
-		<div class="bar" role="progressbar" id="session-bar" aria-label="Session usage" aria-valuemin="0" aria-valuemax="100"><div id="session-fill" class="fill"></div><div id="session-marker" class="marker" hidden></div></div>
+		<div class="metric-head"><span class="metric-label" data-i18n="session">Session · 5 hours</span><span id="session-binding" class="runs-out" hidden>Runs out first</span></div>
+		<div class="metric-main"><span class="metric-pct" id="session-pct">—</span><span id="session-pace" class="verdict" hidden></span></div>
+		<div class="bar-wrap"><div class="bar" role="progressbar" id="session-bar" aria-label="Session, percent left" aria-valuemin="0" aria-valuemax="100"><div id="session-fill" class="fill"></div><div id="session-marker" class="marker" hidden></div></div><span id="session-tick-label" class="tick-label" hidden>even pace</span></div>
 		<div class="metric-meta"><span id="session-reset"></span></div>
 		<p id="messages-left" hidden></p>
 		</div>
 		<div id="weekly-block" class="metric">
-		<div class="metric-head"><span class="metric-label" data-i18n="weekly">Weekly · 7d</span><span id="weekly-binding" class="binding-chip" hidden>Binding</span><span id="weekly-pace" class="verdict" hidden></span></div>
-		<div class="metric-main"><span class="metric-pct" id="weekly-pct">—</span><span class="metric-used" id="weekly-used"></span></div>
-		<div class="bar" role="progressbar" id="weekly-bar" aria-label="Weekly usage" aria-valuemin="0" aria-valuemax="100"><div id="weekly-fill" class="fill"></div><div id="weekly-marker" class="marker" hidden></div></div>
+		<div class="metric-head"><span class="metric-label" data-i18n="weekly">Weekly · 7 days</span><span id="weekly-binding" class="runs-out" hidden>Runs out first</span></div>
+		<div class="metric-main"><span class="metric-pct" id="weekly-pct">—</span><span id="weekly-pace" class="verdict" hidden></span></div>
+		<div class="bar-wrap"><div class="bar" role="progressbar" id="weekly-bar" aria-label="Weekly, percent left" aria-valuemin="0" aria-valuemax="100"><div id="weekly-fill" class="fill"></div><div id="weekly-marker" class="marker" hidden></div></div><span id="weekly-tick-label" class="tick-label" hidden>even pace</span></div>
 		<div class="metric-meta"><span id="weekly-reset"></span></div>
 		</div>
 		<p id="binding-note" class="small" hidden></p>
-		<p id="pace-legend" hidden><span class="legend-tick" aria-hidden="true"></span>Tick = even pace<button id="pace-legend-dismiss" type="button" aria-label="Dismiss tick legend" title="Dismiss">×</button></p>
 		<p id="drain" class="small warn-text" hidden></p>
-		<p id="freshness" class="muted small" hidden></p>
 		<p id="empty" class="muted" hidden>No usage yet. Open <a href="https://claude.ai" target="_blank" rel="noreferrer">claude.ai</a>.</p>
 		<p id="no-limits" class="muted" hidden></p>
+		<p id="freshness" class="muted small" hidden></p>
 	</section>
 
 	<section id="sponsored" hidden>
@@ -46,7 +45,7 @@
 	</section>
 
 	<details id="details">
-		<summary><span class="summary-text"><span class="summary-title">Details</span><span class="summary-sub">History, forecasts, exports</span></span></summary>
+		<summary><span class="summary-text"><span class="summary-title">Details</span><span class="summary-sub">History and exports</span></span></summary>
 		<div class="details-body">
 		<p id="pre-send" class="small" hidden></p>
 		<p id="burn-split" class="small muted" hidden></p>
@@ -81,13 +80,13 @@
 		<div id="profiles" class="small"></div>
 	</section>
 	<section id="attribution-section" hidden aria-labelledby="attribution-title">
-		<h2 id="attribution-title">Attribution</h2>
+		<h2 id="attribution-title">Breakdown</h2>
 		<div id="attribution" class="small"></div>
 		<p id="attribution-summary" class="small"></p>
 		<p id="period-compare" class="small muted"></p>
 		<div class="button-row">
-			<button id="export-digest" type="button">Weekly digest (.md)</button>
-			<button id="export-snapshot" type="button">Export snapshot JSON</button>
+			<button id="export-digest" type="button">Weekly summary (.md)</button>
+			<button id="export-snapshot" type="button">Export numbers (JSON)</button>
 		</div>
 	</section>
 	<section id="context" hidden aria-labelledby="context-title">
@@ -97,43 +96,43 @@
 		<p id="advisor" class="small" hidden></p>
 	</section>
 	<section id="heatmap-section" hidden aria-labelledby="heatmap-title">
-		<h2 id="heatmap-title">Heatmap</h2>
-		<div id="heatmap" class="heatmap" role="img" aria-label="Usage heatmap by weekday and hour" aria-describedby="heatmap-summary"></div>
-		<p id="heatmap-summary" class="muted small">Sun–Sat × hour.</p>
+		<h2 id="heatmap-title">When you use it</h2>
+		<div id="heatmap" class="heatmap" role="img" aria-label="Usage by weekday and hour" aria-describedby="heatmap-summary"></div>
+		<p id="heatmap-summary" class="muted small">Darker = more used that hour.</p>
 	</section>
 		<p class="muted small"><span id="version"></span><a href="https://github.com/pauljones0/claude-counter" target="_blank" rel="noreferrer">Source</a> · <a href="../welcome/welcome.html" target="_blank" rel="noreferrer">Guide</a> · Local only.</p>
 		</div>
 	</details>
 
 	<details id="settings-details">
-		<summary><span class="summary-text"><span class="summary-title" data-i18n="settings">Settings</span><span class="summary-sub">Bars, alerts, badge, display</span></span></summary>
+		<summary><span class="summary-text"><span class="summary-title" data-i18n="settings">Settings</span><span class="summary-sub">Bars, alerts and display</span></span></summary>
 		<section id="settings">
 		<label><input type="checkbox" data-setting="showTokens"> Token counter</label>
 		<label><input type="checkbox" data-setting="showCacheTimer"> Cache timer</label>
 		<label><input type="checkbox" data-setting="showUsageBars"> Usage bars on claude.ai</label>
-		<label><input type="checkbox" data-setting="showPace"> Pace forecast</label>
+		<label><input type="checkbox" data-setting="showPace"> On-track warnings and messages left</label>
 		<label><input type="checkbox" data-setting="showExport"> Conversation export button</label>
 		<label><input type="checkbox" data-setting="showBadge"> Toolbar badge</label>
-		<label><input type="checkbox" data-setting="recordHistory"> Record local history</label>
+		<label><input type="checkbox" data-setting="recordHistory"> Keep history on this device</label>
 		<label><input type="checkbox" data-setting="alerts"> Alerts at 80% / 95%</label>
-		<label><input type="checkbox" data-setting="showSponsored"> Sponsored line at limit</label>
-		<label><input type="checkbox" data-setting="showAdvisor"> Advisor tips</label>
-		<label><input type="checkbox" data-setting="showHeatmap"> Usage heatmap</label>
+		<label><input type="checkbox" data-setting="showSponsored"> Sponsored line when at the limit</label>
+		<label><input type="checkbox" data-setting="showAdvisor"> Saving tips</label>
+		<label><input type="checkbox" data-setting="showHeatmap"> When-you-use-it chart</label>
 		<label><input type="checkbox" data-setting="resetAlerts"> Alert when a limit resets</label>
-		<label><input type="checkbox" data-setting="showPreSendForecast"> Pre-send forecast in composer</label>
-		<label><input type="checkbox" data-setting="showAttribution"> Attribution + weekly digest</label>
-		<label><input type="checkbox" data-setting="weeklyDigest"> Monday digest notification</label>
-		<label><input type="checkbox" data-setting="keepAccountProfiles"> Keep per-account profiles</label>
-		<label><input type="checkbox" data-setting="showPeak"> Peak-hours heuristic</label>
-		<label><input type="checkbox" data-setting="queueReminder"> Remind me at limit reset (local, never auto-sends)</label>
-		<label><input type="checkbox" data-setting="workWeekends"> Count weekends in working-hours pace</label>
+		<label><input type="checkbox" data-setting="showPreSendForecast"> Warn before a costly message</label>
+		<label><input type="checkbox" data-setting="showAttribution"> Breakdown by model + weekly summary</label>
+		<label><input type="checkbox" data-setting="weeklyDigest"> Monday summary notification</label>
+		<label><input type="checkbox" data-setting="keepAccountProfiles"> Keep each account separate</label>
+		<label><input type="checkbox" data-setting="showPeak"> Busy-hours estimate</label>
+		<label><input type="checkbox" data-setting="queueReminder"> Remind me when a limit resets</label>
+		<label><input type="checkbox" data-setting="workWeekends"> Count weekends as working time</label>
 		<label class="block-label">Percentages lead with
 			<select id="usage-display">
 				<option value="remaining">% left</option>
 				<option value="used">% used</option>
 			</select>
 		</label>
-		<label class="block-label">Thinking effort (forecast weight)
+		<label class="block-label">Thinking effort
 			<select id="effort-level">
 				<option value="auto">Auto</option>
 				<option value="low">Low</option>
@@ -142,19 +141,19 @@
 				<option value="max">Max</option>
 			</select>
 		</label>
-		<label class="block-label">Peak model
+		<label class="block-label">Busy hours
 			<select id="peak-mode">
-				<option value="pacific">Weekday 5–11 Pacific (heuristic)</option>
+				<option value="pacific">Weekdays 5–11 Pacific time</option>
 				<option value="local">Weekday, local hours below</option>
 				<option value="off">Off</option>
 			</select>
 		</label>
-		<label class="block-label">Peak window hours (override; 9–17 = legacy default, Pacific uses 5–11)
+		<label class="block-label">Busy-hours window (start, end, extra cost ×)
 			<span class="price-row"><input id="peak-start" type="number" min="0" max="24" step="1" aria-label="Peak start hour">
 			<input id="peak-end" type="number" min="0" max="24" step="1" aria-label="Peak end hour">
 			<input id="peak-multiplier" type="number" min="1" max="3" step="0.05" aria-label="Peak multiplier"></span>
 		</label>
-		<label class="block-label">Working hours (pace excludes weekends/off-hours)
+		<label class="block-label">Working hours (for the weekly check)
 			<span class="price-row"><input id="work-start" type="number" min="0" max="24" step="1" aria-label="Work start hour">
 			<input id="work-end" type="number" min="0" max="24" step="1" aria-label="Work end hour"></span>
 		</label>
@@ -165,17 +164,17 @@
 		</label>
 		<label class="block-label">Badge shows
 			<select id="badge-mode">
-				<option value="binding">Binding cap</option>
+				<option value="binding">Whichever runs out first</option>
 				<option value="session">Session</option>
 				<option value="weekly">Weekly</option>
 				<option value="rotating">Rotating</option>
 			</select>
 		</label>
-		<label class="block-label">Plan price / month (waste math)
+		<label class="block-label">Plan price per month
 			<span class="price-row"><input id="plan-price" type="number" min="0" step="0.01" placeholder="e.g. 100">
 			<input id="plan-currency" type="text" maxlength="3" size="4" aria-label="Currency code"></span>
 		</label>
-		<label class="block-label">Alert thresholds % (comma separated)
+		<label class="block-label">Alert me at % used (comma separated)
 			<input id="alert-thresholds" type="text" placeholder="80, 95">
 		</label>
 		<button id="sponsored-reset" type="button" hidden>Show sponsored lines again</button>

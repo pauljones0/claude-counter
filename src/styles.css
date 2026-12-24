@@ -152,9 +152,9 @@
 	cursor: pointer; font: inherit; padding: 0 2px;
 }
 
-.cc-pace--over { color: var(--cc-risk-text, #b3261e); font-weight: 650; }
-.cc-pace--under { color: var(--cc-ok-text, #38603f); font-weight: 600; }
-.cc-pace--on { font-weight: 600; }
+.cc-pace--ok { color: var(--cc-ok-text, #38603f); font-weight: 600; }
+.cc-pace--watch { color: var(--cc-watch-text, #8a5a00); font-weight: 650; }
+.cc-pace--risk, .cc-pace--limit { color: var(--cc-risk-text, #b3261e); font-weight: 650; }
 .cc-exportButton { font: inherit; cursor: pointer; background: transparent; border: 0; border-radius: 999px; padding: 1px 7px; opacity: .55; }
 .cc-exportButton:hover, .cc-exportButton:focus-visible { opacity: 1; }
 .cc-presend { font-style: italic; }

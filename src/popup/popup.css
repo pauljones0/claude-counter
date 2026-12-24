@@ -15,13 +15,12 @@
 	--accent: #c15f3c;
 	--accent-soft: #c96a4a;
 	--accent-text: #a34a2c;
-	--warn: #b3261e;
-	--ok: #38603f;
-	--watch: #8a5a00;
-	/* Severity fills: state, not brand. */
-	--sev-ok: #4c7a57;
-	--sev-watch: #b7791f;
-	--sev-risk: #b3261e;
+	/* One status system everywhere (bar fill, verdict, freshness,
+	   badge): green on track, amber watch, red risk. Fill + AA text
+	   twin per state; clay below is brand/links only, never status. */
+	--status-ok: #4c7a57; --status-ok-text: #38603f;
+	--status-watch: #b7791f; --status-watch-text: #8a5a00;
+	--status-risk: #b3261e; --status-risk-text: #b3261e;
 	--line: #ddd7c8;
 	--focus: #a34a2c;
 }
@@ -37,12 +36,9 @@
 		--accent: #d97757;
 		--accent-soft: #e08a6d;
 		--accent-text: #e08a6d;
-		--warn: #f08a80;
-		--ok: #9cc7a6;
-		--watch: #e0a458;
-		--sev-ok: #8fbc9a;
-		--sev-watch: #e0a458;
-		--sev-risk: #f08a80;
+		--status-ok: #8fbc9a; --status-ok-text: #9cc7a6;
+		--status-watch: #e0a458; --status-watch-text: #e0a458;
+		--status-risk: #f08a80; --status-risk-text: #f08a80;
 		--line: #45423a;
 		--focus: #e08a6d;
 	}
@@ -51,8 +47,9 @@
 	--bg: #1e1d1a; --surface: #262521; --fg: #f3f0e8; --muted: #c9c4b6;
 	--faint: #b3ad9e; --track: #4d4a40; --accent: #d97757; --accent-soft: #e08a6d;
 	--accent-text: #e08a6d;
-	--warn: #f08a80; --ok: #9cc7a6; --watch: #e0a458;
-	--sev-ok: #8fbc9a; --sev-watch: #e0a458; --sev-risk: #f08a80;
+	--status-ok: #8fbc9a; --status-ok-text: #9cc7a6;
+	--status-watch: #e0a458; --status-watch-text: #e0a458;
+	--status-risk: #f08a80; --status-risk-text: #f08a80;
 	--line: #45423a; --focus: #e08a6d;
 }
 * { box-sizing: border-box; }
@@ -68,18 +65,11 @@ body {
 /* Height is content height: no min-height, nothing to crop around. */
 main { padding: 16px 18px 8px; display: grid; gap: 0; }
 
-/* Header: quiet wordmark + freshness status, not a title bar. */
-header { display: flex; align-items: center; gap: 7px; margin-bottom: 14px; }
+/* Header: quiet wordmark + refresh. Freshness is demoted to a
+   footer line under the numbers; it never competes with them. */
+header { display: flex; align-items: center; gap: 7px; margin-bottom: 12px; }
 header img { width: 18px; height: 18px; border-radius: 5px; }
 h1 { font-size: 13px; font-weight: 600; letter-spacing: .01em; margin: 0; flex: 1; }
-.status {
-	display: inline-flex; align-items: center; gap: 5px;
-	font-size: 12px; font-weight: 550; color: var(--muted);
-	font-variant-numeric: tabular-nums; white-space: nowrap;
-}
-.status-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--ok); flex: none; }
-.status.stale { color: var(--warn); }
-.status.stale .status-dot { background: var(--warn); }
 /* Refresh: a real button, not a hint. Spins while a tab re-fetches. */
 #refresh {
 	display: grid; place-content: center; width: 26px; height: 26px; flex: none;
@@ -90,88 +80,78 @@ h1 { font-size: 13px; font-weight: 600; letter-spacing: .01em; margin: 0; flex: 
 #refresh.spinning svg { animation: cc-spin .8s linear infinite; }
 @keyframes cc-spin { to { transform: rotate(360deg); } }
 
-/* Metrics: the whole default view. */
-#usage { display: grid; gap: 16px; }
-.metric { display: grid; gap: 5px; }
-.metric-head { display: flex; align-items: center; gap: 7px; }
-.metric-head .verdict { margin-left: auto; }
-/* Which limit binds first, named on the window itself. */
-.binding-chip {
-	font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
-	color: var(--accent-text); border: 1px solid currentColor; border-radius: 999px;
-	padding: 1px 7px; line-height: 1.5;
+/* Recommendation leads: the answer, then the evidence below. */
+#recommendation {
+	margin: 0 0 16px; font-size: 15px; font-weight: 620; line-height: 1.4;
+	letter-spacing: -.01em; color: var(--fg);
 }
-/* Plain pace verdict: shape + words, colour as reinforcement only. */
-.verdict { font-size: 12.5px; font-weight: 650; white-space: nowrap; cursor: help; }
-.verdict-ahead { color: var(--ok); }
-.verdict-on-pace { color: var(--muted); }
-.verdict-at-risk, .verdict-limit { color: var(--warn); }
-.metric-main { display: flex; align-items: baseline; gap: 9px; }
-.metric-used { font-size: 12.5px; font-weight: 550; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* Metrics: the evidence under the recommendation. */
+#usage { display: grid; gap: 18px; }
+.metric { display: grid; gap: 5px; }
+.metric-head { display: flex; align-items: baseline; gap: 8px; }
 .metric-label {
 	font-size: 11px; font-weight: 600; letter-spacing: .09em;
 	text-transform: uppercase; color: var(--muted);
 }
+/* Which limit runs out first, in plain words — no chip, no jargon,
+   no status colour (the bar + verdict carry status). */
+.runs-out { margin-left: auto; font-size: 12px; font-weight: 650; color: var(--fg); white-space: nowrap; }
+.metric-main { display: flex; align-items: baseline; gap: 10px; }
 .metric-pct {
-	font-size: 22px; font-weight: 650; line-height: 1.1;
+	font-size: 26px; font-weight: 650; line-height: 1.1;
 	letter-spacing: -.02em; font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
-/* "used" / "left" direction, subordinate to the number. */
-.pct-unit { font-size: 12.5px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
+/* "left" direction, subordinate to the whole-percent number. */
+.pct-unit { font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
+/* Plain verdict beside the number, coloured by the same status
+   state as the bar fill under it (one system, never two). */
+.verdict { margin-left: auto; font-size: 12.5px; font-weight: 650; white-space: nowrap; text-align: right; cursor: help; }
+.verdict.sev-ok { color: var(--status-ok-text); }
+.verdict.sev-watch { color: var(--status-watch-text); }
+.verdict.sev-risk, .verdict.sev-limit { color: var(--status-risk-text); }
+/* Bar fill is % left, matching the headline. Tick label rides
+   under the tick; the wrap reserves its line so nothing jumps. */
+.bar-wrap { position: relative; padding-bottom: 15px; }
 .bar {
-	position: relative; height: 7px; border-radius: 999px;
+	position: relative; height: 8px; border-radius: 999px;
 	background: var(--track); overflow: visible;
 }
 .fill {
 	height: 100%; width: 0; border-radius: 999px;
-	background: var(--sev-ok);
+	background: var(--status-ok);
 	transition: width .45s cubic-bezier(.22, 1, .36, 1);
 }
-.fill.sev-ok { background: var(--sev-ok); }
-.fill.sev-watch { background: var(--sev-watch); }
-.fill.sev-risk, .fill.sev-limit { background: var(--sev-risk); }
-/* Even-pace tick: thick enough to spot at a glance, ringed in the
-   background colour so it stays visible over the fill. */
+.fill.sev-ok { background: var(--status-ok); }
+.fill.sev-watch { background: var(--status-watch); }
+.fill.sev-risk, .fill.sev-limit { background: var(--status-risk); }
+/* Even-pace tick: fill past it = on track. Ringed in the background
+   colour so it stays visible over the fill. */
 .marker {
 	position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1.5px;
 	border-radius: 2px; background: var(--fg); opacity: .8;
 	box-shadow: 0 0 0 1.5px var(--bg);
 }
-#binding-note { margin: -6px 0 0; font-weight: 600; color: var(--accent-text); }
-/* One-time hint, dismissible; afterwards the tick explains itself
-   via tooltip. Never a permanent line. */
-#pace-legend {
-	display: flex; align-items: center; gap: 6px; margin: -6px 0 0;
-	font-size: 12px; color: var(--muted);
+.tick-label {
+	position: absolute; top: 12px; transform: translateX(-50%);
+	font-size: 10.5px; font-weight: 550; line-height: 1; color: var(--muted);
+	white-space: nowrap;
 }
-#pace-legend-dismiss {
-	margin-left: auto; width: 22px; height: 22px; padding: 0;
-	display: grid; place-content: center; font-size: 15px; line-height: 1;
-	border: 0; background: transparent; color: var(--muted);
-}
-#pace-legend-dismiss:hover { color: var(--fg); }
-.legend-tick {
-	width: 3px; height: 11px; border-radius: 2px; flex: none;
-	background: var(--fg); opacity: .8;
-}
+#binding-note { margin: -8px 0 0; font-weight: 600; color: var(--fg); }
 .metric-meta {
-	display: flex; justify-content: space-between; gap: 12px;
 	font-size: 12.5px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums;
 }
-.metric-meta > span:last-child { text-align: right; }
 
-/* The answer most people opened the popup for, inside the session
-   block it belongs to: full-strength text, not a footnote. */
 #messages-left {
 	margin: 2px 0 0; font-size: 14.5px; font-weight: 650; color: var(--fg);
 	font-variant-numeric: tabular-nums;
 }
 #drain { margin: 0; font-size: 12.5px; }
 #freshness { margin: 0; font-size: 12px; color: var(--muted); }
-#freshness.stale { color: var(--warn); }
+#freshness.stale { color: var(--status-risk-text); font-weight: 600; }
 #empty, #no-limits { margin: 0; color: var(--muted); font-size: 13px; }
-.warn-text { color: var(--warn); font-weight: 600; }
+.warn-text { color: var(--status-risk-text); font-weight: 600; }
 .muted { color: var(--muted); }
 .small { font-size: 12.5px; }
 p { margin: 4px 0; }

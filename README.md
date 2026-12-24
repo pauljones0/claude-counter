@@ -22,31 +22,32 @@ Approximate token count for your current conversation, with a mini progress bar 
 Live countdown showing how long your conversation stays cached. This matters because **cache reads are free on subscription plans** — if you send a message while cached (within 5 minutes of the last response), your entire conversation history costs zero credits. The timer tells you the optimal window to keep chatting.
 
 ### Usage Bars
-Session (5-hour) and weekly (7-day) usage bars leading with **% left**
-(used secondary), absolute + relative reset times, and the binding
-limit named. These are **more accurate than Claude's own /usage page** because they use the unrounded utilization fractions from Claude's live SSE stream rather than the rounded percentages.
+Session (5-hour) and weekly (7-day) usage bars leading with one
+whole-percent **% left** number — the bar fill is that same number,
+never its opposite — plus absolute + relative reset times, and the
+limit that runs out first named in plain words. A recommendation
+line leads the popup: keep going, use sparingly, slow down, or wait. These are **more accurate than Claude's own /usage page** because they use the unrounded utilization fractions from Claude's live SSE stream rather than the rounded percentages.
 
-- Bar colour encodes severity: green ok, amber watch (≥70% used or over
-  pace), red risk (≥90%)
-- A tick marks even pace; the verdict is plain — ● Ahead, ◆ On pace,
-  ▲ At risk (precise gap in the tooltip)
+- One status colour system — green on track, amber watch, red risk —
+  drives bar fill, verdict, badge and stale warning alike
+- A labelled tick marks even pace (fill past it = on track); the
+  verdict is quantified — ● On track · 16m to spare, ▲ Burning too
+  fast · runs out in ~40m
 - Refresh button in the popup and composer row
 - Stale data is labelled with its age instead of silently showing old numbers
 
 ### Toolbar Badge, Popup, and Settings
-The toolbar badge shows % left on the binding limit at a glance (`27`,
-or `W5` when the weekly cap binds), coloured by the same severity
-states as the bars.
+The toolbar badge shows % left on whichever limit runs out first
+(`27`, or `W5` for weekly), coloured by the same status states.
 Click it for a popup with both windows, reset countdowns, and settings:
 toggle the token counter, cache timer, usage bars, and badge, or opt in
 to notifications when you cross 80% / 95% of a limit.
 
 ### Pace Forecast, History, and Export
-- **Pace:** each bar's tick is even pace (legend is a one-time,
-  dismissible hint; after that it's tooltip-only). The verdict is
-  Ahead / On pace / At risk, with the precise gap and limit ETA in
-  the tooltip. "~N typical messages left" is estimated from your own
-  recorded usage jumps, never from a server.
+- **Pace:** each bar's tick is even pace, labelled in place. The
+  verdict is On track (with spare time) or Burning too fast (with
+  time until the limit). "About 4–6 messages left" is a range from
+  your own recorded usage jumps, never from a server.
 - **Local history:** usage points are recorded in your browser only
   (throttled, capped at 90 days), shown as a trend sparkline in the
   popup, and exportable as CSV/JSON. Clear or disable it in settings.
@@ -63,7 +64,7 @@ to notifications when you cross 80% / 95% of a limit.
   routine runs, plan, and org are parsed defensively from the usage/SSE
   payloads already received and shown only when present (never as fake
   zeros). No undocumented endpoints are fetched for them. The badge and
-  headline follow the binding cap (e.g. `O5` = Opus, 5% left). Polling backs
+  headline follow whichever cap runs out first (e.g. `O5` = Opus, 5% left). Polling backs
   off exponentially after 429/5xx; switching org/account clears cached
   snapshot and history.
 - **Token tiers**: measured server `input_tokens` when present, otherwise
@@ -85,7 +86,7 @@ to notifications when you cross 80% / 95% of a limit.
   fresh-chat estimates. **Credits burn-down**, **drain anomaly**
   (burning ~3x your normal rate), and **advisor tips** whose savings
   are applied sequentially so they do not double-count.
-- **Badge modes** (binding/session/weekly/rotating), custom alert
+- **Badge modes** (runs-out-first/session/weekly/rotating), custom alert
   thresholds, reset alerts, weekday/hour heatmap, API-equivalent cost
   with a versioned pricing table, and history JSON export/import for
   manual device moves (no cloud sync, by design).

@@ -6,7 +6,7 @@
 	--bg: #faf9f5; --surface: #ffffff; --fg: #201f1c;
 	--muted: #4f4c42; --track: #e0dacb; --line: #ddd7c8;
 	--accent: #c15f3c; --accent-soft: #c96a4a; --accent-text: #a34a2c;
-	--ok: #38603f; --sev-ok: #4c7a57; --sev-watch: #b7791f; --sev-risk: #b3261e;
+	--status-ok: #4c7a57; --status-ok-text: #38603f; --status-watch: #b7791f; --status-watch-text: #8a5a00; --status-risk: #b3261e; --status-risk-text: #b3261e;
 	--badge-bg: #9a6206; --btn-bg: #a34a2c; --btn-fg: #ffffff;
 	--shadow: 0 18px 44px rgba(60, 42, 28, .14), 0 2px 8px rgba(60, 42, 28, .08);
 }
@@ -15,7 +15,7 @@
 		--bg: #1e1d1a; --surface: #262521; --fg: #f3f0e8;
 		--muted: #c9c4b6; --track: #4d4a40; --line: #45423a;
 		--accent: #d97757; --accent-soft: #e08a6d; --accent-text: #e08a6d;
-		--ok: #9cc7a6; --sev-ok: #8fbc9a; --sev-watch: #e0a458; --sev-risk: #f08a80;
+		--status-ok: #8fbc9a; --status-ok-text: #9cc7a6; --status-watch: #e0a458; --status-watch-text: #e0a458; --status-risk: #f08a80; --status-risk-text: #f08a80;
 		--badge-bg: #9a6206; --btn-bg: #d97757; --btn-fg: #1e1d1a;
 		--shadow: 0 18px 44px rgba(0, 0, 0, .45), 0 2px 8px rgba(0, 0, 0, .35);
 	}
@@ -26,11 +26,11 @@ body {
 	font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
 	-webkit-font-smoothing: antialiased;
 }
-main { max-width: 920px; margin: 0 auto; padding: 52px 28px 48px; display: grid; gap: 42px; }
+main { max-width: 1060px; margin: 0 auto; padding: 52px 28px 48px; display: grid; gap: 42px; }
 
 /* Hero */
 .hero {
-	display: grid; grid-template-columns: minmax(0, 1fr) 340px;
+	display: grid; grid-template-columns: minmax(0, 1fr) 408px;
 	gap: 48px; align-items: center;
 }
 header { display: grid; gap: 16px; justify-items: start; }
@@ -43,9 +43,13 @@ h1 { margin: 0; font-size: 38px; font-weight: 650; letter-spacing: -.025em; line
 	text-decoration: none; border: 1px solid var(--line); color: var(--fg);
 	background: var(--surface);
 }
-.actions a.primary { background: var(--btn-bg); border-color: var(--btn-bg); color: var(--btn-fg); }
 .actions a:hover { border-color: var(--accent-text); color: var(--accent-text); }
-.actions a.primary:hover { color: var(--btn-fg); opacity: .92; }
+/* Pinning is an instruction, not a button: plain note, no pill. */
+.pin-note {
+	margin: 0; max-width: 38ch; padding-left: 14px;
+	border-left: 3px solid var(--accent); color: var(--muted); font-size: 15px;
+}
+.pin-note strong { color: var(--fg); }
 .micro { margin: 0; font-size: 13px; font-weight: 550; color: var(--muted); }
 :focus-visible { outline: 2.5px solid var(--accent-text); outline-offset: 3px; }
 
@@ -55,7 +59,7 @@ h1 { margin: 0; font-size: 38px; font-weight: 650; letter-spacing: -.025em; line
 .mock-toolbar {
 	display: flex; justify-content: space-between; align-items: center; gap: 12px;
 	background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
-	padding: 7px 18px 7px 12px;
+	padding: 7px 22px 7px 12px;
 }
 .mock-address {
 	font-size: 12px; font-weight: 550; color: var(--muted);
@@ -72,48 +76,46 @@ h1 { margin: 0; font-size: 38px; font-weight: 650; letter-spacing: -.025em; line
 }
 .mock-popup {
 	background: var(--bg); border: 1px solid var(--line); border-radius: 16px;
-	box-shadow: var(--shadow); padding: 16px 18px 8px; display: grid; gap: 14px;
-	font-size: 13px; line-height: 1.45;
+	box-shadow: var(--shadow); padding: 20px 22px 10px; display: grid; gap: 16px;
+	font-size: 14px; line-height: 1.45;
 }
 .mock-head { display: flex; align-items: center; gap: 7px; }
 .mock-head img { width: 18px; height: 18px; border-radius: 5px; }
 .mock-title { font-weight: 600; flex: 1; }
-.mock-status {
-	display: inline-flex; align-items: center; gap: 5px;
-	font-size: 12px; font-weight: 550; color: var(--muted);
-}
 .mock-refresh { color: var(--muted); font-size: 14px; line-height: 1; }
-.mock-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--ok); }
+.mock-recommendation { margin: 0; font-size: 16.5px; font-weight: 620; line-height: 1.4; letter-spacing: -.01em; }
+.mock-freshness { margin: -6px 0 0; font-size: 12.5px; color: var(--muted); }
 .mock-metric { display: grid; gap: 5px; }
 .mock-row { display: flex; align-items: center; gap: 7px; }
-.mock-binding {
-	font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
-	color: var(--accent-text); border: 1px solid currentColor; border-radius: 999px;
-	padding: 1px 7px; line-height: 1.5;
-}
-.mock-verdict { margin-left: auto; font-size: 12.5px; font-weight: 650; white-space: nowrap; }
-.mock-verdict.ahead { color: var(--ok); }
-.mock-verdict.on { color: var(--muted); }
+.mock-runs-out { margin-left: auto; font-size: 12.5px; font-weight: 650; white-space: nowrap; }
+.mock-verdict { margin-left: auto; font-size: 13px; font-weight: 650; white-space: nowrap; text-align: right; }
+.mock-verdict.sev-ok { color: var(--status-ok-text); }
+.mock-verdict.sev-watch { color: var(--status-watch-text); }
+.mock-verdict.sev-risk { color: var(--status-risk-text); }
 .mock-main { display: flex; align-items: baseline; gap: 9px; }
-.mock-used { font-size: 12.5px; font-weight: 550; color: var(--muted); font-variant-numeric: tabular-nums; }
 .mock-label {
 	font-size: 11px; font-weight: 650; letter-spacing: .09em;
 	text-transform: uppercase; color: var(--muted);
 }
-.mock-pct { font-size: 22px; font-weight: 650; line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.mock-unit { font-size: 12.5px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
-.mock-bar { position: relative; height: 7px; border-radius: 999px; background: var(--track); }
-.mock-fill { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--sev-ok); }
-.mock-fill.sev-ok { background: var(--sev-ok); }
-.mock-fill.sev-watch { background: var(--sev-watch); }
-.mock-fill.sev-risk { background: var(--sev-risk); }
+.mock-pct { font-size: 29px; font-weight: 650; line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.mock-unit { font-size: 14px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
+.mock-bar-wrap { position: relative; padding-bottom: 16px; }
+.mock-bar { position: relative; height: 9px; border-radius: 999px; background: var(--track); }
+.mock-fill { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--status-ok); }
+.mock-fill.sev-ok { background: var(--status-ok); }
+.mock-fill.sev-watch { background: var(--status-watch); }
+.mock-fill.sev-risk { background: var(--status-risk); }
 .mock-tick {
 	position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1.5px;
 	border-radius: 2px; background: var(--fg); opacity: .8;
 	box-shadow: 0 0 0 1.5px var(--bg);
 }
+.mock-tick-label {
+	position: absolute; top: 13px; transform: translateX(-50%);
+	font-size: 11px; font-weight: 550; line-height: 1; color: var(--muted); white-space: nowrap;
+}
 .mock-meta { font-size: 12.5px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
-.mock-messages { margin: 2px 0 0; font-size: 14.5px; font-weight: 650; }
+.mock-messages { margin: 2px 0 0; font-size: 15.5px; font-weight: 650; }
 .mock-disclosure {
 	display: flex; align-items: center; justify-content: space-between; gap: 12px;
 	border-top: 1px solid var(--line); padding: 9px 2px;
@@ -136,13 +138,14 @@ h1 { margin: 0; font-size: 38px; font-weight: 650; letter-spacing: -.025em; line
 /* Plain composer row, exactly as injected: % left, bars, verdict, refresh. */
 .mock-composer-row {
 	margin: 0; padding-top: 10px; border-top: 1px solid var(--line);
-	display: flex; align-items: center; gap: 7px; flex-wrap: nowrap; white-space: nowrap;
-	font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums;
+	display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; white-space: nowrap;
+	font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums;
 }
+.mock-composer-row-2 { padding-top: 0; border-top: 0; margin-top: -4px; }
 .mock-composer-row strong { color: var(--fg); font-weight: 700; }
 .mock-composer-row .mock-verdict { margin-left: 0; font-size: 12px; }
 .mock-mini-bar {
-	position: relative; flex: 1 1 30px; min-width: 22px; height: 5px;
+	position: relative; flex: 1 1 60px; min-width: 48px; height: 6px;
 	border-radius: 999px; background: var(--track);
 }
 .preview figcaption { font-size: 13px; color: var(--muted); text-align: center; }
@@ -176,7 +179,7 @@ h1 { margin: 0; font-size: 38px; font-weight: 650; letter-spacing: -.025em; line
 @media (max-width: 760px) {
 	main { padding: 44px 22px 48px; gap: 44px; }
 	.hero { grid-template-columns: 1fr; gap: 36px; }
-	.preview { max-width: 360px; }
+	.preview { max-width: 408px; }
 	.steps ol { grid-template-columns: 1fr; gap: 18px; }
 	h1 { font-size: 32px; }
 }
