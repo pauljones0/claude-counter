@@ -8,7 +8,8 @@ Firefox: [store/firefox/LISTING.md](../firefox/LISTING.md).
 See your Claude usage limits on claude.ai: session and weekly bars, reset times, messages left, token count, and cache timer.
 
 Not typed into the dashboard: it comes from `extensionDescription` in
-`_locales/*/messages.json`. Edit it there, then update this copy.
+`_locales/*/messages.json`. Edit it there, then update this copy, the
+Firefox pack, and `package.json`.
 
 ## Listing fields
 - Name: Claude Counter
@@ -17,40 +18,22 @@ Not typed into the dashboard: it comes from `extensionDescription` in
 - Language: English. The package also localizes the name and summary in
   German, French, Spanish, Portuguese (pt_BR, pt_PT), and Japanese.
 - Homepage: https://github.com/pauljones0/claude-counter
-- Support: https://github.com/pauljones0/claude-counter/issues
+- Support URL: https://github.com/pauljones0/claude-counter/issues
+- Support email: claudecounter@pauljones0.uk
 - Privacy policy: https://github.com/pauljones0/claude-counter/blob/main/PRIVACY.md
 - Mature content: no
 
 Keep the copy natural. Google's spam FAQ advises fewer than five uses of
 any one keyword, and no lists of brands or competing products.
 
-## Copy
+## Images
 
-- **Name:** Claude Counter
-- **Summary** (132 characters max; same text as `extensionDescription` in
-  `_locales/en/messages.json`, so change both together):
-
-  > See your Claude usage limits on claude.ai: session and weekly bars, reset times, messages left, token count, and cache timer.
-
-- **Description:** `description.txt`
-- **Support email:** claudecounter@pauljones0.uk
-- **Support URL:** https://github.com/pauljones0/claude-counter/issues
-- **Privacy policy:** `PRIVACY.md`, published at a stable public URL first
-
-## Images: not ready to upload
-
-Icon: `icons/icon128.png` (128x128) is ready. Every file in
-`store/chrome/assets/` is an old draft and must be replaced by following
-[`docs/SCREENSHOT_SHOTLIST.md`](../../docs/SCREENSHOT_SHOTLIST.md).
-
-| File | Problem |
-|---|---|
-| `screenshot-1` | Popup render with demo data, not a browser capture |
-| `screenshot-2` | Mock of claude.ai; its reset clocks disagree with screenshot 1 |
-| `screenshot-3` | Welcome page, not the product in use |
-| `screenshot-4` | Same view as 1; says "Settings stay local" with Settings closed |
-| `screenshot-5` | Same view as 3 |
-| `promo-small`, `promo-marquee` | Icon and name only, no product UI |
+- **Icon:** `icons/icon128.png` (128x128) is ready.
+- **Screenshots and promo tiles:** none yet. The old drafts were deleted
+  because they included a mock of claude.ai, repeated views, and tiles with
+  no product UI. Capture five screenshots and two tiles by following
+  [`docs/SCREENSHOT_SHOTLIST.md`](../../docs/SCREENSHOT_SHOTLIST.md), and
+  save them in `store/chrome/assets/`.
 
 ## Single purpose
 
@@ -61,8 +44,8 @@ claude.ai and the toolbar popup.
 
 - **`storage`:** saves settings, the latest usage reading, and local usage
   history. The extension does not send them anywhere.
-- **`notifications`** (optional, requested only when an alert is turned
-  on): limit and reset alerts.
+- **`notifications`** (optional): limit and reset alerts. Requested only
+  when an alert is turned on, or a backup with alerts on is imported.
 - **Host access, `https://claude.ai/*`:** draws the usage UI. Reads usage
   responses, the open chat, and the current draft to count tokens, and the
   `lastActiveOrg` cookie to pick the right account. Requests go to
@@ -84,12 +67,16 @@ claude.ai and the toolbar popup.
 Needs a signed-in claude.ai account; no Claude Counter account exists. Open
 any chat: the counter appears by the message box and the popup fills in. An
 account that reports no limits shows a "no limits" message by design.
+`src/vendor/o200k_base.js` is an unmodified, minified copy of a published
+npm file; its version, URL, and checksum are in `THIRD_PARTY_NOTICES.md`.
 
 ## Pre-submit checklist
 
 - [ ] Version bumped, changelog updated, `build.sh` run, SHA256SUMS checked
 - [ ] Unzipped package loaded in Chrome: popup, badge, bars on claude.ai,
       token count, floating fallback
-- [ ] All seven images replaced and the shot list's final checks passed
-- [ ] Privacy answers match `PRIVACY.md`; its public URL loads
+- [ ] All seven images captured and the shot list's final checks passed
+- [ ] The privacy policy URL shows the same text as this release's
+      `PRIVACY.md`, and the privacy answers match it
+- [ ] README's "Published versions are older" note updated or removed
 - [ ] Test message to the support email arrives

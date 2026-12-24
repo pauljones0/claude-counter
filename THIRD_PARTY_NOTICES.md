@@ -5,8 +5,19 @@ This project vendors a small amount of third‑party code/data.
 ## `gpt-tokenizer` (MIT)
 
 - Used for: the bundled `o200k_base` tokenizer implementation used for approximate token counting.
-- Vendored file: `src/vendor/o200k_base.js`
+- Vendored file: `src/vendor/o200k_base.js`, minified by upstream and not modified here.
+- Version: 2.8.1
+- Upstream file: <https://unpkg.com/gpt-tokenizer@2.8.1/dist/o200k_base.js>
+- Upstream source: <https://github.com/niieani/gpt-tokenizer>
+- SHA-256: `5a15785de2e276c283545b7c86924f656c77d50566e0e7366532199bc4af126f`
 - License: MIT (full text below).
+
+To check the file against upstream, compare these two hashes:
+
+```bash
+sha256sum src/vendor/o200k_base.js
+curl -s https://unpkg.com/gpt-tokenizer@2.8.1/dist/o200k_base.js | sha256sum
+```
 
 ### MIT License (gpt-tokenizer)
 

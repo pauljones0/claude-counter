@@ -13,17 +13,24 @@ Ordinary bugs belong in
 ## Design notes
 
 - No remote code, no `eval`, no remotely fetched configuration. The
-  shipped package is this repo's source, unminified. The one exception
-  is outside the package: the legacy userscript has its userscript
+  package ships this repo's files as they are. Our own code is
+  unminified; `src/vendor/o200k_base.js` is a minified third-party
+  bundle, with its version and checksum in
+  [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
+- Outside the package, the legacy userscript has its userscript
   manager download the tokenizer from `unpkg.com`, pinned by a SHA-256
   hash. It receives no fixes, so use the extension instead.
 - The injected page bridge (`src/injected/bridge.js`) only reads
   claude.ai's own responses and answers `postMessage` RPC with two fixed
   claude.ai GET endpoints; it sends conversation content to no server.
-- Permissions are minimal: `storage` (settings + last usage snapshot),
-  content-script access to `https://claude.ai/*` only, and
-  `notifications` as an *optional* permission requested only if you
-  turn on usage alerts in the popup.
+- Permissions are minimal: `storage`, content-script access to
+  `https://claude.ai/*` only, and `notifications` as an *optional*
+  permission requested only if you turn on an alert or import a backup
+  that has alerts on.
+- `storage` holds settings, the latest usage reading, up to 90 days of
+  usage history, per-account records, and recent cost estimates. These
+  can include model names, account and chat IDs, and project names, but
+  never chat text. [PRIVACY.md](./PRIVACY.md) has the full list.
 - Storage writes from the popup or a claude.ai tab go through the
   background page. The background accepts those messages only from
   this extension, and only from an extension page or `https://claude.ai`;
@@ -43,9 +50,8 @@ Ordinary bugs belong in
 - Page data reaches the DOM only as text, never as HTML. A test bans
   `innerHTML`, `outerHTML`, `srcdoc`, `DOMParser`, `eval`, and the other
   HTML-parsing and code-running calls listed in `test/guards.test.mjs`.
-- Sponsored content is disabled. If ever enabled, it is one hardcoded
-  plain-text labelled line, with no link field and no tracking; see
-  PRIVACY.md.
+- No ads or sponsored content are shown. The source has an unused module
+  for one, off by default, with no setting or visible UI.
 
 ## Threat model
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 
 const root = new URL('../', import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, root), 'utf8');
@@ -64,8 +64,9 @@ test('Edge search terms stay within the store limits', () => {
 });
 
 test('store images have the size their filename promises', () => {
-	const files = readdirSync(new URL('store/chrome/assets/', root)).filter((f) => f.endsWith('.png'));
-	assert.ok(files.length > 0);
+	// No images until real captures exist (docs/SCREENSHOT_SHOTLIST.md).
+	const dir = new URL('store/chrome/assets/', root);
+	const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.png')) : [];
 	for (const file of files) {
 		const png = readFileSync(new URL(`store/chrome/assets/${file}`, root));
 		assert.equal(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`, file.match(/(\d+x\d+)\.png$/)[1], file);

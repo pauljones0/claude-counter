@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 
 const root = new URL('../', import.meta.url);
@@ -26,14 +27,36 @@ test('docs: Chrome and Firefox descriptions make the same claims', () => {
 	assert.doesNotMatch(read(LISTINGS[1]), /^#/m, 'AMO Markdown has no headings');
 });
 
-test('docs: Chrome summary matches the manifest description and fits', () => {
+test('docs: the summary fits Chrome and package.json repeats it', () => {
 	const { message } = JSON.parse(read('_locales/en/messages.json')).extensionDescription;
 	assert.ok(message.length <= 132);
-	assert.ok(read('store/chrome/LISTING.md').includes(`> ${message}\n`));
+	assert.equal(JSON.parse(read('package.json')).description, message);
+});
+
+test('docs: README states the Firefox minimum from the manifest', () => {
+	const { gecko } = JSON.parse(read('manifest_firefox.json')).browser_specific_settings;
+	assert.match(flat('README.md'), new RegExp(`Firefox ${parseInt(gecko.strict_min_version, 10)} or newer`));
+});
+
+test('docs: vendored tokenizer matches its published checksum', () => {
+	const hash = createHash('sha256').update(readFileSync(new URL('src/vendor/o200k_base.js', root))).digest('hex');
+	for (const file of ['THIRD_PARTY_NOTICES.md', 'store/firefox/LISTING.md']) assert.ok(read(file).includes(hash), file);
+});
+
+test('docs: every notifications disclosure mentions backup import', () => {
+	for (const file of ['README.md', 'PRIVACY.md', 'SECURITY.md', ...LISTINGS,
+		'store/chrome/LISTING.md', 'store/firefox/LISTING.md']) {
+		assert.match(flat(file), /backup (that has|with) alerts on/, file);
+	}
+});
+
+test('docs: bug template asks for diagnostics and warns that issues are public', () => {
+	const text = flat('.github/ISSUE_TEMPLATE/bug_report.md');
+	for (const re of [/Copy diagnostics/, /Issues are public/, /chat text/]) assert.match(text, re);
 });
 
 test('docs: relative links in README and LISTING resolve', () => {
-	for (const file of ['README.md', 'store/chrome/LISTING.md']) {
+	for (const file of ['README.md', 'SECURITY.md', 'store/chrome/LISTING.md', 'store/edge/LISTING.md', 'store/firefox/LISTING.md']) {
 		for (const [, href] of read(file).matchAll(/\]\((?!https?:|#|mailto:)([^)#]+)\)/g)) {
 			assert.ok(existsSync(new URL(href, new URL(file, root))), `${file}: ${href}`);
 		}

@@ -285,8 +285,7 @@ test('popup: ~8 common settings visible, Forecast/Advanced nested collapsed', ()
 		const at = html.indexOf(`>${g}<`);
 		assert.ok(at > settingsAt && at < forecastAt, `${g} visible above nested rows`);
 	}
-	// Visible (above Forecast): exactly the 8 common toggles,
-	// sponsored included in Show, not buried in Advanced.
+	// Visible (above Forecast): exactly the common toggles.
 	const visible = html.slice(settingsAt, forecastAt);
 	const visibleSettings = [...visible.matchAll(/data-setting="([^"]+)"/g)].map((m) => m[1]);
 	assert.deepEqual(visibleSettings, ['showTokens', 'showCacheTimer', 'showUsageBars',

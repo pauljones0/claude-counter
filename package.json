@@ -1,5 +1,5 @@
 {
-  "description": "Shows ~token count, cache timer, and native session/weekly usage bars on claude.ai.",
+  "description": "See your Claude usage limits on claude.ai: session and weekly bars, reset times, messages left, token count, and cache timer.",
   "devDependencies": {
     "@eslint/js": "^9.0.0",
     "eslint": "^9.0.0"
