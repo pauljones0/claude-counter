@@ -45,13 +45,21 @@ const swallow = (label) => (err) => console.warn(`Claude Counter ${label}`, err)
 
 function trustedSender(sender) {
 	if (sender?.id !== ext.runtime.id) return false;
-	const url = String(sender.url || sender.origin || '');
-	// Popup/welcome/background have an extension URL; the content
+	// Popup/welcome/background have our own extension URL; the content
 	// script reports the claude.ai page. Anything else is refused.
-	if (!url) return true; // some Firefox paths omit url for the worker
-	return /^(chrome|moz|ms-browser)-extension:\/\//.test(url)
-		|| url.startsWith('https://claude.ai/');
+	if (!sender.url && !sender.origin) return true; // some Firefox paths omit both
+	if (isExtensionPage(sender)) return true;
+	return sender.url ? String(sender.url).startsWith('https://claude.ai/')
+		: sender.origin === 'https://claude.ai';
 }
+
+/** True only for this extension's own pages (popup, welcome). */
+function isExtensionPage(sender) {
+	return sender?.id === ext.runtime.id
+		&& String(sender.url || '').startsWith(ext.runtime.getURL(''));
+}
+
+const ORG_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 ext.runtime.onMessage?.addListener((message, sender, sendResponse) => {
 	if (message?.type !== 'cc:storage-write' || !trustedSender(sender)) return undefined;
@@ -63,18 +71,27 @@ ext.runtime.onMessage?.addListener((message, sender, sendResponse) => {
 	// pass-through for arbitrary shapes that poison later merges.
 	const ARRAY_KEYS = ['ccHistory', 'ccForecastLog'];
 	const OBJECT_KEYS = ['ccSettings', 'ccSnapshot', 'ccProfiles', 'ccContext', 'ccDraft', 'ccQueueReminder'];
+	const NUMBER_KEYS = ['ccSchemaVersion', 'ccHistoryClearedAt', 'ccRefreshRequest'];
 	for (const k of keys) {
 		const v = write[k];
 		if (v === null) continue;
 		if (ARRAY_KEYS.includes(k) && !Array.isArray(v)) return undefined;
 		if (OBJECT_KEYS.includes(k) && (typeof v !== 'object' || Array.isArray(v))) return undefined;
 		if (k === 'ccHistory' && v.length > 5000) return undefined;
-		if (k === 'ccHistoryClearedAt' && typeof v !== 'number') return undefined;
+		if (k === 'ccForecastLog' && v.length > 1000) return undefined;
+		if (NUMBER_KEYS.includes(k) && !Number.isFinite(v)) return undefined;
+		if (k === 'ccDigestLastWeek' && (typeof v !== 'string' || v.length > 40)) return undefined;
 	}
 	try {
 		if (JSON.stringify(write).length > 2097152) return undefined;
 	} catch { return undefined; }
-	storeWrite(write, { replace: !!message.replace, orgId: message.orgId || null, allowSponsoredReset: !!message.allowSponsoredReset })
+	storeWrite(write, {
+		replace: message.replace === true,
+		orgId: typeof message.orgId === 'string' && ORG_ID_RE.test(message.orgId) ? message.orgId : null,
+		// Only the popup's own button may undo a sponsored-line
+		// dismissal; a claude.ai tab never can.
+		allowSponsoredReset: message.allowSponsoredReset === true && isExtensionPage(sender)
+	})
 		.then((merged) => sendResponse({ ok: true, merged }))
 		.catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
 	return true; // async response

@@ -431,17 +431,7 @@
 			const label = document.createElement('span');
 			label.textContent = 'Sponsored \u00b7 Claude Counter: ';
 			this.sponsoredLine.appendChild(label);
-			if (CC.shared.SPONSORED.url) {
-				const link = document.createElement('a');
-				link.href = CC.shared.SPONSORED.url;
-				link.target = '_blank';
-				link.rel = 'noreferrer sponsored';
-				link.textContent = CC.shared.SPONSORED.text;
-				link.addEventListener('click', (e) => e.stopPropagation());
-				this.sponsoredLine.appendChild(link);
-			} else {
-				this.sponsoredLine.appendChild(document.createTextNode(CC.shared.SPONSORED.text));
-			}
+			this.sponsoredLine.appendChild(document.createTextNode(CC.shared.sponsoredText()));
 			const dismiss = document.createElement('button');
 			dismiss.type = 'button';
 			dismiss.className = 'cc-sponsoredDismiss';

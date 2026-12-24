@@ -97,7 +97,7 @@ test('staleness and age formatting', () => {
 });
 
 test('sponsored slot needs config, opt-in, and a reached limit', () => {
-	const sponsor = { enabled: true, text: 'Example', url: null };
+	const sponsor = { enabled: true, text: 'Example' };
 	assert.equal(shared.shouldShowSponsored(usage(100, 10), null, sponsor), true);
 	assert.equal(shared.shouldShowSponsored(usage(99.9, 10), null, sponsor), false);
 	assert.equal(shared.shouldShowSponsored(usage(100, 10), { showSponsored: false }, sponsor), false);

@@ -279,7 +279,7 @@
 
 	window.addEventListener('message', async (event) => {
 		if (event.source !== window) return;
-		if (event.origin && event.origin !== window.location.origin) return;
+		if (event.origin !== window.location.origin) return;
 		const data = validateRequest(event.data);
 		if (!data) return;
 		if (!admitRequest(data)) {

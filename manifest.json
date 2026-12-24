@@ -28,6 +28,9 @@
   "optional_permissions": [
     "notifications"
   ],
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+  },
   "background": {
     "scripts": [
       "src/shared/core.js",
