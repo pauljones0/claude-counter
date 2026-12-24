@@ -133,8 +133,8 @@
 
 		const v2 = settings.showPace && shared.messagesLeftV2
 			? shared.messagesLeftV2(history, usage, { model: context?.model, contextTokens: context?.planningTokens }) : null;
-		let range = v2?.range || (settings.showPace && shared.estimateMessagesRange
-			? shared.estimateMessagesRange(history, usage) : null);
+		// No looser fallback: when v2 refuses, there is no estimate.
+		let range = v2?.range || null;
 		// Hero window is the session, or the week on no-session plans.
 		// A weekly limit already reached caps messages at zero too.
 		const weeklyPct = typeof usage?.seven_day?.utilization === 'number' ? usage.seven_day.utilization : null;
@@ -249,12 +249,14 @@
 		const wf = shared.weeklyForecast ? shared.weeklyForecast(history, usage) : null;
 		const fEl = $('forecast');
 		const fBits = [];
-		if (sf?.label) fBits.push(`${tr('forecastSession', { now: Math.round(sf.pct), projected: Math.round(sf.projectedFinishPct) })}${sf.willHitLimit ? ` · ${tr('forecastHitsLimit')}` : ''}`);
+		const likely = ({ range }) => (range
+			? ` · ${tr('forecastRange', { low: Math.round(range.low), high: Math.round(range.high) })}` : '');
+		if (sf?.label) fBits.push(`${tr('forecastSession', { now: Math.round(sf.pct), projected: Math.round(sf.projectedFinishPct) })}${likely(sf)}${sf.willHitLimit ? ` · ${tr('forecastHitsLimit')}` : ''}${sf.confidence === 'low' ? ` · ${tr('forecastRough')}` : ''}`);
 		if (wf && wf.projectedFinishPct !== null && wf.projectedFinishPct !== undefined) {
 			fBits.push(tr('forecastWeekly', {
 				n: Math.round(wf.projectedFinishPct),
 				method: tr(wf.method === 'activity-shaped' ? 'methodActivity' : 'methodStraight')
-			}));
+			}) + likely(wf));
 			if (wf.requiredPerDay) fBits.push(tr('forecastPerDay', { n: text.n(wf.requiredPerDay) }));
 			if (wf.resumeAtMs) fBits.push(tr('forecastPause', { when: new Date(wf.resumeAtMs).toLocaleString(locale, { weekday: 'short', hour: 'numeric' }) }));
 		}
@@ -299,14 +301,17 @@
 				item.appendChild(name);
 				return item;
 			}));
-			const cost = shared.apiEquivalentCost ? shared.apiEquivalentCost({ inputTokens: context.planningTokens || 0, model: context.model }) : null;
+			// The token count is a range, so its price is one too.
+			const { low = context.planningTokens || 0, high = low } = context.calibrated || {};
+			const costAt = (inputTokens) => shared.apiEquivalentCost({ inputTokens, model: context.model });
+			const coldAt = (contextTokens) => shared.cacheEconomics({ contextTokens, model: context.model })?.penaltyUsd;
 			$('context-detail').textContent = [
 				shared.tokensLabel ? shared.tokensLabel(context.calibrated, locale) : '',
 				tr('contextOf', { pct: Math.round(context.composition.pct), limit: (context.contextLimit || 200000).toLocaleString(locale) }),
 				context.turnsToFull ? tr('turnsToFull', { low: context.turnsToFull.turnsP90, high: context.turnsToFull.turnsP50 }) : '',
 				context.compaction?.compacted ? tr('compactionDetected') : '',
-				context.cache?.penaltyUsd >= 0.05 ? text.coldReturn(context.cache) : '',
-				cost ? text.apiCost(cost) : ''
+				context.cache?.penaltyUsd >= 0.05 ? text.coldReturn(coldAt(low) ?? context.cache.penaltyUsd, coldAt(high) ?? context.cache.penaltyUsd) : '',
+				high > 0 ? text.apiCost(costAt(low), costAt(high)) : ''
 			].filter(Boolean).join(' · ');
 			const msgs = shared.messagesLeftV2 ? shared.messagesLeftV2(history, usage, { model: context.model, contextTokens: context.planningTokens }) : null;
 			// Stored when the chat was counted; the cache may be cold by now.
@@ -346,8 +351,10 @@
 		const pre = settings.showPreSendForecast && draft?.forecast && Date.now() - (draft.updatedAt || 0) < 30 * 60000 ? draft.forecast : null;
 		preEl.hidden = !pre;
 		if (pre) {
-			const acc = shared.forecastAccuracy ? shared.forecastAccuracy(orgObservations()) : null;
-			preEl.textContent = tr('draftLine', { label: `${text.draft(pre)}${acc?.samples ? ` · ${text.accuracy(acc)}` : ''}` });
+			// Session and weekly errors differ, so each is scored apart.
+			const accuracy = ['session', 'weekly'].filter((w) => pre[w])
+				.map((w) => text.accuracy(shared.forecastAccuracy(orgObservations(), w), w));
+			preEl.textContent = tr('draftLine', { label: [text.draft(pre), ...accuracy].filter(Boolean).join(' · ') });
 		}
 		const split = shared.burnRateSplit ? shared.burnRateSplit(history, { model: context?.model }) : null;
 		const splitEl = $('burn-split');

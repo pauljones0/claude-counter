@@ -109,8 +109,10 @@ test('6+7. provenance tags, peak/effort weighting', () => {
 	assert.ok(peak.isPeak && peak.multiplier === 1.5);
 	const off = s.peakHourInfo(now, { peakStartHour: 0, peakEndHour: 0 });
 	assert.ok(!off.isPeak && off.multiplier === 1);
-	assert.ok(s.effortWeight('max') > s.effortWeight('high'));
-	assert.ok(s.effortWeight('low') < s.effortWeight('medium'));
+	// Effort sets the assumed reply length once: max is 5x medium's output.
+	const outputOf = (effort) => s.preSendForecast({ draftTokens: 1000, effort, settings: { peakStartHour: 0, peakEndHour: 0 }, nowMs: now }).weightedTokens - 1000;
+	assert.ok(Math.abs(outputOf('max') / outputOf('medium') - 5) < 0.05, `${outputOf('max')} / ${outputOf('medium')}`);
+	assert.ok(outputOf('low') < outputOf('medium'));
 	const settings = s.normalizeSettings({ usageDisplay: 'remaining', effortLevel: 'high', peakMultiplier: 9 });
 	assert.equal(settings.usageDisplay, 'remaining');
 	assert.equal(settings.peakMultiplier, 1.25); // out of range rejected

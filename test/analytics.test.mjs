@@ -215,3 +215,91 @@ test('badge modes + custom thresholds + settings normalization', () => {
 	assert.equal(settings.planPrice, null);
 	assert.deepEqual(settings.alertThresholds, [50, 95]);
 });
+
+test('flat or unused windows are not certain ones', () => {
+	const usage = (pct) => ({
+		five_hour: { utilization: pct, resets_at: new Date(now + 3 * H).toISOString(), window_hours: 5 },
+		seven_day: { utilization: 0, resets_at: new Date(now + 3 * D).toISOString(), window_hours: 168 }
+	});
+	const flat = [-90, -60, -30, 0].map((min) => ({ t: now + min * 60000, session: 20, weekly: 0 }));
+	const f = s.sessionForecast(flat, usage(20), now);
+	assert.equal(f.projectedFinishPct, 20);
+	assert.ok(f.range.low === 20 && f.range.high > 22, `high ${f.range.high}`);
+	const w = s.weeklyForecast(flat, usage(20), now);
+	assert.equal(w.projectedFinishPct, null); // 0% used gives no rate
+	assert.equal(w.range, null);
+});
+
+test('messages left: mean cost, two-sided range, one send per jump', () => {
+	const series = (costs, extra = {}) => costs.reduce((out, c, i) =>
+		[...out, { t: now + (i + 1) * 60000, session: out[i].session + c, weekly: 1, ...extra }], [{ t: now, session: 0, weekly: 1 }]);
+	// Right-skewed: the median (1) would promise 50 messages; the mean is 3.
+	const m = s.messagesLeftV2(series([1, 1, 1, 1, 11]), { five_hour: { utilization: 50 } });
+	assert.equal(m.fresh, 16);
+	assert.ok(m.range.low < m.fresh && m.range.high > m.fresh);
+	// Cheap sends stay separate through append and compaction.
+	let h = [];
+	for (let i = 0; i <= 10; i++) {
+		h = s.appendHistory(h, { five_hour: { utilization: i * 0.2 }, seven_day: { utilization: 1 } }, now + i * 60000, { weightedTokens: 5000 });
+	}
+	assert.equal(h.length, 11);
+	assert.equal(s.compactHistory([...h], now + H).length, 11);
+	assert.equal(s.messagesLeftV2(h, { five_hour: { utilization: 2 } }).fresh, 490);
+	// Rises not known to be one send are ignored once enough sends are.
+	const mixed = [...h, { t: now + H, session: 30, weekly: 2 }];
+	assert.equal(s.messagesLeftV2(mixed, { five_hour: { utilization: 30 } }).samples, 10);
+	// Thinned history older than a week holds merged messages.
+	const old = series([5, 5, 5, 5]).map((p) => ({ ...p, t: p.t - 9 * D }));
+	assert.equal(s.messagesLeftV2([...old, { t: now, session: 1, weekly: 1 }], { five_hour: { utilization: 1 } }), null);
+});
+
+test('weekly: pause time follows the forecast shape and lands on 100%', () => {
+	// Four weeks of burn at 09:00-17:00 UTC only.
+	const history = [];
+	for (let h = 28 * 24, level = 0; h >= 0; h--) {
+		const t = now - h * H, hour = new Date(t).getUTCHours();
+		if (h % 168 === 96) level = 0; // four days into the current week
+		if (hour > 9 && hour <= 17) level += 2.2;
+		history.push({ t, session: 1, weekly: level });
+	}
+	const at = (pct) => s.weeklyForecast(history, { seven_day: { utilization: pct, resets_at: new Date(now + 3 * D).toISOString() } }, now);
+	const over = at(80);
+	assert.equal(over.method, 'activity-shaped');
+	assert.ok(over.willHitLimit && over.resumeAtMs > now && over.resumeAtMs < now + 3 * D);
+	const under = at(30);
+	assert.ok(!under.willHitLimit && under.resumeAtMs === null);
+	assert.ok(under.range.high - under.range.low > 15); // three days still to come
+});
+
+test('credits: short busy gaps count; under a day of watching refuses', () => {
+	// Every day: $6 in an hour of 10-minute readings, then idle.
+	const history = [];
+	for (let day = 0; day < 4; day++) for (let i = 0; i <= 6; i++) {
+		history.push({ t: now - (4 - day) * D + i * 600000, session: 1, weekly: 1, creditsSpent: day * 6 + i });
+	}
+	history.push({ t: now, session: 1, weekly: 1, creditsSpent: 24 });
+	const burn = s.creditsBurn(history, { balance: 60, spent: 24 }, now);
+	assert.ok(Math.abs(burn.perDay - 6) < 0.8, `perDay ${burn.perDay}`);
+	assert.equal(s.creditsBurn(history.slice(0, 7), { balance: 60 }, now).perDay, null);
+});
+
+test('drain: a reset inside the hour hides nothing; a normal busy hour is no alert', () => {
+	const past = Array.from({ length: 10 }, (_, i) => ({ t: now - (12 - i) * H, session: 30 + i * 4, weekly: 1 }));
+	const reset = [...past, { t: now - 50 * 60000, session: 70, weekly: 1 }, { t: now - 40 * 60000, session: 0, weekly: 1 }, { t: now, session: 40, weekly: 5 }];
+	assert.ok(s.drainAnomaly(reset, now).alert);
+	// Burst of 12 pts/h, then hours idle: the same burst again is normal.
+	const bursts = [];
+	for (let b = 4; b >= 1; b--) for (let i = 0; i <= 3; i++) bursts.push({ t: now - b * 5 * H + i * 20 * 60000, session: (4 - b) * 12 + i * 4, weekly: 1 });
+	bursts.push({ t: now - H, session: 48, weekly: 1 }, { t: now, session: 60, weekly: 1 });
+	assert.equal(s.drainAnomaly(bursts, now).alert, false);
+});
+
+test('advice: savings compound once; no yearly waste before mid-week; heatmap skips long gaps', () => {
+	const tips = s.advisorTips({ composition: { pct: 85 }, cache: { penaltyUsd: 1, expired: false, label: '' } });
+	assert.deepEqual(tips.map((t) => t.savingPct), [30, 7]); // 10% of the remaining 70%
+	const usage = { seven_day: { utilization: 20 } }, settings = { planPrice: 100 };
+	const forecast = { projectedFinishPct: 40, range: { low: 25, high: 110 } };
+	assert.equal(s.wasteMath(usage, settings, { ...forecast, expectedPct: 30 }), null);
+	assert.deepEqual(s.wasteMath(usage, settings, { ...forecast, expectedPct: 60 }).unusedRange, { low: 0, high: 75 });
+	assert.equal(s.usageHeatmap([{ t: now - D, session: 1, weekly: 1 }, { t: now, session: 1, weekly: 20 }]).hasData, false);
+});

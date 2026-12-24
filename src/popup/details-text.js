@@ -26,6 +26,8 @@
 		const signed = (value, digits = 1) => `${value >= 0 ? '+' : ''}${n(value, digits)}`;
 		const whole = (value) => n(value, 0);
 		const usd = (value) => shared.formatMoney(value, 'USD', locale);
+		/** "a–b", or just "a" when both ends read the same. */
+		const span = (low, high) => (low === high ? low : `${low}–${high}`);
 		const duration = (ms) => shared.formatDurationMs(ms, locale);
 		const join = (...parts) => parts.filter(Boolean).join(' · ');
 		const points = (value) => t('pointsValue', { n: n(value) });
@@ -52,19 +54,28 @@
 			n, signed, points, clock, tip,
 
 			waste(waste, fit) {
-				const pct = whole(waste.unusedPct);
+				const { low, high } = waste.unusedRange || { low: waste.unusedPct, high: waste.unusedPct };
+				const pct = span(whole(low), whole(high));
+				const perYear = (unused) => shared.formatMoney(waste.yearlyWaste * unused / waste.unusedPct, waste.currency, locale);
 				return join(
 					waste.yearlyWaste
-						? t('wasteMoney', { pct, amount: shared.formatMoney(waste.yearlyWaste, waste.currency, locale) })
+						? t('wasteMoney', { pct, amount: span(perYear(low), perYear(high)) })
 						: t('wasteNoPrice', { pct }),
 					fit?.advice === 'downgrade-candidate' ? t('fitDowngrade', { pct: whole(fit.maxWeekly) })
 						: fit?.advice === 'upgrade-or-credits' ? t('fitUpgrade') : ''
 				);
 			},
 			drain: (drain) => t('drainAlert', { ratio: n(drain.ratio) }),
-			apiCost: (cost) => join(t('apiCost', { amount: usd(cost.usd) }), cost.modelKnown ? '' : t('modelUnknown')),
-			coldReturn: (cache) => t('coldReturn', { amount: usd(cache.penaltyUsd) }),
-			accuracy: (acc) => t('accuracyLine', { n: n(acc.medianErrorFactor, 2), count: whole(acc.samples) }),
+			apiCost: (low, high) => join(t('apiCost', { amount: span(usd(low.usd), usd(high.usd)) }), high.modelKnown ? '' : t('modelUnknown')),
+			coldReturn: (low, high) => t('coldReturn', { amount: span(usd(low), usd(high)) }),
+			/** One window's past error, and its direction once it is clear. */
+			accuracy(acc, window) {
+				if (!acc.samples) return '';
+				const biased = acc.samples >= 5 && Math.abs(Math.log(acc.biasFactor)) > Math.log(1.25);
+				return `${windowName(window)}: ${join(
+					t('accuracyLine', { n: n(acc.medianErrorFactor, 2), count: whole(acc.samples) }),
+					biased ? t('accuracyBias', { n: n(acc.biasFactor, 2) }) : '')}`;
+			},
 			draft(forecast) {
 				const windows = [forecast.session, forecast.weekly].filter(Boolean);
 				if (!windows.length) return t('draftWeighted', { n: whole(forecast.weightedTokens) });

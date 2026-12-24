@@ -10,6 +10,7 @@
   "name": "claude-counter",
   "private": true,
   "scripts": {
+    "calibrate": "node scripts/calibrate.mjs",
     "lint": "eslint --max-warnings 0 src test companion scripts eslint.config.mjs",
     "test": "node --test test/*.test.mjs"
   },

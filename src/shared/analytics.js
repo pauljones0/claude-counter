@@ -277,18 +277,18 @@
 	/**
 	 * Recency-weighted burn rate: decayed total burn over decayed total
 	 * time, so a 1-minute gap cannot outvote an idle hour the way an
-	 * average of per-gap slopes lets it. Segments across a reset or a
-	 * gap over maxGapH are dropped. Returns null under two segments.
+	 * average of per-gap slopes lets it. Segments are aged at
+	 * their midpoint; those across a reset are dropped. Returns null under two segments.
 	 * rateVar / burstVar: variance of the rate itself, and of burn per
 	 * hour around it (messages arrive in lumps).
 	 */
-	function decayedRate(points, nowMs, { halfLifeH, maxGapH = Infinity, minGapH = 0 }) {
+	function decayedRate(points, nowMs, halfLifeH) {
 		const segs = [];
 		for (let i = 1; i < points.length; i++) {
 			const dt = (points[i].t - points[i - 1].t) / 3600000;
 			const d = points[i].v - points[i - 1].v;
-			if (dt <= minGapH || dt >= maxGapH || d < 0) continue;
-			segs.push({ dt, d, w: 2 ** (-Math.max(0, nowMs - points[i].t) / 3600000 / halfLifeH) });
+			if (dt <= 0 || d < 0) continue;
+			segs.push({ dt, d, w: 2 ** (-Math.max(0, (nowMs - points[i].t) / 3600000 + dt / 2) / halfLifeH) });
 		}
 		const time = segs.reduce((a, s) => a + s.w * s.dt, 0);
 		if (segs.length < 2 || !(time > 0)) return null;
@@ -308,7 +308,8 @@
 	 * idle time since the last snapshot. Refuses (nulls) under two
 	 * intervals or 10 observed minutes. `range` is a nominal 80% band
 	 * from the observed burstiness; scripts/calibrate.mjs measures its
-	 * real coverage. Point, ETA, and band all share one rate.
+	 * real coverage. Early in the window the point and ETA use a damped
+	 * rate and the high end the undamped one, so the band is lopsided.
 	 */
 	function sessionForecast(history, usage, nowMs = Date.now()) {
 		const pct = num(usage?.five_hour?.utilization);
@@ -321,7 +322,7 @@
 		const pts = historyPoints(history, 'session').filter((p) => p.t >= startMs && p.t <= nowMs)
 			.map((p) => ({ t: p.t, v: p.session }));
 		if (pts.length && pts[pts.length - 1].t < nowMs) pts.push({ t: nowMs, v: pct });
-		const rate = decayedRate(pts, nowMs, { halfLifeH: 2 });
+		const rate = decayedRate(pts, nowMs, 2);
 		if (!rate || rate.hours < SESSION_MIN_OBSERVED_H) return refuse;
 		const remainingH = resetMs ? (resetMs - nowMs) / 3600000 : null;
 		// The first hour over-represents the burst that opened the window.
@@ -329,10 +330,14 @@
 		const slope = rate.perHour * damping;
 		const projected = remainingH === null ? null : Math.min(999, pct + slope * remainingH);
 		const eta = pct >= 100 ? nowMs : slope > 0 ? nowMs + ((100 - pct) / slope) * 3600000 : null;
+		// Floors: neither a steady nor a flat past promises the same
+		// future, so allow for at least one typical message of variance.
+		const costs = sessionJumps(history).map((j) => j.jump);
+		const unit = (costs.length >= 3 ? median(costs) : 1) ** 2;
 		const half = remainingH === null ? null
-			// Floor: a perfectly steady past does not promise a steady future.
-			: Math.max(0.15 * rate.perHour * remainingH,
-				Z80 * Math.sqrt(rate.rateVar * remainingH ** 2 + rate.burstVar * remainingH));
+			: Math.max(0.15 * rate.perHour * remainingH, Z80 * Math.sqrt(
+				Math.max(rate.rateVar, unit / rate.hours ** 2) * remainingH ** 2
+				+ Math.max(rate.burstVar, unit / rate.hours) * remainingH));
 		return {
 			pct, slopePerHour: slope, projectedFinishPct: projected, etaToLimitMs: eta,
 			willHitLimit: !!(eta && resetMs && eta < resetMs),
@@ -378,12 +383,20 @@
 		const remainingMs = Math.max(0, resetMs - nowMs);
 		const expectedPct = (elapsedMs / totalMs) * 100;
 		// Too early in the window to have a rate: report pace, not a guess.
-		const enough = elapsedMs >= totalMs * base.MIN_PROJECTION_FRACTION;
-		const straightEta = enough && pct > 0 && pct < 100 ? startMs + elapsedMs * (100 / pct) : pct >= 100 ? nowMs : null;
+		// Nor is there one at 0%: "0% by reset" would be a guess too.
+		const enough = pct > 0 && elapsedMs >= totalMs * base.MIN_PROJECTION_FRACTION;
+		const straightEta = enough && pct < 100 ? startMs + elapsedMs * (100 / pct) : pct >= 100 ? nowMs : null;
 		const weights = activityWeights(history);
 		const useActivity = !!(enough && weights && weights.spanDays >= 21);
-		let etaMs = straightEta, projectedFinishPct = enough ? Math.min(999, pct * (totalMs / elapsedMs)) : null;
-		if (useActivity && pct > 0 && pct < 100) {
+		let etaMs = straightEta, projectedFinishPct = enough ? pct * (totalMs / elapsedMs) : null;
+		// Pausing from now until X skips the burn due before X; the excess
+		// over 100% is what must be skipped, on whichever shape is used.
+		let resumeAtMs = null;
+		if (straightEta && straightEta < resetMs) {
+			resumeAtMs = nowMs + (projectedFinishPct - 100) * elapsedMs / pct;
+		}
+		if (enough) projectedFinishPct = Math.min(999, projectedFinishPct);
+		if (useActivity && pct < 100) {
 			// Burn follows the learned weekday/hour shape. The base rate is
 			// burn per *weighted* hour elapsed, so a busy week so far does
 			// not count its own busyness twice. Walks to the reset, noting
@@ -398,36 +411,37 @@
 					visit(weightAt(t) * hours, t, hours);
 				}
 			};
-			let weighted = 0, level = pct;
+			let weighted = 0;
 			walk(startMs, nowMs, (w) => { weighted += w; });
 			const perWeightedHour = pct / weighted;
-			etaMs = null;
-			walk(nowMs, resetMs, (w, t, hours) => {
-				const next = level + perWeightedHour * w;
-				if (etaMs === null && next >= 100) etaMs = t + ((100 - level) / (next - level)) * hours * 3600000;
-				level = next;
-			});
-			projectedFinishPct = Math.min(999, level);
+			/** Burn from now to the reset; when it first adds up to `target`. */
+			const burnAhead = (target) => {
+				let sum = 0, at = null;
+				walk(nowMs, resetMs, (w, t, hours) => {
+					const next = sum + perWeightedHour * w;
+					if (at === null && next >= target) at = t + ((target - sum) / (next - sum)) * hours * 3600000;
+					sum = next;
+				});
+				return { sum, at };
+			};
+			const ahead = burnAhead(100 - pct);
+			etaMs = ahead.at;
+			resumeAtMs = etaMs === null ? null : burnAhead(pct + ahead.sum - 100).at;
+			projectedFinishPct = Math.min(999, pct + ahead.sum);
 		}
 		const requiredPerDay = remainingMs > 0 ? (100 - pct) / Math.max(1, remainingMs / 86400000) : null;
-		const band = Math.min(1, 0.2 / Math.sqrt(Math.max(0.01, elapsedMs / totalMs)));
-		// Resume-at: pause until X so straight-line burn finishes <=100.
-		let resumeAtMs = null;
-		if (straightEta && straightEta < resetMs && pct > 0) {
-			const burnPerMs = pct / Math.max(1, elapsedMs);
-			const activeMsNeeded = (100 - pct) / burnPerMs;
-			resumeAtMs = resetMs - activeMsNeeded;
-			if (resumeAtMs <= nowMs) resumeAtMs = null;
-		}
+		// Nominal 80% band, as a share of the burn still to come (spent
+		// quota is certain): daily burn varies, over the days left and in
+		// the days the rate was read from. 0.9 is fitted to the simulated
+		// weeks in scripts/calibrate.mjs, not to real accounts.
+		const band = 0.9 * Math.sqrt(86400000 / remainingMs + 86400000 / Math.max(1, elapsedMs));
 		return {
 			pct, expectedPct, deltaPct: pct - expectedPct, projectedFinishPct,
 			etaToLimitMs: etaMs, willHitLimit: !!(etaMs && etaMs < resetMs),
 			method: useActivity ? 'activity-shaped' : 'straight-line',
 			requiredPerDay, resumeAtMs,
-			// Heuristic band on the burn still to come (spent quota is
-			// certain): ±20% at reset, wider the less of the week is seen.
 			range: projectedFinishPct === null ? null : {
-				low: pct + (projectedFinishPct - pct) * (1 - band),
+				low: pct + (projectedFinishPct - pct) * Math.max(0, 1 - band),
 				high: Math.min(999, pct + (projectedFinishPct - pct) * (1 + band))
 			},
 			status: pct - expectedPct > 2 ? 'over' : pct - expectedPct < -2 ? 'under' : 'on'
@@ -440,19 +454,20 @@
 		if (pct === null) return null;
 		// A forecast that declined to project leaves nothing to call waste.
 		if (forecast && num(forecast.projectedFinishPct) === null) return null;
+		// Nor does the first half of a week support a yearly figure.
+		if (num(forecast?.expectedPct) !== null && forecast.expectedPct < 50) return null;
 		const projected = num(forecast?.projectedFinishPct) ?? pct;
-		const unusedPct = Math.max(0, 100 - Math.min(100, projected));
+		const unused = (finish) => Math.max(0, 100 - finish);
+		const unusedPct = unused(projected);
 		const s = base.normalizeSettings ? base.normalizeSettings(settings) : settings || {};
 		const price = num(s.planPrice);
 		return {
 			projectedFinishPct: projected, unusedPct,
+			unusedRange: forecast?.range ? { low: unused(forecast.range.high), high: unused(forecast.range.low) } : null,
 			monthlyWaste: price ? price * (unusedPct / 100) : null,
 			yearlyWaste: price ? price * 12 * (unusedPct / 100) : null,
 			currency: s.planCurrency || 'USD',
-			underUseAlert: unusedPct >= 40,
-			label: price && unusedPct > 0
-				? `~${Math.round(unusedPct)}% projected unused ≈ ${s.planCurrency || 'USD'} ${(price * 12 * unusedPct / 100).toFixed(0)}/yr at your entered price`
-				: `~${Math.round(unusedPct)}% projected unused (enter plan price for $ math)`
+			underUseAlert: unusedPct >= 40
 		};
 	}
 	function planFit(history) {
@@ -462,50 +477,69 @@
 		const maxWeekly = Math.max(...pts.map((p) => p.weekly));
 		// Separate arrivals at the cap, not snapshots taken while capped.
 		const hits = pts.filter((p, i) => p.weekly >= 99 && !(i > 0 && pts[i - 1].weekly >= 99)).length;
-		if (maxWeekly < 50) return { advice: 'downgrade-candidate', maxWeekly, label: `weekly peak ${Math.round(maxWeekly)}% in local history — a cheaper plan may fit` };
-		if (hits >= 2) return { advice: 'upgrade-or-credits', maxWeekly, label: 'repeatedly hitting weekly cap in local history — compare upgrade vs credit spend' };
-		return { advice: 'fits', maxWeekly, label: 'usage fits current plan in local history' };
+		if (maxWeekly < 50) return { advice: 'downgrade-candidate', maxWeekly };
+		if (hits >= 2) return { advice: 'upgrade-or-credits', maxWeekly };
+		return { advice: 'fits', maxWeekly };
 	}
 
 	// ---------- 7. Messages-left v2 ----------
-	function sessionJumps(history, model = null) {
-		const pts = historyPoints(history, 'session');
+	/**
+	 * Rises between snapshots, as message costs. Only the week before the
+	 * newest point: older history is thinned to hourly, which merges
+	 * messages. When enough points are stamped as one send from this
+	 * browser, only those count: other rises may hold several messages.
+	 */
+	function costJumps(history, key, model = null) {
+		const pts = historyPoints(history, key);
+		const since = pts.length ? pts[pts.length - 1].t - 7 * 86400000 : 0;
 		const jumps = [];
 		for (let i = 1; i < pts.length; i++) {
-			const jump = pts[i].session - pts[i - 1].session;
-			if (jump > 0.05 && jump < 50 && pts[i].t - pts[i - 1].t < 6 * 3600000) {
-				jumps.push({ jump, model: pts[i].model || null, contextTokens: pts[i].contextTokens || null });
+			const jump = pts[i][key] - pts[i - 1][key];
+			if (jump > (key === 'weekly' ? 0.01 : 0.05) && jump < 50 && pts[i].t >= since && pts[i].t - pts[i - 1].t < 6 * 3600000
+				&& (!model || !pts[i].model || modelFamily(pts[i].model) === modelFamily(model))) {
+				jumps.push({ jump, model: pts[i].model || null, contextTokens: pts[i].contextTokens || null, sent: pts[i].weightedTokens > 0 });
 			}
 		}
-		return model ? jumps.filter((j) => !j.model || modelFamily(j.model) === modelFamily(model)) : jumps;
+		const sent = jumps.filter((j) => j.sent);
+		return sent.length >= 5 ? sent : jumps;
+	}
+	function sessionJumps(history, model = null) { return costJumps(history, 'session', model); }
+	/**
+	 * How many more messages fit in `remaining`, from 3+ past costs. The
+	 * point divides by the mean: costs are right-skewed, so the median
+	 * overstates the count. Nominal 80% range: cost noise over that many
+	 * messages plus how loosely n samples pin the mean (wider for small
+	 * n), and never under 15%. Assumes future costs resemble past ones.
+	 */
+	function countLeft(remaining, costs) {
+		const n = costs.length;
+		const mean = costs.reduce((a, c) => a + c, 0) / n;
+		const mid = remaining / mean;
+		const cv2 = costs.reduce((a, c) => a + (c - mean) ** 2, 0) / (n - 1) / mean ** 2;
+		const half = Math.max(0.15 * mid, Z80 * (1 + 0.95 / (n - 1)) * Math.sqrt(cv2 * (mid + mid * mid / n)));
+		return { mid, low: Math.max(0, Math.floor(mid - half)), high: Math.floor(mid + half) };
 	}
 	function messagesLeftV2(history, usage, { model = null, contextTokens = null } = {}) {
+		// No-5h plans: weekly jumps, not session jumps at weekly scale.
 		const useWeekly = num(usage?.five_hour?.utilization) === null;
 		const pct = useWeekly ? num(usage?.seven_day?.utilization) : num(usage?.five_hour?.utilization);
 		if (pct === null) return null;
 		if (pct >= 100) return { fresh: 0, thisChat: 0, range: { low: 0, high: 0 } };
-		// No-5h plans: weekly jumps, not session jumps at weekly scale.
-		const jumps = useWeekly
-			? (() => { const pts = historyPoints(history, 'weekly'); const out = [];
-				for (let i = 1; i < pts.length; i++) { const j = pts[i].weekly - pts[i - 1].weekly;
-					if (j > 0.01 && j < 50 && pts[i].t - pts[i - 1].t < 6 * 3600000) out.push({ jump: j, model: pts[i].model || null, contextTokens: pts[i].contextTokens || null }); }
-				return model ? out.filter((j) => !j.model || modelFamily(j.model) === modelFamily(model)) : out; })()
-			: sessionJumps(history, model);
+		const jumps = costJumps(history, useWeekly ? 'weekly' : 'session', model);
 		if (jumps.length < 3) return null;
 		const values = jumps.map((j) => j.jump);
-		const p50 = median(values), p90 = quantile(values, 0.9);
-		const fresh = Math.floor((100 - pct) / p50);
+		const { mid, low, high } = countLeft(100 - pct, values);
+		const fresh = Math.floor(mid);
 		// This-chat messages scale with context size vs typical jump context.
 		let thisChat = fresh;
 		const contexts = jumps.map((j) => j.contextTokens).filter((c) => num(c) > 0);
 		if (num(contextTokens) > 0 && contexts.length >= 3) {
 			const typical = median(contexts);
-			const scale = Math.max(0.5, Math.min(4, contextTokens / Math.max(1000, typical)));
-			thisChat = Math.floor((100 - pct) / (p50 * scale));
+			thisChat = Math.floor(mid / Math.max(0.5, Math.min(4, contextTokens / Math.max(1000, typical))));
 		} else if (num(contextTokens) > 100000) {
 			thisChat = Math.floor(fresh / 2); // large-context heuristic, labelled estimate
 		}
-		return { fresh, thisChat, range: { low: Math.floor((100 - pct) / p90), high: fresh }, medianJump: p50, samples: jumps.length };
+		return { fresh, thisChat, range: { low, high }, medianJump: median(values), samples: jumps.length };
 	}
 
 	// ---------- 8. Credits burn-down ----------
@@ -516,8 +550,13 @@
 		// Prefer the spend counter; fall back to balance drawdown. Resets
 		// and top-ups show as negative burn and are dropped.
 		const series = (key, sign) => pts.filter((p) => num(p[key]) !== null).map((p) => ({ t: p.t, v: sign * p[key] }));
-		const opts = { halfLifeH: 72, minGapH: 0.96 };
-		const rate = decayedRate(series('creditsSpent', 1), nowMs, opts) || decayedRate(series('creditsBalance', -1), nowMs, opts);
+		// Every gap counts, short busy ones too, but under a day of
+		// watching is not a daily rate.
+		const rateOf = (points) => {
+			const r = decayedRate(points, nowMs, 72);
+			return r && r.hours >= 24 ? r : null;
+		};
+		const rate = rateOf(series('creditsSpent', 1)) || rateOf(series('creditsBalance', -1));
 		const perDay = rate ? rate.perHour * 24 : null;
 		const balance = num(credits.balance);
 		const daysLeft = perDay > 0 && balance !== null ? balance / perDay : null;
@@ -535,32 +574,36 @@
 	function drainAnomaly(history, nowMs = Date.now()) {
 		const pts = historyPoints(history, 'session');
 		if (pts.length < 8) return null;
-		const recent = pts.filter((p) => p.t >= nowMs - 3600000);
-		const recentDelta = recent.length >= 2 ? recent[recent.length - 1].session - recent[0].session : 0;
-		const hourly = [];
+		// Last hour against the burn per hour of earlier *active* hours:
+		// idle time would make any busy hour look like a drain. After a
+		// reset the new level is itself burn, so a reset hides nothing.
+		const since = nowMs - 3600000;
+		let recentDelta = 0, burned = 0, activeH = 0, rises = 0;
 		for (let i = 1; i < pts.length; i++) {
-			const dtH = (pts[i].t - pts[i - 1].t) / 3600000;
+			const from = pts[i - 1].t, to = pts[i].t, dtH = (to - from) / 3600000;
+			if (dtH <= 0 || dtH >= 6 || to > nowMs) continue;
 			const d = pts[i].session - pts[i - 1].session;
-			if (dtH > 0.05 && dtH < 6 && d >= 0) hourly.push(d / dtH);
+			const burn = d < 0 ? pts[i].session : d;
+			if (to > since) recentDelta += burn * Math.min(1, (to - since) / (to - from));
+			else if (burn > 0) { burned += burn; activeH += Math.min(1, dtH); rises++; }
 		}
-		const baseline = median(hourly);
-		if (!baseline || baseline <= 0) return null;
-		const ratio = recentDelta / baseline; // last hour vs typical pts/hour
+		if (rises < 3) return null;
+		const baseline = burned / Math.max(1, activeH);
+		const ratio = recentDelta / baseline; // last hour vs a typical active hour
 		return {
 			recentDelta, baselinePerHour: baseline, ratio,
-			alert: recentDelta >= 10 && ratio >= 3,
-			label: recentDelta >= 10 && ratio >= 3
-				? `this hour burned ~${ratio.toFixed(1)}× your normal rate — check for a runaway chat/tool loop` : ''
+			alert: recentDelta >= 10 && ratio >= 3
 		};
 	}
 
 	// ---------- 10. Advisor tips, non-double-counted ----------
 	function advisorTips({ composition = null, cache = null, usage = null, messages = null } = {}) {
 		const tips = [];
-		let remainingFraction = 1; // savings apply to what previous tips leave
+		// Savings are rules of thumb, not measurements, and are labelled so.
+		let remainingFraction = 1; // each applies to what previous tips leave
 		const add = (id, text, savingPct, vars) => { // vars: the numbers, for translations
 			const effective = Math.max(0, Math.min(90, savingPct)) * remainingFraction;
-			remainingFraction *= 1 - effective / 100;
+			remainingFraction *= 1 - Math.max(0, Math.min(90, savingPct)) / 100;
 			tips.push({ id, text, savingPct: Math.round(effective * 10) / 10, vars });
 		};
 		if (composition && composition.pct >= 80) {
@@ -587,7 +630,8 @@
 		const pts = historyPoints(history, 'weekly');
 		for (let i = 1; i < pts.length; i++) {
 			const d = pts[i].weekly - pts[i - 1].weekly;
-			if (d <= 0 || d > 50) continue;
+			// Over a long gap the burn's hour is unknown (see activityWeights).
+			if (d <= 0 || d > 50 || pts[i].t - pts[i - 1].t > 6 * 3600000) continue;
 			const date = new Date(pts[i].t);
 			grid[date.getDay()][date.getHours()] += d;
 		}
@@ -664,7 +708,7 @@
 		contextComposition, turnsToFull, detectCompaction, inferContextTier,
 		PRICING, PRICING_VERSION, pricingFor, apiEquivalentCost, cacheEconomics,
 		sessionForecast, activityWeights, weeklyForecast, wasteMath, planFit,
-		sessionJumps, messagesLeftV2, creditsBurn, drainAnomaly, advisorTips,
+		sessionJumps, countLeft, messagesLeftV2, creditsBurn, drainAnomaly, advisorTips,
 		usageHeatmap, detectResets, parseHistoryImport, mergeHistory, formatMoney
 	});
 	CC.shared = base;

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// calibrate.mjs — measure messages-left error and the real coverage of the
-// nominal 80% bands on synthetic traces. Synthetic, so it checks the math,
+// calibrate.mjs — measure the real coverage of every nominal 80% band
+// (messages left, session, weekly, pre-send) on synthetic traces. Synthetic, so it checks the math,
 // not how any real account behaves.
 // No network. Run: node scripts/calibrate.mjs
 import { createRequire } from 'node:module';
+process.env.TZ = 'UTC'; // forecasts use local hours; keep runs identical everywhere
 const require = createRequire(import.meta.url);
 require('../src/shared/core.js');
 require('../src/shared/usage.js');
@@ -23,22 +24,43 @@ function mulberry32(seed) {
 }
 
 const rand = mulberry32(0xC0FFEE);
-const now = Date.now();
-const trueJump = 4; // each message costs 4 session points
-const history = [{ t: now - 40 * 60000, session: 0, weekly: 10, model: 'claude-sonnet-4' }];
-let session = 0;
-for (let i = 0; i < 20; i++) {
-	const noise = (rand() - 0.5) * 1.2;
-	session = Math.min(99, session + trueJump + noise);
-	history.push({ t: now - (19 - i) * 60000, session, weekly: 10 + i * 0.4, model: 'claude-sonnet-4' });
+const H = 3600000, DAY = 24 * H;
+const now = Date.parse('2026-12-23T12:00:00Z');
+// Box-Muller; lognormal costs are right-skewed like real messages.
+const gauss = () => Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
+const pctOf = (hits, n) => Number(((100 * hits) / n).toFixed(1));
+
+// Messages left: n past sends, then keep sending until the limit and count.
+const messagesLeft = {};
+for (const sigma of [0.2, 0.6, 1]) {
+	for (const n of [3, 10, 40]) {
+		let hits = 0, error = 0, medianError = 0;
+		const runs = 1500;
+		for (let run = 0; run < runs; run++) {
+			const cost = 0.6 + rand() * 1.2;
+			const send = () => Math.min(49, Math.max(0.06, cost * Math.exp(sigma * gauss())));
+			// Start a new session at 50%, so n sends fit whatever they cost.
+			const history = [];
+			let session = 100;
+			for (let i = 0; i < n; i++) {
+				const t = now - (n - i) * 60000;
+				if (session > 50) { session = 0; history.push({ t: t - 30000, session, weekly: 1 }); }
+				session += send();
+				history.push({ t, session, weekly: 1, weightedTokens: 9000 });
+			}
+			const used = rand() * 80;
+			const est = analytics.messagesLeftV2(history, { five_hour: { utilization: used } });
+			let truth = 0;
+			for (let level = used + send(); level <= 100; level += send()) truth++;
+			if (truth >= est.range.low && truth <= est.range.high) hits++;
+			error += (est.fresh - truth) / Math.max(1, truth);
+			medianError += (Math.floor((100 - used) / est.medianJump) - truth) / Math.max(1, truth);
+		}
+		messagesLeft[`skew ${sigma}, ${n} sends`] = {
+			coveragePct: pctOf(hits, runs), meanErrorPct: pctOf(error, runs), meanErrorPctIfMedian: pctOf(medianError, runs)
+		};
+	}
 }
-const usage = {
-	five_hour: { utilization: session, resets_at: new Date(now + 2 * 3600000).toISOString() },
-	seven_day: { utilization: 18, resets_at: new Date(now + 3 * 86400000).toISOString() }
-};
-const range = require('../src/shared/usage.js').estimateMessagesRange(history, usage);
-const left = analytics.messagesLeftV2(history, usage, { model: 'claude-sonnet-4' });
-const trueLeft = Math.floor((100 - session) / trueJump);
 
 const observations = [];
 for (let i = 0; i < 40; i++) {
@@ -50,17 +72,9 @@ for (let i = 0; i < 40; i++) {
 	});
 }
 const acc = shared.forecastAccuracy(observations);
-const coverage = left && left.range
-	? (trueLeft >= left.range.low && trueLeft <= left.range.high)
-	: false;
-
-// Box-Muller; lognormal costs are right-skewed like real messages.
-const gauss = () => Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
-const pctOf = (hits, n) => Number(((100 * hits) / n).toFixed(1));
 
 // Session forecast: Poisson arrivals, lognormal costs, forecast mid-window,
 // compare with where the same trace really ends.
-const H = 3600000;
 let sessionRuns = 0, sessionHits = 0, sessionRefused = 0, incoherent = 0;
 const sessionErrors = [];
 for (let run = 0; run < 2000; run++) {
@@ -87,6 +101,42 @@ for (let run = 0; run < 2000; run++) {
 const sessionCoverage = pctOf(sessionHits, sessionRuns);
 const meanSessionError = sessionErrors.reduce((a, b) => a + b, 0) / sessionErrors.length;
 
+// Weekly forecast: random waking hours, weekend share, and day-to-day
+// swings; forecast at a random moment, compare with where the week ends.
+// Without history the forecast is straight-line, with 4 weeks shaped.
+const weeklyCoverage = {};
+for (const weeks of [0, 4]) {
+	for (const [from, to] of [[0.03, 0.15], [0.15, 0.4], [0.4, 0.7], [0.7, 0.97]]) {
+		let hits = 0, runs = 0;
+		for (let run = 0; run < 600; run++) {
+			const at = now - Math.floor(rand() * 168) * H;
+			const start = at - Math.round((from + rand() * (to - from)) * 168) * H, reset = start + 7 * DAY;
+			const wake = 6 + rand() * 6, awake = 8 + rand() * 8, weekend = rand();
+			const perDay = 4 + rand() * 12, swing = 0.2 + rand() * 0.5;
+			const days = new Map(), history = [];
+			let level = 0, current = 0;
+			for (let t = start - weeks * 7 * DAY; t < reset; t += H) {
+				if ((start - t) % (7 * DAY) === 0) level = 0;
+				const day = Math.floor(t / DAY), date = new Date(t), hour = date.getUTCHours();
+				if (!days.has(day)) days.set(day, Math.exp(swing * gauss()) * (date.getUTCDay() % 6 ? 1 : weekend));
+				if (hour >= wake && hour < wake + awake && rand() < 0.6) level += (perDay / awake / 0.6) * days.get(day) * (0.5 + rand());
+				if (t >= at) continue;
+				history.push({ t: t + H, session: 1, weekly: Math.min(100, level) });
+				if (t >= start) current = level;
+			}
+			if (current >= 99) continue;
+			const f = analytics.weeklyForecast(history, {
+				seven_day: { utilization: current, resets_at: new Date(reset).toISOString() }
+			}, at);
+			if (!f.range) continue;
+			runs++;
+			if (f.range.low > f.projectedFinishPct || f.projectedFinishPct > f.range.high || f.range.low < current) incoherent++;
+			if (level >= f.range.low && level <= f.range.high) hits++;
+		}
+		weeklyCoverage[`${weeks ? 'shaped' : 'straight'}, ${from * 100}-${to * 100}% of week`] = pctOf(hits, runs);
+	}
+}
+
 // Pre-send band: fit uncertainty on n past errors, score the next message.
 const bandCoverage = {};
 for (const n of [3, 10, 40, 150]) {
@@ -104,11 +154,7 @@ for (const n of [3, 10, 40, 150]) {
 }
 
 const report = {
-	trueJump,
-	sessionUsed: Number(session.toFixed(2)),
-	trueMessagesLeft: trueLeft,
-	estimateRange: left?.range || range,
-	rangeCoversTruth: coverage,
+	messagesLeft,
 	forecastSamples: acc.samples,
 	medianErrorFactor: acc.medianErrorFactor,
 	uncertaintyFactor: acc.uncertaintyFactor,
@@ -117,11 +163,14 @@ const report = {
 	sessionMeanErrorPts: Number(meanSessionError.toFixed(2)),
 	sessionForecasts: sessionRuns,
 	sessionRefused,
+	weeklyBandCoveragePct: weeklyCoverage,
 	preSendBandCoveragePctBySamples: bandCoverage
 };
 console.log(JSON.stringify(report, null, 2));
-if (!coverage) {
-	console.error('CALIBRATION: messages-left range missed the known truth');
+// Steady costs may over-cover: that range has a deliberate 15% floor.
+if (Object.values(messagesLeft).some((m) => m.coveragePct < 72)
+	|| Object.entries(messagesLeft).some(([key, m]) => !key.startsWith('skew 0.2') && m.coveragePct > 92)) {
+	console.error('CALIBRATION: messages-left coverage outside 72-92% (nominal 80%)');
 	process.exit(1);
 }
 if (!(acc.medianErrorFactor > 0.9 && acc.medianErrorFactor < 1.4)) {
@@ -129,7 +178,7 @@ if (!(acc.medianErrorFactor > 0.9 && acc.medianErrorFactor < 1.4)) {
 	process.exit(1);
 }
 if (incoherent) {
-	console.error(`CALIBRATION: ${incoherent} session bands exclude their own point or spent quota`);
+	console.error(`CALIBRATION: ${incoherent} forecast bands exclude their own point or spent quota`);
 	process.exit(1);
 }
 // Nominal 80%, with slack for the normal approximation on lumpy traces.
@@ -139,5 +188,9 @@ if (sessionCoverage < 72 || sessionCoverage > 92) {
 }
 if (Object.values(bandCoverage).some((c) => c < 72 || c > 92)) {
 	console.error('CALIBRATION: pre-send band coverage outside 72-92% (nominal 80%)');
+	process.exit(1);
+}
+if (Object.values(weeklyCoverage).some((c) => c < 70 || c > 92)) {
+	console.error('CALIBRATION: weekly band coverage outside 70-92% (nominal 80%)');
 	process.exit(1);
 }
