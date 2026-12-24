@@ -108,11 +108,14 @@
 		const el = $('messages-left');
 		el.hidden = !range;
 		if (range) {
-			// Range already says estimate; tilde only on a single number.
+			// Sentence hero: "About 5 messages left this session."
+			// Narrow ranges collapse to their midpoint (About carries
+			// the uncertainty); wide ranges stay a range.
+			const mid = Math.round((range.low + range.high) / 2);
 			$('messages-count').textContent = range.high === 0 ? '0'
-				: range.low === range.high ? `~${range.high}` : `${range.low}–${range.high}`;
+				: range.high - range.low <= 2 ? `About ${mid}` : `About ${range.low}–${range.high}`;
 			$('messages-label').textContent =
-				`message${range.high === 1 ? '' : 's'} left ${heroWeekly ? 'this week' : 'this session'}, at your usual length`;
+				`message${range.high === 1 ? '' : 's'} left ${heroWeekly ? 'this week' : 'this session'}.`;
 		}
 		// The one verdict, warning only: silence means it lasts
 		// until reset (a reassurance next to a low hero number

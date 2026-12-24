@@ -6,6 +6,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (editorial sentence hero)
+- Blind A/B of four concepts (dark ring, editorial sentence,
+  Swiss % used, soft cards) picked editorial/cards; shipped the
+  editorial sentence: "About 5 messages left this session."
+  (narrow ranges collapse to midpoint, wide stay a range),
+  identical session/weekly rows with reset above each bar,
+  charcoal weekly fill, eyebrow header. Welcome mock synced.
+
 ### Changed (messages-left hero)
 - Popup default view is now a messages-left hero ("4–6 messages
   left this session, at your usual length"), a warning-only

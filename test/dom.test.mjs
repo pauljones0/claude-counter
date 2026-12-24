@@ -138,8 +138,8 @@ test('popup renders limits-shape usage (both windows + buckets + peak/working ro
 	assert.doesNotMatch(popupHtml, /On track|Runs out first|Keep going|even pace|low-label/);
 	// Hero leads: count + label, one verdict with its reset.
 	assert.equal(doc.byId.get('hero').hidden, false);
-	assert.equal(doc.byId.get('messages-count').textContent, '4–6');
-	assert.equal(doc.byId.get('messages-label').textContent, 'messages left this session, at your usual length');
+	assert.equal(doc.byId.get('messages-count').textContent, 'About 5');
+	assert.equal(doc.byId.get('messages-label').textContent, 'messages left this session.');
 	assert.equal(doc.byId.get('messages-left').hidden, false);
 	// Warning-only verdict: on pace here, so no verdict line.
 	assert.equal(doc.byId.get('verdict').hidden, true);
@@ -253,7 +253,7 @@ test('popup default view is minimal: extras collapsed behind Details/Settings', 
 	assert.doesNotMatch(popupHtml, /summary-sub|summary-preview|History and exports|Bars, alerts and display/);
 	// Bottom padding so Settings never sits on the popup edge.
 	const popupCss = readFileSync(new URL('../src/popup/popup.css', import.meta.url), 'utf8');
-	assert.match(popupCss, /main \{ padding: 16px 18px 18px;/);
+	assert.match(popupCss, /main \{ padding: 20px 24px 18px;/);
 });
 
 test('secondary text clears WCAG AA in both themes (popup + welcome)', () => {
@@ -312,8 +312,8 @@ test('welcome: single column, steps + CTA near top, Example mock, badge visual',
 	assert.doesNotMatch(welcome, /On track|Runs out first|Keep going|One number, one bar/);
 	// Same canonical scenario and exact words as the popup default:
 	// messages hero, one verdict, quiet bars, disclosure previews.
-	for (const label of ['mock-count">4–6<',
-		'messages left this session, at your usual length',
+	for (const label of ['mock-count">About 5<',
+		'messages left this session.',
 		'Resets in 1h 04m (2:33 AM)',
 		'>Session (5h)<', '>Weekly (7d)<',
 		'27% <span class="mock-unit">left</span>',
@@ -338,7 +338,7 @@ test('welcome: single column, steps + CTA near top, Example mock, badge visual',
 	// Single column, large mock.
 	assert.match(welcomeCss, /main \{ max-width: 560px;/);
 	assert.doesNotMatch(welcomeCss, /grid-template-columns: minmax\(0, 1fr\)|repeat\(3, 1fr\)/);
-	assert.match(welcomeCss, /\.mock-count \{[^}]*font-size: 52px;/);
+	assert.match(welcomeCss, /\.mock-messages \{[^}]*font-size: 30px;/);
 	const words = welcome.replace(/<!--[\s\S]*?-->/g, '').replace(/<script[\s\S]*?<\/script>/g, '')
 		.replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length;
 	assert.ok(words <= 120, `welcome is ${words} words, expected <=120 (round 5 was 126)`);
