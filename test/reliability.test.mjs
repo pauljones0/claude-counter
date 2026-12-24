@@ -201,3 +201,37 @@ test('settings: new keys normalize, junk rejected', () => {
 	assert.equal(out.showPeak, false);
 	assert.equal(s.normalizeSettings({ peakMode: 'local', workWeekends: true }).peakMode, 'local');
 });
+
+test('zero reading: judged per used window, not by the latest reset', () => {
+	const now = Date.now();
+	const win = (utilization, resetMs) => ({ utilization, resets_at: resetMs ? new Date(resetMs).toISOString() : null });
+	const snap = (five, seven, nowMs, extra = {}) => s.makeSnapshot({ usage: { five_hour: five, seven_day: seven, ...extra }, nowMs });
+	const accepted = (prev, at) => {
+		const next = snap(win(0, null), win(0, null), at);
+		return s.mergeSnapshot(prev, next, at) === next;
+	};
+	const H = 3600000;
+	// Session reset with an unused week: no wait for the weekly reset.
+	const light = snap(win(3, now + H), win(0, now + 100 * H), now);
+	assert.equal(accepted(light, now + H / 2), false);
+	assert.equal(accepted(light, now + 2 * H), true);
+	// A used week still blocks zeros until its own reset.
+	assert.equal(accepted(snap(win(3, now + H), win(9, now + 100 * H), now), now + 2 * H), false);
+	// So does a used model bucket.
+	const bucket = { buckets: [{ key: 'seven_day_opus', pct: 30, resets_at: new Date(now + 100 * H).toISOString() }] };
+	assert.equal(accepted(snap(win(3, now + H), win(0, null), now, bucket), now + 2 * H), false);
+	// No reset time: the window's length decides, instead of never.
+	const undated = snap(win(5, null), null, now);
+	assert.equal(accepted(undated, now + H), false);
+	assert.equal(accepted(undated, now + 6 * H), true);
+});
+
+test('limit-refused: absurd retry hints yield no reset time', () => {
+	for (const error of [{ type: 'rate_limit_error', retry_after: 1e308 },
+		{ type: 'rate_limit_error', message: 'Try again in 99999999999999 hours' }]) {
+		const out = s.parseLimitRefused({ error }, 429);
+		assert.equal(out.refused, true);
+		assert.equal(out.resetsAtMs, null);
+	}
+	assert.ok(s.parseLimitRefused({ error: { type: 'rate_limit_error', retry_after: 60 } }, 429).resetsAtMs > Date.now());
+});

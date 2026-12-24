@@ -234,6 +234,7 @@
 	 * (the page world cannot load extension shared code). Keep in sync.
 	 */
 	const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+	const isId = (v) => typeof v === 'string' && ID_RE.test(v);
 	function validateRequest(data) {
 		if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
 		if (data.cc !== CC_MARKER || data.type !== 'cc:request') return null;
@@ -241,9 +242,9 @@
 		if (!['usage', 'conversation', 'ping'].includes(data.kind)) return null;
 		const payload = data.payload;
 		if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
-		if (data.kind === 'usage' && !ID_RE.test(String(payload.orgId || ''))) return null;
+		if (data.kind === 'usage' && !isId(payload.orgId)) return null;
 		if (data.kind === 'conversation'
-			&& (!ID_RE.test(String(payload.orgId || '')) || !ID_RE.test(String(payload.conversationId || '')))) return null;
+			&& (!isId(payload.orgId) || !isId(payload.conversationId))) return null;
 		return data;
 	}
 

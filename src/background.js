@@ -55,20 +55,8 @@ function storeWrite(write, opts = {}) {
 		const stored = await ext.storage.local.get(keys);
 		const merged = shared.mergeStorageWrite(stored, write, opts);
 		if (!Object.keys(merged).length) return merged;
-		try {
-			await ext.storage.local.set(merged);
-			return merged;
-		} catch (err) {
-			if (!/quota/i.test(`${err?.name || ''} ${err?.message || err}`)) throw err;
-			// Shed the bulkiest optional state here, on the chain,
-			// and retry once. A second failure reaches the sender.
-			console.warn('Claude Counter: storage quota, trimming profiles', err);
-			const profiles = 'ccProfiles' in merged
-				? merged.ccProfiles : (await ext.storage.local.get(['ccProfiles'])).ccProfiles;
-			const trimmed = { ...merged, ccProfiles: shared.trimProfilesForQuota(profiles) };
-			await ext.storage.local.set(trimmed);
-			return trimmed;
-		}
+		// Returns what was stored, so senders adopt any quota trimming.
+		return shared.setWithQuotaRecovery(ext.storage.local, merged);
 	});
 }
 
@@ -115,6 +103,11 @@ async function refreshBadgeNow() {
 	lastBadge = sig; // only after writes succeed, so failures retry
 }
 
+/** One failed notification must not swallow the ones after it. */
+async function notify(id, options) {
+	try { await ext.notifications.create(id, options); } catch (err) { swallow('notification')(err); }
+}
+
 async function maybeAlert(prevSnapshot, nextSnapshot) {
 	if (!nextSnapshot?.usage) return;
 	// Org switch: prev is another account's reading; crossings/resets
@@ -134,7 +127,7 @@ async function maybeAlert(prevSnapshot, nextSnapshot) {
 
 	for (const { key, threshold, pct } of settings.alerts
 		? shared.crossedThresholds(prevSnapshot?.usage, nextSnapshot.usage, settings.alertThresholds) : []) {
-		await ext.notifications.create(`cc-${key}-${threshold}`, {
+		await notify(`cc-${key}-${threshold}`, {
 			type: 'basic',
 			iconUrl: ext.runtime.getURL('icons/icon128.png'),
 			title: shared.tf('notifyTitle', locale, { window: windowName(key), pct: Math.round(pct) }),
@@ -143,7 +136,7 @@ async function maybeAlert(prevSnapshot, nextSnapshot) {
 	}
 	if (settings.resetAlerts && shared.detectResets) {
 		for (const { key } of shared.detectResets(prevSnapshot?.usage, nextSnapshot.usage)) {
-			await ext.notifications.create(`cc-reset-${key}-${nextSnapshot.usage?.[key]?.resets_at || 'x'}`, {
+			await notify(`cc-reset-${key}-${nextSnapshot.usage?.[key]?.resets_at || 'x'}`, {
 				type: 'basic', iconUrl: ext.runtime.getURL('icons/icon128.png'),
 				title: shared.tf('resetNotifyTitle', locale, { window: windowName(key) }),
 				message: shared.t('resetNotifyBody', locale)

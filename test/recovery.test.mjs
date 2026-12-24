@@ -1,0 +1,351 @@
+/**
+ * Race and recovery tests: the real content orchestrator, bridge
+ * client, and background worker run in a vm with fake browser APIs.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
+const SHARED = ['core', 'usage', 'i18n', 'analytics', 'advanced', 'reliability', 'storage', 'events']
+	.map((n) => [`src/shared/${n}.js`, read(`src/shared/${n}.js`)]);
+const plain = (v) => JSON.parse(JSON.stringify(v));
+const settle = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
+function deferred() {
+	const d = {};
+	d.promise = new Promise((resolve, reject) => { d.resolve = resolve; d.reject = reject; });
+	return d;
+}
+
+/** Manual clock: timers run only through advance(). */
+function makeClock(start = Date.now()) {
+	let now = start, nextId = 1;
+	const timers = new Map();
+	class FakeDate extends Date {
+		constructor(...args) { if (args.length) super(...args); else super(now); }
+		static now() { return now; }
+	}
+	return {
+		FakeDate, now: () => now,
+		setTimeout: (fn, ms = 0) => { timers.set(nextId, { fn, at: now + ms }); return nextId++; },
+		clearTimeout: (id) => { timers.delete(id); },
+		async advance(ms) {
+			const end = now + ms;
+			await settle();
+			for (;;) {
+				const due = [...timers].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+				if (!due) break;
+				timers.delete(due[0]);
+				now = Math.max(now, due[1].at);
+				due[1].fn();
+				await settle();
+			}
+			now = end;
+			await settle();
+		}
+	};
+}
+
+function makeContext(clock, globals) {
+	const context = vm.createContext({
+		console: { ...console, warn() {} }, URL, Blob, Intl, TextEncoder, AbortController,
+		Date: clock.FakeDate, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, ...globals
+	});
+	context.window = context;
+	context.globalThis = context;
+	for (const [filename, src] of SHARED) vm.runInContext(src, context, { filename });
+	return context;
+}
+
+async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMessage = null } = {}) {
+	const clock = makeClock();
+	const listeners = {};
+	const usageCalls = [], conversationCalls = [], rpc = [], metrics = [], handlers = {};
+	const document = {
+		cookie: `lastActiveOrg=${org}`, hidden: false,
+		addEventListener() {}, querySelector: () => null, querySelectorAll: () => []
+	};
+	const location = { pathname: path, origin: 'https://claude.ai' };
+	const context = makeContext(clock, {
+		document, location, navigator: { language: 'en' },
+		addEventListener: (type, fn) => { (listeners[type] ??= []).push(fn); },
+		removeEventListener() {},
+		chrome: {
+			storage: { local: { get: async () => stored, set: async () => {} }, onChanged: { addListener() {} } },
+			runtime: { sendMessage: async (msg) => {
+				rpc.push(plain(msg));
+				return sendMessage ? sendMessage(msg) : { ok: true, merged: msg.write };
+			} }
+		}
+	});
+	const ui = new Proxy({ lastCachedUntilMs: null, setConversationMetrics: (m) => { if (m) metrics.push(m.id); } },
+		{ get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => { t[k] = v; return true; } });
+	const call = (list, info) => { const d = deferred(); list.push({ ...info, ...d }); return d.promise; };
+	Object.assign(context.ClaudeCounter, {
+		DOM: { USAGE_ANCHORS: [], HEADER_ANCHORS: [] },
+		ui: { CounterUI: function CounterUI() { return ui; } },
+		domWatch: { waitForAny: () => new Promise(() => {}), observe: () => () => {} },
+		injectBridgeOnce: async () => true,
+		tokens: { computeConversationMetrics: async (data) => {
+			if (data.explode) throw new Error('malformed tree');
+			return { id: data.id };
+		} },
+		bridge: {
+			on: (type, fn) => { handlers[type] = fn; },
+			requestUsage: (orgId) => call(usageCalls, { orgId }),
+			requestConversation: (orgId, id) => call(conversationCalls, { orgId, id })
+		}
+	});
+	vm.runInContext(read('src/content/main.js'), context, { filename: 'main.js' });
+	await settle();
+	return {
+		clock, document, usageCalls, conversationCalls, rpc, metrics, handlers,
+		fire: (type) => { for (const fn of listeners[type] || []) fn({}); },
+		navigate: async (to) => {
+			location.pathname = to;
+			for (const fn of listeners['cc:urlchange']) fn();
+			await settle();
+		},
+		writes: (key) => rpc.filter((m) => m.type === 'cc:storage-write' && m.write[key]).map((m) => m.write[key])
+	};
+}
+
+const iso = (ms) => new Date(ms).toISOString();
+const body = (session, resetMs, weekly = 20) => ({ status: 200, body: {
+	five_hour: { utilization: session, resets_at: iso(resetMs) },
+	seven_day: { utilization: weekly, resets_at: iso(resetMs + 3 * 86400000) }
+} });
+const HOUR = 3600000;
+
+test('race: a chat fetched before a switch is never shown on the next chat', async () => {
+	const app = await startMain();
+	assert.equal(app.conversationCalls[0].id, 'c1');
+	await app.navigate('/chat/c2');
+	app.conversationCalls[1].resolve({ id: 'tree-2' });
+	await settle();
+	app.conversationCalls[0].resolve({ id: 'tree-1' }); // slow, lands last
+	await settle();
+	assert.deepEqual(app.metrics, ['tree-2']);
+});
+
+test('recovery: a malformed tree does not strand the queued one', async () => {
+	const app = await startMain();
+	const send = (data) => app.handlers['cc:conversation']({ orgId: 'org-a', conversationId: 'c1', data });
+	await Promise.all([send({ explode: true }), send({ id: 'good' })]);
+	assert.deepEqual(app.metrics, ['good']);
+});
+
+test('race: org switch during a usage fetch discards it and fetches the new org', async () => {
+	const app = await startMain();
+	app.conversationCalls[0].resolve({ id: 't' });
+	await settle();
+	assert.deepEqual(app.usageCalls.map((c) => c.orgId), ['org-a']);
+	app.document.cookie = 'lastActiveOrg=org-b';
+	await app.navigate('/new');
+	app.usageCalls[0].resolve(body(90, app.clock.now() + HOUR));
+	await settle();
+	assert.deepEqual(app.usageCalls.map((c) => c.orgId), ['org-a', 'org-b']);
+	app.usageCalls[1].resolve(body(5, app.clock.now() + HOUR));
+	await app.clock.advance(1500);
+	const snaps = app.writes('ccSnapshot');
+	assert.ok(snaps.length);
+	for (const snap of snaps) {
+		assert.equal(snap.orgId, 'org-b');
+		assert.equal(snap.usage.five_hour.utilization, 5);
+	}
+});
+
+test('race: a write queued before an org switch stays labelled with its own org', async () => {
+	const app = await startMain();
+	app.conversationCalls[0].resolve({ id: 't' });
+	await settle();
+	app.usageCalls[0].resolve(body(40, app.clock.now() + HOUR));
+	await settle();
+	app.document.cookie = 'lastActiveOrg=org-b';
+	await app.navigate('/new');
+	await app.clock.advance(1500);
+	const queued = app.rpc.find((m) => m.write?.ccSnapshot?.orgId === 'org-a');
+	assert.equal(queued.orgId, 'org-a');
+});
+
+test('persistence: queued writes keep flowing after an immediate write, and flush on pagehide', async () => {
+	const app = await startMain();
+	const limit = (u) => app.handlers['cc:message_limit']({ windows: {
+		'5h': { utilization: u, resets_at: iso(app.clock.now() + HOUR) } } });
+	const latest = () => app.writes('ccSnapshot').at(-1)?.usage.five_hour.utilization;
+	limit(0.1);
+	// ccContext is an immediate write: it flushes the queued snapshot.
+	await app.handlers['cc:conversation']({ orgId: 'org-a', conversationId: 'c1', data: { id: 't' } });
+	assert.equal(latest(), 10);
+	limit(0.2);
+	await app.clock.advance(1500);
+	assert.equal(latest(), 20);
+	limit(0.3);
+	app.fire('pagehide');
+	assert.equal(latest(), 30);
+});
+
+test('recovery: a failed rollover refresh is retried until it succeeds', async () => {
+	const app = await startMain();
+	app.conversationCalls[0].resolve({ id: 't' });
+	await settle();
+	app.usageCalls[0].resolve(body(50, app.clock.now() + 2 * 60000));
+	await settle();
+	await app.clock.advance(3 * 60000);
+	assert.equal(app.usageCalls.length, 2);
+	app.usageCalls[1].reject(new Error('Bridge request timed out (usage)'));
+	await app.clock.advance(3 * 60000);
+	assert.equal(app.usageCalls.length, 3);
+	app.usageCalls[2].resolve(body(1, app.clock.now() + 5 * HOUR));
+	await app.clock.advance(10 * 60000);
+	assert.equal(app.usageCalls.length, 3); // handled: no polling loop
+});
+
+test('recovery: Retry-After on a 429 is honoured, then the state clears', async () => {
+	const app = await startMain();
+	app.conversationCalls[0].resolve({ id: 't' });
+	await settle();
+	const resetMs = app.clock.now() + 2 * 60000;
+	app.usageCalls[0].resolve(body(50, resetMs));
+	await settle();
+	const readAt = app.clock.now();
+	await app.clock.advance(3 * 60000);
+	app.usageCalls[1].resolve({ status: 429, body: { error: { type: 'rate_limit_error' } }, retryAfterSec: 600 });
+	await app.clock.advance(9 * 60000);
+	assert.equal(app.usageCalls.length, 2);
+	const refused = app.writes('ccSnapshot').at(-1);
+	assert.equal(refused.state, 'limit-refused');
+	assert.equal(refused.updatedAt, readAt); // old numbers keep their age
+	await app.clock.advance(3 * 60000);
+	assert.equal(app.usageCalls.length, 3);
+	app.usageCalls[2].resolve(body(50, resetMs)); // identical numbers
+	await app.clock.advance(1500);
+	assert.equal(app.writes('ccSnapshot').at(-1).state, 'ok');
+});
+
+// ---------- Bridge client ----------
+
+function startBridgeClient(respond) {
+	const clock = makeClock();
+	const sent = [];
+	let onMessage, source;
+	const deliver = (data) => onMessage({ source, origin: 'https://claude.ai', data });
+	const context = makeContext(clock, {
+		location: { origin: 'https://claude.ai' }, crypto: globalThis.crypto,
+		addEventListener: (type, fn) => { onMessage = fn; },
+		postMessage: (msg) => {
+			sent.push(msg);
+			const reply = respond(sent.length);
+			if (reply) deliver({ cc: 'ClaudeCounter', type: 'cc:response', requestId: msg.requestId, ...reply });
+		}
+	});
+	source = vm.runInContext('window', context);
+	vm.runInContext(read('src/content/bridge-client.js'), context);
+	return { clock, sent, bridge: context.ClaudeCounter.bridge };
+}
+const LIMITED = { ok: false, error: 'Rate limited or replayed bridge request' };
+
+test('bridge client: spacing refusals retry with a bound, and stop when superseded', async () => {
+	const ok = startBridgeClient((n) => (n === 1 ? LIMITED : { ok: true, payload: { id: 'x' } }));
+	const result = ok.bridge.requestConversation('org-a', 'c1');
+	await ok.clock.advance(1000);
+	assert.equal((await result).id, 'x');
+	assert.notEqual(ok.sent[0].requestId, ok.sent[1].requestId);
+
+	const always = startBridgeClient(() => LIMITED);
+	const bounded = assert.rejects(always.bridge.requestUsage('org-a'), /Rate limited/);
+	await always.clock.advance(60000);
+	await bounded;
+	assert.equal(always.sent.length, 3);
+
+	const gone = startBridgeClient(() => LIMITED);
+	const superseded = assert.rejects(
+		gone.bridge.requestConversation('org-a', 'c1', { isCurrent: () => false }), /superseded/);
+	await gone.clock.advance(60000);
+	await superseded;
+	assert.equal(gone.sent.length, 1);
+
+	const failed = startBridgeClient(() => ({ ok: false, error: 'Conversation fetch 500' }));
+	await assert.rejects(failed.bridge.requestConversation('org-a', 'c1'), /500/);
+	assert.equal(failed.sent.length, 1); // upstream errors are not retried here
+});
+
+test('bridge client: unreadable response rejects now, not at the timeout', async () => {
+	const app = startBridgeClient(() => ({ ok: true, payload: { blob: 'x'.repeat(2000000) } }));
+	await assert.rejects(app.bridge.requestUsage('org-a'), /Invalid bridge response/);
+});
+
+// ---------- Background worker ----------
+
+function startBackground({ store = {}, quotaBytes = Infinity, createNotification = async () => {} } = {}) {
+	const messageListeners = [];
+	const changeListeners = [];
+	const event = { addListener() {} };
+	const chrome = {
+		storage: {
+			local: {
+				get: async (keys) => Object.fromEntries(keys.filter((k) => k in store).map((k) => [k, plain(store[k])])),
+				set: async (values) => {
+					const next = { ...store, ...plain(values) };
+					if (JSON.stringify(next).length > quotaBytes) throw new Error('QUOTA_BYTES quota exceeded');
+					Object.assign(store, next);
+				}
+			},
+			onChanged: { addListener: (fn) => changeListeners.push(fn) }
+		},
+		runtime: { id: 'ext', getURL: (p) => p, onInstalled: event, onStartup: event,
+			onMessage: { addListener: (fn) => messageListeners.push(fn) } },
+		action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {}, setTitle: async () => {} },
+		notifications: { create: createNotification, onClicked: event },
+		permissions: { contains: async () => true }
+	};
+	const context = makeContext(makeClock(), { chrome, navigator: { language: 'en' } });
+	vm.runInContext(read('src/background.js'), context);
+	return {
+		store,
+		changed: (changes) => changeListeners.forEach((fn) => fn(changes, 'local')),
+		write: (write, extra = {}) => new Promise((resolve) => {
+			messageListeners[0]({ type: 'cc:storage-write', write, ...extra },
+				{ id: 'ext', url: 'https://claude.ai/new' }, resolve);
+		})
+	};
+}
+const points = (n, end = Date.now()) => Array.from({ length: n }, (_, i) =>
+	({ t: end - (n - i) * 600000, session: i % 100, weekly: 5 }));
+
+test('quota: background sheds oldest history, keeps the new snapshot, and stays writable', async () => {
+	const history = points(1500);
+	const bg = startBackground({ store: { ccHistory: history, ccSettings: { theme: 'dark' } }, quotaBytes: 40000 });
+	const snap = { usage: { five_hour: { utilization: 42 } }, state: 'ok', updatedAt: Date.now(), orgId: 'org-a' };
+	const res = await bg.write({ ccSnapshot: snap });
+	assert.equal(res.ok, true);
+	assert.equal(bg.store.ccSnapshot.usage.five_hour.utilization, 42);
+	assert.equal(bg.store.ccSettings.theme, 'dark');
+	assert.equal(bg.store.ccHistory.length, 500);
+	assert.equal(bg.store.ccHistory.at(-1).t, history.at(-1).t);
+	// Hopeless quota reports failure, and the write chain survives it.
+	const full = startBackground({ quotaBytes: 10 });
+	assert.equal((await full.write({ ccSnapshot: snap })).ok, false);
+	assert.match((await full.write({ ccSnapshot: snap })).error, /quota/i);
+});
+
+test('worker restart: a fresh worker merges with storage instead of overwriting it', async () => {
+	const store = {};
+	const [older, newer] = points(2);
+	await startBackground({ store }).write({ ccHistory: [older] }, { orgId: 'org-a' });
+	await startBackground({ store }).write({ ccHistory: [newer] }, { orgId: 'org-a' });
+	assert.deepEqual(store.ccHistory.map((p) => p.t), [older.t, newer.t]);
+});
+
+test('alerts: one failed notification does not swallow the next', async () => {
+	const attempted = [];
+	const bg = startBackground({
+		store: { ccSettings: { alerts: true, alertThresholds: [80, 95] } },
+		createNotification: async (id) => { attempted.push(id); if (attempted.length === 1) throw new Error('boom'); }
+	});
+	const snap = (u) => ({ usage: { five_hour: { utilization: u } }, orgId: 'org-a', updatedAt: Date.now() });
+	bg.changed({ ccSnapshot: { oldValue: snap(50), newValue: snap(97) } });
+	await settle();
+	assert.deepEqual(attempted, ['cc-five_hour-80', 'cc-five_hour-95']);
+});
