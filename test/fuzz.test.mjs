@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import vm from 'node:vm';
+import { read, plain, makeClock, makeContext } from './helpers/vm-app.mjs';
 
 const require = createRequire(import.meta.url);
 require('../src/shared/core.js');
@@ -173,8 +175,10 @@ test('audit regressions: hostile payloads cannot hang or crash parsers', () => {
 	assert.ok(Number.isFinite(s.apiEquivalentCost({ inputTokens: NaN }).usd));
 	assert.ok(Number.isFinite(s.contextComposition({ history: 1e308, tools: 1e308 }).used));
 	// Queue arm expires instead of firing weeks later.
-	const stale = s.queueReminderState({ resetMs: Date.now() - 30 * 86400000 }, null, Date.now());
-	assert.equal(stale.shouldNotify, false);
+	const lateBy = (ms) => s.queueReminderState(null, { queueReminder: true },
+		{ resetMs: Date.now() - ms, window: 'weekly', notifiedForMs: null }).shouldNotify;
+	assert.equal(lateBy(3600000), true);
+	assert.equal(lateBy(30 * 86400000), false);
 	// New-model event reads bucket key/label, not only .model.
 	const ev = s.detectEvents({ five_hour: { utilization: 10 } },
 		{ five_hour: { utilization: 10 }, buckets: [{ key: 'seven_day_opus', label: 'Opus', pct: 5 }] },
@@ -228,4 +232,162 @@ test('fuzz: snapshot and storage merges survive corrupt stored state', () => {
 			updatedAt: junkValue(rand) }, zero));
 		assert.doesNotThrow(() => s.mergeSnapshot(stored.ccSnapshot, zero));
 	}
+});
+
+// ---------- End to end: page bytes -> bridge -> validator -> main -> worker -> storage ----------
+
+/** The real scripts of one claude.ai tab and the worker, joined by a
+ * fake network, message channel and storage area. */
+async function startPipeline() {
+	const idle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => globalThis.setImmediate(r)); };
+	const clock = makeClock(Date.now(), idle);
+	const store = {};
+	const changeListeners = [], workerListeners = [], errors = [];
+	const event = { addListener() {} };
+	const local = {
+		get: async (keys) => plain(Object.fromEntries(keys.filter((k) => k in store).map((k) => [k, store[k]]))),
+		set: async (values) => {
+			const changes = Object.fromEntries(Object.entries(plain(values)).map(([k, v]) => [k, { oldValue: store[k], newValue: v }]));
+			Object.assign(store, plain(values));
+			for (const fn of changeListeners) fn(plain(changes), 'local');
+		}
+	};
+	const storage = { local, onChanged: { addListener: (fn) => changeListeners.push(fn) } };
+	const quiet = { log() {}, warn: (...args) => errors.push(args.map(String).join(' ')), error: (...args) => errors.push(args.map(String).join(' ')) };
+	const worker = makeContext(clock, { console: quiet, navigator: { language: 'en' }, chrome: {
+		storage, permissions: { contains: async () => false },
+		action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {}, setTitle: async () => {} },
+		runtime: { id: 'ext', getURL: (p) => `chrome-extension://ext/${p}`, onInstalled: event, onStartup: event,
+			onMessage: { addListener: (fn) => workerListeners.push(fn) } }
+	} });
+	vm.runInContext(read('src/background.js'), worker, { filename: 'background.js' });
+
+	/** Response stand-in that hands out bytes in uneven chunks. */
+	const respond = (text, { status = 200, type = 'application/json', cut = 7 } = {}) => {
+		const bytes = new TextEncoder().encode(text);
+		const response = { ok: status < 400, status, headers: { get: (h) => (h === 'content-type' ? type : null) },
+			clone: () => response, body: { getReader: () => {
+				let at = 0;
+				return { cancel: async () => {}, read: async () => {
+					if (at >= bytes.length) return { done: true };
+					const value = bytes.slice(at, at += Math.max(cut, Math.ceil(bytes.length / 5)));
+					return { done: false, value };
+				} };
+			} } };
+		return response;
+	};
+	const net = { usage: null, stream: '' };
+	const listeners = {};
+	let self = null;
+	const page = makeContext(clock, {
+		console: quiet, navigator: { language: 'en' }, crypto: globalThis.crypto, TextDecoder, Request, CustomEvent,
+		document: { cookie: 'lastActiveOrg=org-a', hidden: false, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] },
+		location: { pathname: '/new', origin: 'https://claude.ai' }, history: { pushState() {}, replaceState() {} },
+		addEventListener: (type, fn) => { (listeners[type] ??= []).push(fn); }, dispatchEvent: () => true,
+		postMessage: (msg) => {
+			const data = globalThis.structuredClone(msg);
+			globalThis.queueMicrotask(() => { for (const fn of listeners.message) fn({ source: self, origin: 'https://claude.ai', data }); });
+		},
+		fetch: async (url) => (String(url).endsWith('/usage') ? respond(net.usage)
+			: respond(net.stream, { type: 'text/event-stream', cut: net.cut })),
+		chrome: { storage, runtime: { id: 'ext', sendMessage: (msg) => new Promise((resolve) => {
+			workerListeners[0](plain(msg), { id: 'ext', url: 'https://claude.ai/new' }, (reply) => resolve(plain(reply)));
+		}) } }
+	});
+	self = vm.runInContext('window', page);
+	const usageJson = (session, weekly) => ({
+		five_hour: { utilization: session, resets_at: new page.Date(clock.now() + 4 * 3600000).toISOString() },
+		seven_day: { utilization: weekly, resets_at: new page.Date(clock.now() + 90 * 3600000).toISOString() },
+		seven_day_opus: { utilization: 33, resets_at: null }, plan: 'max'
+	});
+	net.usage = JSON.stringify(usageJson(50, 20));
+	vm.runInContext(read('src/injected/bridge.js'), page, { filename: 'bridge.js' });
+	vm.runInContext(read('src/content/bridge-client.js'), page, { filename: 'bridge-client.js' });
+	Object.assign(page.ClaudeCounter, {
+		DOM: { USAGE_ANCHORS: [], HEADER_ANCHORS: [] }, injectBridgeOnce: async () => true,
+		domWatch: { waitForAny: () => new Promise(() => {}), observe: () => () => {} },
+		ui: { CounterUI: function CounterUI() { return new Proxy({ lastCachedUntilMs: null }, { get: (t, k) => (k in t ? t[k] : () => {}) }); } }
+	});
+	vm.runInContext(read('src/content/main.js'), page, { filename: 'main.js' });
+	await clock.advance(2000);
+	return {
+		clock, store, errors, usageJson,
+		stream: async (text, cut) => {
+			Object.assign(net, { stream: text, cut });
+			await page.fetch('https://claude.ai/api/organizations/org-a/chat_conversations/c/completion', { method: 'POST' });
+			await clock.advance(5000);
+		},
+		answer: async (text) => {
+			net.usage = text;
+			await clock.advance(31 * 60000); // past any backoff
+			await local.set({ ccRefreshRequest: clock.now() });
+			await clock.advance(5000);
+		}
+	};
+}
+
+/** Realistic payload with one to three parts broken. */
+function mutate(rand, payload) {
+	const root = { payload: plain(payload) };
+	for (let n = 1 + Math.floor(rand() * 3); n > 0; n--) {
+		let node = root;
+		let key = 'payload';
+		while (node[key] && typeof node[key] === 'object' && Object.keys(node[key]).length && rand() < 0.75) {
+			node = node[key];
+			const keys = Object.keys(node);
+			key = keys[Math.floor(rand() * keys.length)];
+		}
+		if (node === root) continue;
+		const how = rand();
+		if (how < 0.25) delete node[key];
+		else if (how < 0.4) { node[`${key}_v2`] = node[key]; delete node[key]; } else node[key] = junkValue(rand);
+	}
+	return root.payload;
+}
+
+test('fuzz: broken stream frames and usage answers never damage the stored reading', async () => {
+	const rand = rng(0xF00D);
+	const app = await startPipeline();
+	assert.equal(app.store.ccSnapshot?.usage?.five_hour?.utilization, 50);
+	const check = (context) => {
+		const { ccSnapshot: snap, ccHistory: history = [] } = app.store;
+		assert.equal(snap.state, 'ok', context);
+		assert.equal(snap.orgId, 'org-a', context);
+		assert.ok(s.hasUsableUsage(snap.usage), `reading lost: ${context}`);
+		assert.ok(snap.updatedAt <= app.clock.now(), context);
+		for (const pct of [snap.usage.five_hour?.utilization, snap.usage.seven_day?.utilization, ...(snap.usage.buckets || []).map((b) => b.pct)]) {
+			assert.ok(boundedPct(pct), `${pct}: ${context}`);
+		}
+		for (const pt of history) assert.ok(boundedPct(pt.session) && boundedPct(pt.weekly) && pt.t <= app.clock.now(), context);
+	};
+	let accepted = 0;
+	for (let i = 0; i < 300; i++) {
+		const resetSec = Math.floor(app.clock.now() / 1000) + 14400;
+		const windows = { '5h': { utilization: rand(), resets_at: resetSec }, '7d': { utilization: rand(), resets_at: resetSec + 300000 } };
+		const limit = mutate(rand, [{ windows }, { five_hour: windows['5h'], seven_day: windows['7d'] },
+			{ limits: [{ type: 'five_hour', ...windows['5h'] }, { type: 'weekly_opus', ...windows['7d'] }] }][i % 3]);
+		let text = JSON.stringify({ type: 'message_limit', message_limit: limit });
+		if (rand() < 0.1) text = text.slice(0, Math.floor(rand() * text.length)); // connection cut
+		const before = app.store.ccSnapshot.updatedAt;
+		await app.stream(`event: message_limit\r\ndata: ${text}\r\n\r\n`, 1 + Math.floor(rand() * 40));
+		if (app.store.ccSnapshot.updatedAt > before) accepted++;
+		check(text);
+	}
+	assert.ok(accepted > 50, `only ${accepted} frames were readable: the fuzz is not reaching storage`);
+
+	for (let i = 0; i < 60; i++) {
+		const answer = mutate(rand, app.usageJson(10 + rand() * 80, 10 + rand() * 80));
+		// Explicitly stating "no limits" is the one valid way to lose it.
+		if (['five_hour', 'seven_day'].every((k) => (answer?.[k] ?? null) === null)) continue;
+		const text = JSON.stringify(answer);
+		await app.answer(rand() < 0.1 ? text.slice(0, -5) : text);
+		check(text);
+	}
+
+	// Recovery: the next intact answer is shown exactly.
+	await app.answer(JSON.stringify(app.usageJson(12, 34)));
+	assert.equal(app.store.ccSnapshot.usage.five_hour.utilization, 12);
+	assert.equal(app.store.ccSnapshot.usage.seven_day.utilization, 34);
+	assert.equal(app.store.ccFetchStatus.state, 'ok');
+	assert.deepEqual(app.errors, []);
 });

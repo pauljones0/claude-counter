@@ -276,6 +276,16 @@
 		}
 	}
 
+	/** Retry-After as seconds: a number or an HTTP date. Null if absent,
+	 * unreadable, or already past. */
+	function retryAfterSeconds(res) {
+		const value = res.headers.get('retry-after');
+		if (!value) return null;
+		const seconds = Number(value);
+		const wait = Number.isFinite(seconds) ? seconds : Math.ceil((Date.parse(value) - Date.now()) / 1000);
+		return wait > 0 ? wait : null;
+	}
+
 	// Trust boundary: any page script can post cc:request. The bridge
 	// only ever fetches two fixed claude.ai endpoints with validated
 	// IDs (no arbitrary URL/credentials exfiltration), but replayed or
@@ -319,8 +329,7 @@
 					method: 'GET',
 					credentials: 'include'
 				});
-				const retryAfter = Number(res.headers.get('retry-after')) || null;
-				postResponse(requestId, true, { status: bodyError && res.ok ? 502 : res.status, body: json, retryAfterSec: retryAfter }, null);
+				postResponse(requestId, true, { status: bodyError && res.ok ? 502 : res.status, body: json, retryAfterSec: retryAfterSeconds(res) }, null);
 				return;
 			}
 
@@ -334,8 +343,11 @@
 					method: 'GET',
 					credentials: 'include'
 				}, 20000, MAX_CONVERSATION_BYTES);
-				if (!res.ok) throw new Error(`Conversation fetch ${res.status}`);
-				if (!json) throw new Error('Conversation fetch: bad or oversized JSON');
+				if (!res.ok || !json) {
+					postResponse(requestId, false, { status: res.status, retryAfterSec: retryAfterSeconds(res) },
+						res.ok ? 'Conversation fetch: bad or oversized JSON' : `Conversation fetch ${res.status}`);
+					return;
+				}
 				// Response only: the caller owns it. (This used to also
 				// post a cc:conversation event, cloning the whole tree
 				// through postMessage twice.)

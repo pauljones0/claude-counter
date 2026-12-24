@@ -47,6 +47,8 @@
 		constructor() {
 			this._pending = new Map();
 			this._listeners = new Map();
+			this._buckets = new Map(); // type -> rate-limit tokens
+			this._held = new Map(); // type -> latest payload over the rate limit
 
 			window.addEventListener('message', (event) => {
 				if (event.source !== window) return;
@@ -58,7 +60,7 @@
 				// asserted in core/shared; a missing validator is a
 				// broken build, not a reason to trust the page.
 				if (!CC.shared?.validateBridgeEvent) return;
-				const verdict = CC.shared.validateBridgeEvent(data);
+				const verdict = CC.shared.validateBridgeEvent(data, this._pending.get(data?.requestId)?.kind);
 				if (!verdict.ok) {
 					// A response we refuse to read (e.g. over budget) still
 					// settles its request now, not at the timeout.
@@ -67,8 +69,6 @@
 					}
 					return;
 				}
-				if (data.type !== 'cc:response' && !this._admitEvent(data.type)) return;
-
 				if (data.type === 'cc:response') {
 					const { requestId, ok, payload, error } = data;
 					this._settle(requestId, ok, payload, error);
@@ -76,7 +76,10 @@
 				}
 
 				// Events
-				this._emit(data.type, data.payload);
+				if (this._admitEvent(data.type)) {
+					this._held.delete(data.type); // superseded
+					this._emit(data.type, data.payload);
+				} else this._holdLatest(data.type, data.payload);
 			});
 		}
 
@@ -86,9 +89,13 @@
 			this._pending.delete(requestId);
 			clearTimeout(pending.timeoutId);
 			if (!ok) {
-				pending.reject(new Error(typeof error === 'string' && error
-					? error.slice(0, 200) : 'Bridge request failed'));
-			} else if (typeof validResponse === 'function' && !validResponse(pending.kind, payload)) {
+				const err = new Error(typeof error === 'string' && error
+					? error.slice(0, 200) : 'Bridge request failed');
+				// HTTP failures say how, so the caller can back off.
+				if (Number.isInteger(payload?.status)) err.status = payload.status;
+				if (payload?.retryAfterSec > 0) err.retryAfterSec = payload.retryAfterSec;
+				pending.reject(err);
+			} else if (!validResponse(pending.kind, payload)) {
 				pending.reject(new Error('Malformed bridge response'));
 			} else pending.resolve(payload);
 		}
@@ -105,7 +112,6 @@
 			};
 			const [burst, refillMs] = LIMITS[type] || [2, 1000];
 			const now = Date.now();
-			this._buckets = this._buckets || new Map();
 			const bucket = this._buckets.get(type) || { tokens: burst, at: now };
 			bucket.tokens = Math.min(burst, bucket.tokens + (now - bucket.at) / refillMs);
 			bucket.at = now;
@@ -113,6 +119,23 @@
 			bucket.tokens -= 1;
 			this._buckets.set(type, bucket);
 			return true;
+		}
+
+		/** Over the limit, the newest reading matters most (the last frame
+		 * of a stream is the final one): deliver it when a token is back. */
+		_holdLatest(type, payload) {
+			if (!['cc:message_limit', 'cc:measured_usage', 'cc:limit_refused'].includes(type)) return;
+			const waiting = this._held.has(type);
+			this._held.set(type, payload);
+			if (waiting) return;
+			const release = () => {
+				if (!this._held.has(type)) return;
+				if (!this._admitEvent(type)) { setTimeout(release, 500); return; }
+				const latest = this._held.get(type);
+				this._held.delete(type);
+				this._emit(type, latest);
+			};
+			setTimeout(release, 500);
 		}
 
 		_emit(type, payload) {

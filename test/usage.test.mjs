@@ -162,7 +162,13 @@ test('parseMessageLimit scales fractions and second timestamps', () => {
 	assert.ok(Math.abs(parsed.five_hour.utilization - 73.4) < 1e-9);
 	assert.ok(Math.abs(parsed.seven_day.utilization - 41.2) < 1e-9);
 	assert.equal(shared.parseMessageLimit({ windows: { '5h': null, '7d': null } }), null);
-	assert.equal(shared.classifyUsage({ windows: {} }, null), 'no-limits');
+	// Top level, as the bridge and validator accept it. Still a fraction.
+	assert.equal(shared.parseMessageLimit({ five_hour: { utilization: 0.5 } }).five_hour.utilization, 50);
+	// "No limits" has to be stated; unreadable is not the same.
+	assert.equal(shared.classifyUsage({ five_hour: null, limits: [] }, null), 'no-limits');
+	for (const raw of [{ windows: {} }, { five_hour: { used: 1 } }, { five_hour: null, limits: [{ odd: 1 }] }]) {
+		assert.equal(shared.classifyUsage(raw, null), 'unknown');
+	}
 });
 
 test('paceForWindow: over pace, projection, ETA, time-over', () => {

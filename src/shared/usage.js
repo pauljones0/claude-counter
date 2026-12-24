@@ -374,10 +374,11 @@
 		// SSE limits[] utilization is a 0-1 fraction, like windows.
 		const fromLimits = shared?.parseLimitsArray?.(raw, 100) || null;
 		const windows = raw.windows;
-		const five = fromLimits?.five_hour || (windows && typeof windows === 'object'
-			? normalizeWindow(windows['5h'] ?? windows.five_hour ?? windows.session, 5, 100) : null);
-		const seven = fromLimits?.seven_day || (windows && typeof windows === 'object'
-			? normalizeWindow(windows['7d'] ?? windows.seven_day ?? windows.weekly, 24 * 7, 100) : null);
+		// Windows may also sit at the top level, without a wrapper.
+		const five = fromLimits?.five_hour || normalizeWindow(windows?.['5h'] ?? windows?.five_hour ?? windows?.session
+			?? raw.five_hour ?? raw['5h'], 5, 100);
+		const seven = fromLimits?.seven_day || normalizeWindow(windows?.['7d'] ?? windows?.seven_day ?? windows?.weekly
+			?? raw.seven_day ?? raw['7d'], 24 * 7, 100);
 		const extraEarly = shared?.parseUsageBuckets?.(raw, 100);
 		if (!five && !seven && !(fromLimits?.buckets?.length) && !(extraEarly?.buckets?.length)) return null;
 		const out = { five_hour: five, seven_day: seven };
@@ -402,13 +403,16 @@
 		return out;
 	}
 
-	/** 'ok' | 'no-limits' (free plan shape) | 'unknown' (no usable payload). */
+	/**
+	 * 'ok' | 'no-limits' (free plan shape) | 'unknown' (no usable payload).
+	 * No-limits must be said outright: null windows or an empty limits
+	 * list. A limit that is there but unreadable is 'unknown'.
+	 */
 	function classifyUsage(raw, parsed) {
 		if (parsed && (parsed.five_hour || parsed.seven_day || parsed.buckets?.length)) return 'ok';
-		if (raw && typeof raw === 'object' && ('five_hour' in raw || 'seven_day' in raw || 'windows' in raw || 'limits' in raw)) {
-			return 'no-limits';
-		}
-		return 'unknown';
+		if (!raw || typeof raw !== 'object') return 'unknown';
+		const stated = ['five_hour', 'seven_day', 'windows', 'limits'].filter((k) => k in raw).map((k) => raw[k]);
+		return stated.length && stated.every((v) => v === null || (Array.isArray(v) && !v.length)) ? 'no-limits' : 'unknown';
 	}
 
 	/**
@@ -482,9 +486,14 @@
 	// by length + endpoint identity catches in-place pushes/replaces.
 	const normalizeCache = new WeakMap();
 	const historyBytes = new WeakMap(); // normalized array -> exact JSON length
+	const dayOf = (ms) => Math.floor(ms / 86400000) * 86400000;
+	/** Entries are valid for a day; every writer must round alike. */
+	function rememberNormalized(raw, out, nowMs) {
+		normalizeCache.set(raw, { nowMs: dayOf(nowMs), length: raw.length, first: raw[0], last: raw[raw.length - 1], mid: raw[Math.floor(raw.length / 2)], out });
+	}
 	function normalizeHistory(raw, nowMs = Date.now()) {
 		if (!Array.isArray(raw)) return [];
-		nowMs = Math.floor(nowMs / 86400000) * 86400000; // day-bucket for memo cache
+		nowMs = dayOf(nowMs);
 		const hit = normalizeCache.get(raw);
 		if (hit && hit.nowMs === nowMs && hit.length === raw.length && hit.first === raw[0] && hit.last === raw[raw.length - 1] && hit.mid === raw[Math.floor(raw.length / 2)]) {
 			return hit.out;
@@ -508,10 +517,10 @@
 			}))
 			.filter((pt) => pt.session !== null || pt.weekly !== null)
 			.sort((a, b) => a.t - b.t);
-		normalizeCache.set(raw, { nowMs, length: raw.length, first: raw[0], last: raw[raw.length - 1], mid: raw[Math.floor(raw.length / 2)], out });
+		rememberNormalized(raw, out, nowMs);
 		// Already-normalized arrays are a fixed point: seed their entry
 		// so appendHistory's compact(normalized) path stays O(1) here.
-		normalizeCache.set(out, { nowMs, length: out.length, first: out[0], last: out[out.length - 1], mid: out[Math.floor(out.length / 2)], out });
+		rememberNormalized(out, out, nowMs);
 		return out;
 	}
 
@@ -562,7 +571,7 @@
 			if (drop) out = out.slice(drop);
 			historyBytes.set(out, total);
 		}
-		normalizeCache.set(out, { nowMs, length: out.length, first: out[0], last: out[out.length - 1], mid: out[Math.floor(out.length / 2)], out });
+		rememberNormalized(out, out, nowMs);
 		return out;
 	}
 
@@ -617,7 +626,7 @@
 			for (let i = 0; i < start; i++) bytes -= JSON.stringify(history[i]).length + 1;
 			if (bytes <= HISTORY_BYTE_CAP) {
 				historyBytes.set(out, bytes);
-				normalizeCache.set(out, { nowMs, length: out.length, first: out[0], last: out[out.length - 1], mid: out[Math.floor(out.length / 2)], out });
+				rememberNormalized(out, out, nowMs);
 				return out;
 			}
 		}

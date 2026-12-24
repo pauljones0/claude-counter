@@ -484,7 +484,7 @@
 
 	Object.assign(base, {
 		SCHEMA_VERSION, STORAGE_KEYS, migrateStored, validateStorageWrite,
-		applyClearTombstone, mergeStorageWrite, trimProfilesForQuota,
+		applyClearTombstone, clearProfiles, mergeStorageWrite, trimProfilesForQuota,
 		isQuotaError, quotaFallbackWrites, setWithQuotaRecovery,
 		applyStorageWrite, sendStorageWrite,
 		BACKUP_KIND, BACKUP_MAX_BYTES, buildBackup, parseBackup,
