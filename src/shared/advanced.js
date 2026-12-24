@@ -749,9 +749,12 @@
 	function statuslineText(snapshot) {
 		const usage = snapshot?.usage || snapshot || null;
 		const parts = [];
+		// A window that reset after the export no longer has this %.
+		const show = (label, pct, resetsAt) => (Date.parse(resetsAt || '') <= Date.now()
+			? `${label} reset` : `${label} ${Math.round(clamp100(pct))}%`);
 		const fmt = (label, w) => {
 			const pct = num(w?.utilization);
-			return pct === null ? null : `${label} ${Math.round(pct)}%`;
+			return pct === null ? null : show(label, pct, w.resets_at);
 		};
 		const session = fmt('session', usage?.five_hour);
 		const weekly = fmt('weekly', usage?.seven_day);
@@ -759,7 +762,7 @@
 		if (weekly) parts.push(weekly);
 		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
 			if (!b || typeof b.pct !== 'number') continue;
-			parts.push(`${String(b.label || b.key || 'Limit').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 60)} ${Math.round(clamp100(b.pct))}%`);
+			parts.push(show(String(b.label || b.key || 'Limit').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 60), b.pct, b.resets_at));
 		}
 		if (num(usage?.credits?.pct) !== null) parts.push(`credits ${Math.round(clamp100(usage.credits.pct))}%`);
 		const exportedMs = Date.parse(snapshot?.exported_at || '');

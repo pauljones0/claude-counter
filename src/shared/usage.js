@@ -673,13 +673,24 @@
 		return compactHistory([...history, point], nowMs);
 	}
 
+	/** Quote per RFC 4180; defuse text a spreadsheet would run as a formula. */
+	function csvCell(value) {
+		if (value === null || value === undefined) return '';
+		if (typeof value !== 'string') return String(value);
+		const text = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+		return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+	}
+
+	// Exports carry the model/context fields but never account id,
+	// conversation id, or project name: these files get shared.
 	function historyToCsv(rawHistory) {
-		const rows = ['timestamp_iso,session_pct,weekly_pct'];
+		const rows = ['timestamp_iso,session_pct,weekly_pct,model,context_tokens,cache_warm,effort'];
 		for (const pt of normalizeHistory(rawHistory)) {
 			rows.push([
 				new Date(pt.t).toISOString(),
 				pt.session === null ? '' : pt.session.toFixed(2),
-				pt.weekly === null ? '' : pt.weekly.toFixed(2)
+				pt.weekly === null ? '' : pt.weekly.toFixed(2),
+				csvCell(pt.model), csvCell(pt.contextTokens), csvCell(pt.cacheWarm), csvCell(pt.effort)
 			].join(','));
 		}
 		return rows.join('\n') + '\n';
@@ -691,7 +702,15 @@
 			points: normalizeHistory(rawHistory).map((pt) => ({
 				timestamp: new Date(pt.t).toISOString(),
 				session_pct: pt.session,
-				weekly_pct: pt.weekly
+				weekly_pct: pt.weekly,
+				// undefined fields are dropped by JSON.stringify
+				model: pt.model,
+				context_tokens: pt.contextTokens,
+				weighted_tokens: pt.weightedTokens,
+				cache_warm: pt.cacheWarm,
+				effort: pt.effort,
+				credits_balance: pt.creditsBalance,
+				credits_spent: pt.creditsSpent
 			}))
 		}, null, 2) + '\n';
 	}

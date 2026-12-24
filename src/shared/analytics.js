@@ -524,9 +524,14 @@
 			t: num(p.t) ?? (p.timestamp ? Date.parse(p.timestamp) : null),
 			session: num(p.session) ?? num(p.session_pct),
 			weekly: num(p.weekly) ?? num(p.weekly_pct),
-			...(typeof p.model === 'string' ? { model: p.model } : {}),
-			...(num(p.creditsBalance) !== null ? { creditsBalance: p.creditsBalance } : {}),
-			...(num(p.creditsSpent) !== null ? { creditsSpent: p.creditsSpent } : {})
+			// normalizeHistory below type-checks and drops absent fields.
+			model: p.model,
+			effort: p.effort,
+			cacheWarm: p.cacheWarm ?? p.cache_warm,
+			contextTokens: p.contextTokens ?? p.context_tokens,
+			weightedTokens: p.weightedTokens ?? p.weighted_tokens,
+			creditsBalance: p.creditsBalance ?? p.credits_balance,
+			creditsSpent: p.creditsSpent ?? p.credits_spent
 		})).filter((p) => num(p.t) > 0 && (p.session !== null || p.weekly !== null));
 		return base.normalizeHistory ? base.normalizeHistory(points) : points;
 	}
