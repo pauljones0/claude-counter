@@ -457,20 +457,7 @@
 		renderExtras(usage);
 		const showSponsored = shared.shouldShowSponsored(usage, settings);
 		$('sponsored').hidden = !showSponsored;
-		if (showSponsored) {
-			const body = $('sponsored-body');
-			body.replaceChildren();
-			if (shared.SPONSORED.url) {
-				const link = document.createElement('a');
-				link.href = shared.SPONSORED.url;
-				link.target = '_blank';
-				link.rel = 'noreferrer sponsored';
-				link.textContent = shared.SPONSORED.text;
-				body.appendChild(link);
-			} else {
-				body.textContent = shared.SPONSORED.text;
-			}
-		}
+		$('sponsored-body').textContent = showSponsored ? shared.sponsoredText() : '';
 		$('sponsored-reset').hidden = !settings.sponsoredDismissed || !shared.SPONSORED?.enabled;
 		const sponsoredSetting = $('sponsored-setting');
 		if (sponsoredSetting) sponsoredSetting.hidden = !shared.SPONSORED?.enabled;

@@ -1,58 +1,92 @@
-# Privacy
+# Claude Counter privacy policy
 
-Claude Counter collects nothing and sends nothing anywhere except
-claude.ai itself (the site you are already using).
+Last updated: 2026-12-23
 
-- **Local only.** Token counting, usage bars, the toolbar badge, popup,
-  settings, and alerts all run in your browser.
-- **Requests:** only to `claude.ai` — its own `/usage` endpoint and the
-  conversation data your browser already loads. No third-party servers,
-  no analytics, no tracking pixels, no remote code or config.
-- **Storage:** `storage.local` holds your settings, the last usage
-  snapshot (session/weekly percentages and reset times), and a local
-  usage history (timestamped percentages, capped at 90 days) so the
-  popup, badge, pace forecast, and trend can work outside claude.ai.
-  It never leaves your browser, can be cleared or disabled in the
-  popup, and is removed when you uninstall.
-- **Exports:** history CSV/JSON and conversation Markdown files are
-  generated locally when you click export. Conversation content is
-  kept in memory only for that button; it is never stored.
-- **Cookie read:** only `lastActiveOrg`, to query Claude's own usage
-  endpoint for the right organization.
-- **Sponsored line:** if a sponsored line is ever enabled, it is
-  hardcoded text in the extension package, clearly labelled
-  "Sponsored · Claude Counter", shown only when a limit is reached, and
-  dismissible forever from the popup. Nothing is loaded from the
-  sponsor, and the sponsor receives no data about you. Clicking the
-  link is the only way the sponsor's site ever hears from you, the same
-  as clicking any link. Any such change will be disclosed in the store
-  listing, README, and changelog before that build ships.
-- **Open source, unminified:** what you read in this repo is what ships
-  (plus the vendored MIT tokenizer, see THIRD_PARTY_NOTICES.md).
+## The short version
 
-## Analytics additions
+- **We never receive your chats or personal data.** Claude Counter does
+  not collect them, does not save the text of your chats, and does not
+  send any of it to us or to anyone else. We run no servers.
+- **Everything stays in your browser.** Your settings and usage counters
+  are saved only on your own device.
+- **No tracking.** No analytics, no ads network, no tracking pixels, no
+  account to create.
 
-History points may also store, locally only: model family name, credits
-balance/spent when the usage payload reports them, and context token
-estimate. Plan price/currency and alert thresholds you enter are stored
-locally for waste/alert math. History import reads a file you pick;
-export downloads a local file. Switching org/account clears the cached
-snapshot, context, and history. Estimates (calibration, cache penalty,
-API-equivalent cost, forecasts) are computed on-device and labelled as
-estimates; nothing is sent anywhere.
+Questions? Email **claudecounter@pauljones0.uk**.
 
-## Advanced additions
+## What the extension looks at, on your device
 
-History points may also store, locally only: weighted-token estimate,
-account/org id, conversation id, project name, cache-warm flag, and
-thinking-effort level, for attribution and forecast calibration. A
-forecast log (predicted vs actual percentage jump per message, capped
-at 200) and per-account profiles (snapshot + history per org, capped
-at 10 accounts) are stored locally; turn off "Keep per-account
-profiles" to clear them on account switch instead. Draft text is read
-in the composer only to estimate its token cost while you type; the
-draft itself is never stored or sent anywhere, only the resulting
-forecast numbers. Snapshot/digest exports are local file downloads you
-trigger. The MCP/statusline companions read only a snapshot file you
-export, or the JSON Claude Code pipes to its statusline command; they
-make no network requests.
+To show its numbers, the extension has to work with some of what is on
+the claude.ai page. This happens inside your browser:
+
+- **Usage numbers** that Claude reports: percentages, reset times, plan
+  name, and credits if you have them.
+- **The open chat**, to count its tokens. The text is held in memory
+  while the page is open and is never saved by the extension. If you
+  click the export button, it makes a file on your device.
+- **The message you are typing**, to estimate its cost. This includes
+  the name, type, and size of attached files, not what is inside them.
+  Only the resulting estimate is saved.
+- **One claude.ai cookie**, `lastActiveOrg`, to ask for the usage of the
+  right account.
+
+## What is saved, and where
+
+Saved in the browser's local extension storage, on your device only:
+
+- Your settings, including a plan price or alert levels if you enter
+  them.
+- The latest usage reading, and a usage history of up to 90 days.
+- Labels that go with those numbers: model name, effort level, token
+  estimates, Claude account and chat ID codes, and project name if the
+  chat is in a project. These power the per-chat and per-project
+  breakdowns.
+- Recent cost estimates and how accurate they were.
+- A separate usage record for each Claude account you use, unless you
+  turn that off.
+
+You can clear or turn off the history in the popup. Removing the
+extension removes everything it saved in the browser. Files you exported
+are yours to keep or delete.
+
+## What goes over the network
+
+The extension contacts only `claude.ai`, the site you are already using,
+through your existing login. It asks for your usage numbers and for the
+chat you have open, so it can count it. It sends nothing to any other
+server and loads no code or settings from the internet.
+
+The optional userscript version is separate: your userscript manager
+downloads its token-counting library from `unpkg.com`.
+
+## Files you choose to make
+
+Exports, backups, and copied summaries are created only when you click.
+They go to your own device or clipboard. The optional MCP/statusline companions read only a snapshot file you export or JSON piped locally by Claude Code; they make no network requests. Backups contain usage history
+and Claude account IDs, and can include chat IDs and project names, so
+check a file before you share it.
+
+## Sponsored line
+
+There is no sponsor today, and the feature is switched off in the code.
+
+If it is ever switched on, it will be a single plain-text line labeled
+"Sponsored". It will be shown only after a usage limit is used up, and
+you will be able to hide it for good. The text will be built into the
+extension, with no link, image, or tracking. No user data will be shared
+with the sponsor. We will announce it in the store listing, README, and
+changelog before that version ships.
+
+## Permissions
+
+- **Storage:** to save the items above on your device.
+- **Access to claude.ai:** to read usage and show the counter there. No
+  other site.
+- **Notifications (optional):** asked for only if you turn on an alert.
+
+## Changes and contact
+
+If this policy changes, the new version will be published here with a new
+date, and the change will be listed in the changelog.
+
+Contact: **claudecounter@pauljones0.uk**

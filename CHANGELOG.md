@@ -25,6 +25,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 - When a model cap runs out first, the in-page pace verdict uses that
   cap's own pace instead of the weekly window's.
 
+### Security and privacy
+- Popup and welcome pages now ship an explicit, strict content security
+  policy. Bridge messages need an exact origin, and malformed bridge
+  replies are rejected.
+- Background storage writes check more value types, and only an
+  extension page can undo a sponsored-line dismissal.
+- The disabled sponsored slot is plain text only; its link option is
+  removed. It remains disabled.
+- Rewrote the privacy policy in plain English and added a threat model.
+
 ### Changed (quality swarm)
 - Popup, settings, welcome, in-page labels, and notifications now
   have German/French/Spanish/Portuguese/Japanese strings, not just

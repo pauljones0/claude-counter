@@ -21,9 +21,9 @@
 	}
 
 	function makeRequestId() {
-		// Unguessable: the page world can postMessage anything, so a
-		// predictable ID would let page scripts forge cc:response
-		// messages for in-flight requests. 128-bit random when available.
+		// 128-bit random when available, so responses cannot be forged
+		// blind. Not authentication: page scripts can observe the
+		// request message, so responses are still untrusted input.
 		try {
 			const bytes = new Uint8Array(16);
 			crypto.getRandomValues(bytes);
@@ -33,6 +33,16 @@
 		}
 	}
 
+	/** Shape check for a successful response, by the kind we asked for. */
+	function validResponse(kind, payload) {
+		if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+		if (kind === 'usage') {
+			return Number.isInteger(payload.status) && payload.status >= 100 && payload.status <= 599
+				&& (payload.body === null || typeof payload.body === 'object');
+		}
+		return true;
+	}
+
 	class BridgeClient {
 		constructor() {
 			this._pending = new Map();
@@ -40,7 +50,7 @@
 
 			window.addEventListener('message', (event) => {
 				if (event.source !== window) return;
-				if (event.origin && event.origin !== window.location.origin) return;
+				if (event.origin !== window.location.origin) return;
 				const data = event.data;
 				// Runtime validation at the postMessage boundary
 				// (shared/reliability.js validateBridgeEvent).
@@ -58,8 +68,12 @@
 					if (!pending) return;
 					this._pending.delete(requestId);
 					clearTimeout(pending.timeoutId);
-					if (ok) pending.resolve(payload);
-					else pending.reject(new Error(error || 'Bridge request failed'));
+					if (!ok) {
+						pending.reject(new Error(typeof error === 'string' && error
+							? error.slice(0, 200) : 'Bridge request failed'));
+					} else if (!validResponse(pending.kind, payload)) {
+						pending.reject(new Error('Malformed bridge response'));
+					} else pending.resolve(payload);
 					return;
 				}
 
@@ -116,7 +130,7 @@
 					reject(new Error(`Bridge request timed out (${kind})`));
 				}, timeoutMs);
 
-				this._pending.set(requestId, { resolve, reject, timeoutId });
+				this._pending.set(requestId, { kind, resolve, reject, timeoutId });
 				window.postMessage(
 					{
 						cc: 'ClaudeCounter',

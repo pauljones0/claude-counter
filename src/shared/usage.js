@@ -51,15 +51,22 @@
 	/**
 	 * Sponsored slot configuration. Disabled until a sponsor is signed,
 	 * paid, and tested. Hardcoded on purpose: nothing is fetched remotely,
-	 * no tracking pixel, no user data leaves the browser. When enabling,
-	 * set enabled/text/url here and disclose it in the store listing,
+	 * no tracking pixel, no user data leaves the browser. Plain text only:
+	 * there is deliberately no link/URL field. When enabling, set
+	 * enabled/text here and disclose it in the store listing,
 	 * README, and changelog before shipping that build.
 	 */
 	const SPONSORED = Object.freeze({
 		enabled: false,
-		text: '',
-		url: null
+		text: ''
 	});
+
+	/** The one plain-text sponsored line: no control characters or line
+	 * breaks, bounded length. Always rendered via textContent. */
+	function sponsoredText(sponsored = SPONSORED) {
+		if (typeof sponsored?.text !== 'string') return '';
+		return sponsored.text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ' ').trim().slice(0, 140);
+	}
 
 	function normalizeSettings(raw) {
 		const out = { ...DEFAULT_SETTINGS, alertThresholds: [...DEFAULT_SETTINGS.alertThresholds] };
@@ -246,7 +253,7 @@
 	 * not turned it off or dismissed it, and a limit is actually reached.
 	 */
 	function shouldShowSponsored(usage, settings, sponsored = SPONSORED) {
-		if (!sponsored?.enabled || !sponsored.text) return false;
+		if (sponsored?.enabled !== true || !sponsoredText(sponsored)) return false;
 		const s = normalizeSettings(settings);
 		if (!s.showSponsored || s.sponsoredDismissed) return false;
 		const binding = bindingUsage(usage);
@@ -898,6 +905,7 @@
 		isStale,
 		formatAge,
 		shouldShowSponsored,
+		sponsoredText,
 		crossedThresholds,
 		HISTORY_MAX_POINTS,
 		formatDurationMs,

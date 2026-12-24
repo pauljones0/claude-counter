@@ -74,12 +74,21 @@ function storeWrite(write, opts = {}) {
 
 function trustedSender(sender) {
 	if (sender?.id !== ext.runtime.id) return false;
-	const url = String(sender.url || sender.origin || '');
-	// Popup/welcome have our extension URL; the content script
-	// reports the claude.ai page. Anything else is refused.
-	if (!url) return true; // some Firefox paths omit url for the worker
-	return `${url}/`.startsWith(ext.runtime.getURL('')) || `${url}/`.startsWith('https://claude.ai/');
+	// Popup/welcome/background have our own extension URL; the content
+	// script reports the claude.ai page. Anything else is refused.
+	if (!sender.url && !sender.origin) return true; // some Firefox paths omit both
+	if (isExtensionPage(sender)) return true;
+	return sender.url ? String(sender.url).startsWith('https://claude.ai/')
+		: sender.origin === 'https://claude.ai';
 }
+
+/** True only for this extension's own pages (popup, welcome). */
+function isExtensionPage(sender) {
+	return sender?.id === ext.runtime.id
+		&& String(sender.url || '').startsWith(ext.runtime.getURL(''));
+}
+
+const ORG_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 let lastBadge = '';
 // Serialized: interleaved setBadgeText/setTitle from two refreshes
@@ -205,10 +214,23 @@ const maybeQueueResetNotify = serialized(maybeQueueResetNotifyNow);
 /** Runtime message contract: one handler per type. A handler that
  * returns a promise answers the sender with its result. */
 const MESSAGE_HANDLERS = {
-	'cc:storage-write': async (message) => {
+	'cc:storage-write': async (message, sender) => {
 		const request = shared.validateStorageWrite(message);
 		if (!request.ok) return request;
-		return { ok: true, merged: await storeWrite(request.write, request.opts) };
+		const NUMBER_KEYS = ['ccSchemaVersion', 'ccHistoryClearedAt', 'ccRefreshRequest'];
+		for (const [k, v] of Object.entries(request.write)) {
+			if (v === null) continue;
+			if (NUMBER_KEYS.includes(k) && !Number.isFinite(v)) return { ok: false, error: 'invalid number value' };
+			if (k === 'ccDigestLastWeek' && (typeof v !== 'string' || v.length > 40)) return { ok: false, error: 'invalid digest week' };
+			if (k === 'ccHistory' && Array.isArray(v) && v.length > 5000) return { ok: false, error: 'history too long' };
+			if (k === 'ccForecastLog' && Array.isArray(v) && v.length > 1000) return { ok: false, error: 'forecast log too long' };
+		}
+		const opts = {
+			...request.opts,
+			orgId: typeof request.opts?.orgId === 'string' && ORG_ID_RE.test(request.opts.orgId) ? request.opts.orgId : null,
+			allowSponsoredReset: message.allowSponsoredReset === true && isExtensionPage(sender)
+		};
+		return { ok: true, merged: await storeWrite(request.write, opts) };
 	},
 	// Only a trigger: the reminder decision is re-made from storage.
 	'cc:queue-reset': () => { maybeQueueResetNotify().catch(swallow('queue')); }
@@ -216,7 +238,7 @@ const MESSAGE_HANDLERS = {
 ext.runtime.onMessage?.addListener((message, sender, sendResponse) => {
 	const type = message?.type;
 	if (typeof type !== 'string' || !Object.hasOwn(MESSAGE_HANDLERS, type) || !trustedSender(sender)) return undefined;
-	const reply = MESSAGE_HANDLERS[type](message);
+	const reply = MESSAGE_HANDLERS[type](message, sender);
 	if (!reply) return undefined;
 	reply.catch((err) => ({ ok: false, error: String(err?.message || err) })).then(sendResponse);
 	return true; // async response
