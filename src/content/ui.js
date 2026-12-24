@@ -39,7 +39,13 @@
 
 	/** Write text/title only when changed: equal writes still dirty the DOM. */
 	function setText(el, text) {
-		if (el.textContent !== text) el.textContent = text;
+		if (el.textContent === text) return false;
+		el.textContent = text;
+		return true;
+	}
+	function setWidth(el, pct) {
+		const width = `${Math.round(Math.max(0, Math.min(100, pct)) * 10) / 10}%`;
+		if (el.style.width !== width) el.style.width = width;
 	}
 	function setTitle(el, title) {
 		if (el.title !== title) el.title = title;
@@ -152,10 +158,6 @@
 			this.sessionBarFill = null;
 			this.weeklyBar = null;
 			this.weeklyBarFill = null;
-			this.sessionResetMs = null;
-			this.weeklyResetMs = null;
-			this.sessionWindowStartMs = null;
-			this.weeklyWindowStartMs = null;
 			this.refreshingUsage = false;
 			this.settings = CC.shared ? CC.shared.normalizeSettings(null) : null;
 			this.usageUpdatedAtMs = null;
@@ -274,8 +276,6 @@
 			this.exportButton.type = 'button';
 			this.exportButton.className = 'cc-exportButton cc-hidden';
 			this.exportButton.textContent = '↓ MD';
-			this.exportButton.title = 'Download this conversation as Markdown (generated locally)';
-			this.exportButton.setAttribute('aria-label', 'Export conversation as Markdown');
 			this.exportButton.addEventListener('click', (e) => {
 				e.stopPropagation();
 				if (this.onExportConversation) this.onExportConversation();
@@ -291,39 +291,31 @@
 
 		/**
 		 * Shared, throttled DOM watching (dom-watch.js) for
-		 * theme + re-attach. Scoped to the main/composer container
-		 * when found (narrow), document.body only while searching;
-		 * own-UI ([data-cc]) mutations are ignored there, and anchor
-		 * searches run at most once per second. When no anchor
-		 * matches, the floating pill shows and retries every 30s.
+		 * theme + re-attach. Watches document.body: header and composer
+		 * have no smaller common ancestor that survives navigation, and
+		 * while a check is queued every further batch is skipped, so the
+		 * scope costs nothing extra. Checks run at most once per second.
+		 * When no anchor matches, the floating pill shows and retries
+		 * every 30s.
 		 */
 		_observeDom() {
 			if (!CC.domWatch) return;
 			CC.domWatch.observe(document.documentElement,
 				{ attributes: true, attributeFilter: ['data-mode', 'class'] },
 				() => this.refreshProgressChrome());
-			this._scopeDomWatch();
+			this.ensureDomScope();
 		}
 
-		_scopeDomWatch() {
-			if (!CC.domWatch) return;
-			if (this._unobserveDom) this._unobserveDom();
-			const scope = CC.queryFirst(CC.DOM.MAIN_SCOPES) || document.body;
-			this._domScope = scope;
-			this._unobserveDom = CC.domWatch.observe(scope,
+		/** An observer on a replaced body never fires again (and pins the
+		 * old tree in memory), so move it along. */
+		ensureDomScope() {
+			if (!CC.domWatch || this._domScope === document.body) return;
+			this._unobserveDom?.();
+			this._domScope = document.body;
+			this._unobserveDom = CC.domWatch.observe(document.body,
 				{ childList: true, subtree: true },
 				() => this._checkAttached(),
 				{ anchorSearch: true });
-		}
-
-		/**
-		 * An observer on a removed scope never fires again (and pins
-		 * the old subtree in memory), so re-scope once it detaches.
-		 */
-		ensureDomScope() {
-			if (!this._domScope || this._domScope.isConnected !== false) return;
-			this._scopeDomWatch();
-			this._checkAttached();
 		}
 
 		_checkAttached() {
@@ -333,11 +325,11 @@
 				this.floating?.hide();
 				return;
 			}
-			const attached = this.attach();
-			if (!attached) this._showFloating();
-			// Re-scope: anchors may have moved into/out of <main>.
-			const scope = CC.queryFirst(CC.DOM.MAIN_SCOPES) || document.body;
-			if (scope !== this._domScope) this._scopeDomWatch();
+			// Only what is missing: re-anchoring the usage row reads
+			// computed styles, too costly to repeat for a lost header.
+			if (headerMissing) this.attachHeader();
+			if (!usageMissing || this.attachUsageLine()) this.floating?.hide();
+			else this._showFloating();
 		}
 
 		_showFloating() {
@@ -354,7 +346,7 @@
 				});
 			}
 			this.floating.show(text, CC.shared?.t ? `Claude Counter: ${CC.shared.t('pillRetry', this._locale())}` : this._t('floatingTip'));
-			if (typeof document !== 'undefined') this.floating.setDark(this.getProgressChrome().isDark);
+			if (globalThis.document) this.floating.setDark(this.getProgressChrome().isDark);
 		}
 
 		_floatingText() {
@@ -367,11 +359,6 @@
 				bits.push(`${CC.shared.t(label, locale)} ${CC.shared.tf(used ? 'pctUsed' : 'pctLeft', locale, { n: Math.round(used ? pct : 100 - pct) })}`);
 			}
 			return bits.length ? `Claude · ${bits.join(' · ')}` : '';
-		}
-
-		_locale() {
-			return CC.shared?.resolveLocale
-				? CC.shared.resolveLocale(globalThis.navigator?.language, this.settings?.language) : 'en';
 		}
 
 		_initUsageLine() {
@@ -640,7 +627,9 @@
 			const header = this.attachHeader();
 			const usage = this.attachUsageLine();
 			this.refreshProgressChrome();
-			const attached = !!(header || usage);
+			// The pill stands in for the usage row, so a header alone
+			// does not replace it while there is usage to show.
+			const attached = usage || (header && !this.lastUsage);
 			if (attached) this.floating?.hide();
 			return attached;
 		}
@@ -694,14 +683,32 @@
 
 		setPendingCache(pending) {
 			this.pendingCache = pending;
-			if (this.cacheTimeSpan) {
-				if (pending) {
-					this.cacheTimeSpan.style.color = '';
-				} else {
-					const { boldColor } = this.getProgressChrome();
-					this.cacheTimeSpan.style.color = boldColor;
-				}
-			}
+			this._paintCacheTime();
+		}
+
+		_paintCacheTime() {
+			if (!this.cacheTimeSpan) return;
+			const color = this.pendingCache ? '' : this.getProgressChrome().boldColor;
+			if (color === this._cacheColor) return;
+			this._cacheColor = color;
+			this.cacheTimeSpan.style.color = color;
+		}
+
+		/** Context bar beside the token count; built once, then updated. */
+		_miniBar() {
+			if (this._mini) return this._mini;
+			const bar = document.createElement('div');
+			bar.className = 'cc-bar cc-bar--mini';
+			// The token text and its tooltip already carry this value.
+			bar.setAttribute('aria-hidden', 'true');
+			const fill = document.createElement('div');
+			fill.className = 'cc-bar__fill';
+			bar.appendChild(fill);
+			const wrap = document.createElement('span');
+			wrap.className = 'inline-flex items-center';
+			wrap.appendChild(bar);
+			this._mini = { bar, fill, wrap, gap: document.createTextNode('\u00A0\u00A0') };
+			return this._mini;
 		}
 
 		setConversationMetrics(metrics = {}) {
@@ -715,6 +722,7 @@
 				this.hasConversation = false;
 				this.lengthDisplay.textContent = '';
 				this.cachedDisplay.textContent = '';
+				this.cacheTimeSpan = null;
 				this.lastCachedUntilMs = null;
 				this._renderHeader();
 				return;
@@ -722,9 +730,13 @@
 
 			this.hasConversation = true;
 			const pct = Math.max(0, Math.min(100, (totalTokens / (metrics.contextLimit || CC.CONST.CONTEXT_LIMIT_TOKENS)) * 100));
-			this.lengthDisplay.textContent = CC.shared?.tokensLabel?.(metrics.calibrated, locale)
-				|| `~${this._t('tokensExact', { n: totalTokens.toLocaleString(locale) })}`;
-			if (this.lengthTooltip && metrics.composition) {
+			setText(this.lengthDisplay, CC.shared?.tokensLabel?.(metrics.calibrated, locale)
+				|| `~${this._t('tokensExact', { n: totalTokens.toLocaleString(locale) })}`);
+			// Full: hide the bar, the context is compacted by then.
+			const isFull = pct >= 99.5;
+			if (this.lengthTooltip && isFull) {
+				setText(this.lengthTooltip, `${this._t('tokensTip')}\n${this._t('tokensTipCompaction')}`);
+			} else if (this.lengthTooltip && metrics.composition) {
 				const partKeys = { history: 'partHistory', tools: 'partTools', files: 'partFiles', project: 'partProject' };
 				const lines = [
 					this._t('contextOf', { pct: Math.round(metrics.composition.pct), limit: (metrics.contextLimit || 200000).toLocaleString(locale) }),
@@ -733,36 +745,17 @@
 					metrics.compaction?.compacted ? this._t('compactionDetected') : '',
 					this._t('estimateTiers')
 				];
-				this.lengthTooltip.textContent = lines.filter(Boolean).join('\n');
+				setText(this.lengthTooltip, lines.filter(Boolean).join('\n'));
 			}
 
-			// Mini bar (hide when full - context is definitely compacted by then)
-			const isFull = pct >= 99.5;
-			if (isFull) {
-				this.lengthDisplay.style.opacity = '0.5';
-				this.lengthBar = null;
-				this.lengthGroup.replaceChildren(this.lengthDisplay);
-				if (this.lengthTooltip) {
-					this.lengthTooltip.textContent = `${this._t('tokensTip')}\n${this._t('tokensTipCompaction')}`;
-				}
-			} else {
-				this.lengthDisplay.style.opacity = '';
-				const bar = document.createElement('div');
-				bar.className = 'cc-bar cc-bar--mini';
-				// The token text and its tooltip already carry this value.
-				bar.setAttribute('aria-hidden', 'true');
+			const mini = this._miniBar();
+			if (!isFull) setWidth(mini.fill, pct);
+			const bar = isFull ? null : mini.bar;
+			if (bar !== this.lengthBar) {
 				this.lengthBar = bar;
-				const fill = document.createElement('div');
-				fill.className = 'cc-bar__fill';
-				fill.style.width = `${pct}%`;
-				bar.appendChild(fill);
+				this.lengthDisplay.style.opacity = isFull ? '0.5' : '';
+				this.lengthGroup.replaceChildren(this.lengthDisplay, ...(isFull ? [] : [mini.gap, mini.wrap]));
 				this.refreshProgressChrome();
-
-				const barContainer = document.createElement('span');
-				barContainer.className = 'inline-flex items-center';
-				barContainer.appendChild(bar);
-
-				this.lengthGroup.replaceChildren(this.lengthDisplay, document.createTextNode('\u00A0\u00A0'), barContainer);
 			}
 
 			// Cache timer
@@ -771,13 +764,17 @@
 			if (typeof cachedUntil === 'number' && cachedUntil > now) {
 				this.lastCachedUntilMs = cachedUntil;
 				const secondsLeft = Math.max(0, Math.ceil((cachedUntil - now) / 1000));
-				const { boldColor } = this.getProgressChrome();
-				this.cacheTimeSpan = Object.assign(document.createElement('span'), {
-					className: 'cc-cacheTime',
-					textContent: formatSeconds(secondsLeft)
-				});
-				this.cacheTimeSpan.style.color = boldColor;
-				this.cachedDisplay.replaceChildren(document.createTextNode(`${this._t('cachedFor')}\u00A0`), this.cacheTimeSpan, document.createTextNode(this.cachePenaltyText));
+				if (!this.cacheTimeSpan) {
+					this._cacheLabel ??= document.createTextNode('');
+					this._cachePenalty ??= document.createTextNode('');
+					this._cacheColor = null;
+					this.cacheTimeSpan = Object.assign(document.createElement('span'), { className: 'cc-cacheTime' });
+					this.cachedDisplay.replaceChildren(this._cacheLabel, this.cacheTimeSpan, this._cachePenalty);
+				}
+				setText(this._cacheLabel, `${this._t('cachedFor')}\u00A0`);
+				setText(this.cacheTimeSpan, formatSeconds(secondsLeft));
+				setText(this._cachePenalty, this.cachePenaltyText);
+				this._paintCacheTime();
 			} else {
 				this._showCacheExpired(typeof cachedUntil === 'number');
 			}
@@ -793,8 +790,8 @@
 			this.lastCachedUntilMs = null;
 			this.cacheTimeSpan = null;
 			this.pendingCache = false;
-			this.cachedDisplay.textContent = hadCache && this.cachePenaltyText
-				? `cache expired${this.cachePenaltyText}` : '';
+			setText(this.cachedDisplay, hadCache && this.cachePenaltyText
+				? `cache expired${this.cachePenaltyText}` : '');
 		}
 
 		_renderHeader() {
@@ -864,14 +861,16 @@
 			const applyWindow = (span, bar, fill, tip, label, win, pace, isBinding, isTightest) => {
 				const rawPct = win.utilization;
 				const reset = CC.shared?.resetLabel ? CC.shared.resetLabel(win, Date.now(), locale) : '';
-				setText(span, `${label} ${plainPct(rawPct)}${reset ? ` · ${reset}` : ''}`);
+				const changed = setText(span, `${label} ${plainPct(rawPct)}${reset ? ` · ${reset}` : ''}`);
 				span.classList.toggle('cc-binding', !!isBinding);
 				setTitle(span, isBinding ? this._t('runsOutFirst') : '');
 				// Fill IS the headline number (% left by default), never its opposite.
 				const shown = leadLeft ? 100 - rawPct : rawPct;
-				fill.style.width = `${Math.round(Math.max(0, Math.min(100, shown)) * 10) / 10}%`;
-				bar.setAttribute('aria-valuenow', String(Math.round(Math.max(0, Math.min(100, shown)))));
-				bar.setAttribute('aria-valuetext', plainPct(rawPct));
+				setWidth(fill, shown);
+				if (changed) { // both derive from the visible text
+					bar.setAttribute('aria-valuenow', String(Math.round(Math.max(0, Math.min(100, shown)))));
+					bar.setAttribute('aria-valuetext', plainPct(rawPct));
+				}
 				// Same colour rule as the popup: tightest bar accent,
 				// any bar under 10% left red, the rest charcoal.
 				const low = 100 - rawPct < 10;
@@ -885,16 +884,12 @@
 			};
 
 			if (session && typeof session.utilization === 'number') {
-				this.sessionResetMs = session.resets_at ? Date.parse(session.resets_at) : null;
-				this.sessionWindowStartMs = this.sessionResetMs ? this.sessionResetMs - 5 * 60 * 60 * 1000 : null;
 				applyWindow(this.sessionUsageSpan, this.sessionBar, this.sessionBarFill, this.sessionTooltip,
 					CC.shared?.t ? CC.shared.t('inpageSession', locale) : 'Session', session, paceAll.five_hour, binding?.key === 'five_hour', tightestKey === 'five_hour');
 			} else {
 				this.sessionUsageSpan.textContent = '';
 				this.sessionBarFill.style.width = '0%';
 				this.sessionBarFill.className = 'cc-bar__fill';
-				this.sessionResetMs = null;
-				this.sessionWindowStartMs = null;
 			}
 
 			const hasSession = session && typeof session.utilization === 'number';
@@ -907,15 +902,11 @@
 			if (hasWeekly) {
 				this.weeklyUsageSpan.classList.remove('cc-hidden');
 				this.weeklyBar.classList.remove('cc-hidden');
-				this.weeklyResetMs = weekly.resets_at ? Date.parse(weekly.resets_at) : null;
-				this.weeklyWindowStartMs = this.weeklyResetMs ? this.weeklyResetMs - 7 * 24 * 60 * 60 * 1000 : null;
 				applyWindow(this.weeklyUsageSpan, this.weeklyBar, this.weeklyBarFill, this.weeklyTooltip,
 					CC.shared?.t ? CC.shared.t('inpageWeekly', locale) : 'Weekly', weekly, paceAll.seven_day, binding?.key === 'seven_day', tightestKey === 'seven_day');
 			} else {
 				this.weeklyUsageSpan.classList.add('cc-hidden');
 				this.weeklyBar.classList.add('cc-hidden');
-				this.weeklyResetMs = null;
-				this.weeklyWindowStartMs = null;
 				this.weeklyBarFill.className = 'cc-bar__fill';
 			}
 

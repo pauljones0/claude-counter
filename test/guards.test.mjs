@@ -128,20 +128,23 @@ test('guard: background scripts load shared modules before background.js in ever
 test('guard: shared load order identical in every inventory', () => {
 	const order = ['core', 'usage', 'i18n', 'analytics', 'advanced', 'reliability', 'storage', 'events']
 		.map((n) => `src/shared/${n}.js`);
+	// Extension pages also need the popup/notification strings; claude.ai
+	// pages must not carry them.
+	const extensionOrder = order.toSpliced(3, 0, 'src/shared/i18n-extension.js');
 	for (const name of ['manifest.json', 'manifest_chrome.json', 'manifest_firefox.json']) {
 		const m = JSON.parse(read(name));
 		const main = m.content_scripts.flatMap((cs) => cs.js || [])
 			.filter((f) => f.startsWith('src/shared/'));
 		assert.deepEqual(main, order, `${name} content load order`);
 		const bg = (m.background?.scripts || []).filter((f) => f.startsWith('src/shared/'));
-		if (bg.length) assert.deepEqual(bg, order, `${name} background load order`);
+		if (bg.length) assert.deepEqual(bg, extensionOrder, `${name} background load order`);
 	}
 	const popup = read('src/popup/popup.html');
-	const popupOrder = [...popup.matchAll(/shared\/(\w+)\.js/g)].map((m) => `src/shared/${m[1]}.js`);
-	assert.deepEqual(popupOrder, order, 'popup load order');
+	const popupOrder = [...popup.matchAll(/shared\/([\w-]+)\.js/g)].map((m) => `src/shared/${m[1]}.js`);
+	assert.deepEqual(popupOrder, extensionOrder, 'popup load order');
 	const bgLine = read('src/background.js').split('\n').find((l) => l.includes('importScripts('));
-	const bgOrder = [...bgLine.matchAll(/shared\/(\w+)\.js/g)].map((m) => `src/shared/${m[1]}.js`);
-	assert.deepEqual(bgOrder, order, 'background importScripts order');
+	const bgOrder = [...bgLine.matchAll(/shared\/([\w-]+)\.js/g)].map((m) => `src/shared/${m[1]}.js`);
+	assert.deepEqual(bgOrder, extensionOrder, 'background importScripts order');
 	const build = read('build.sh');
-	for (const f of order) assert.ok(build.includes(f), `build.sh missing ${f}`);
+	for (const f of extensionOrder) assert.ok(build.includes(f), `build.sh missing ${f}`);
 });

@@ -81,7 +81,9 @@
 
 	let usageState = null; // last snapshot
 	let historyState = [];
-	let lastConversationData = null; // memory only, for Markdown export
+	// Export fallback only. Weak: a tree can be many MB, so it must not
+	// stay in memory for as long as the chat is open.
+	let lastConversationRef = null;
 	let usageResetMs = { five_hour: null, seven_day: null }; // cached parsed timestamps
 	let lastUsageSseMs = 0;
 	let usageFetchInFlight = false;
@@ -104,7 +106,7 @@
 	let conversationInFlight = false;
 	let pendingOrgReplace = null; // cookie org awaiting endpoint confirmation
 	let conversationPending = null;
-	let lastDraftHash = '';
+	let lastDraftSignature = '';
 	const rolloverHandledForResetMs = { five_hour: null, seven_day: null };
 
 	/** Cache parsed reset times (no Date.parse per tick). Call wherever
@@ -125,8 +127,9 @@
 	// Guarded: userscript builds have no extension APIs and skip this.
 	const ext = globalThis.browser || globalThis.chrome;
 	let currentSettings = CC.shared ? CC.shared.normalizeSettings(null) : null;
+	let storedReady = null;
 	if (ext?.storage?.local && CC.shared) {
-		ext.storage.local.get(['ccSchemaVersion', 'ccSettings', 'ccSnapshot', 'ccHistory', 'ccHistoryClearedAt', 'ccProfiles', 'ccForecastLog', 'ccContext', 'ccQueueReminder']).then((stored) => {
+		storedReady = ext.storage.local.get(['ccSchemaVersion', 'ccSettings', 'ccSnapshot', 'ccHistory', 'ccHistoryClearedAt', 'ccProfiles', 'ccForecastLog', 'ccContext', 'ccQueueReminder']).then((stored) => {
 			const patch = CC.shared.migrateStored ? CC.shared.migrateStored(stored) : {};
 			if (Object.keys(patch).length) ext.storage.local.set(patch).catch(() => {});
 			currentSettings = CC.shared.normalizeSettings(stored.ccSettings);
@@ -146,6 +149,9 @@
 				cacheResetTimes(usageState);
 				if (snapOrg && !currentOrgId) currentOrgId = snapOrg;
 				ui.setUsage(usageState, lastUsageUpdateMs);
+				// A window that ended while no tab was open refreshes now.
+				if (!document.hidden) tick();
+				scheduleTick();
 			} else if (snapOrg && cookieOrg && snapOrg !== cookieOrg) {
 				// Different account than last session: don't restore its
 				// history/context as current; profiles keep it separate.
@@ -169,6 +175,8 @@
 				lastUsageUpdateMs = snap.updatedAt || 0;
 				cacheResetTimes(usageState);
 				ui.setUsage(usageState, lastUsageUpdateMs);
+				scheduleTick();
+				refreshOpenDraft();
 			}
 			if (typeof changes.ccHistoryClearedAt?.newValue === 'number') {
 				// Clear-history tombstone from popup/another tab: drop
@@ -453,7 +461,8 @@
 			persistWrite(write);
 		}
 		checkQueueReminder();
-		if (typeof scheduleTick === 'function') scheduleTick();
+		scheduleTick();
+		refreshOpenDraft();
 	}
 
 	/** Local-only queue-at-reset reminder: notify once, never auto-send. */
@@ -490,7 +499,7 @@
 					if (usageState) restoredAtMs = target.updatedAt || 0;
 					historyState = CC.shared.normalizeHistory(target?.history);
 					contextState = target?.context || null;
-					lastConversationData = null;
+					lastConversationRef = null;
 					ui.setUsage(usageState, target?.updatedAt || 0);
 					if (ext?.storage?.local) {
 						// Cookie is page-writable: an unknown org does not
@@ -511,7 +520,7 @@
 					historyState = [];
 					contextState = null;
 					profilesState = {};
-					lastConversationData = null;
+					lastConversationRef = null;
 					ui.setUsage(null);
 					if (ext?.storage?.local) {
 						if (!currentOrgId) {
@@ -523,7 +532,7 @@
 				}
 				lastDraftForecast = null;
 				pendingForecast = null;
-				lastDraftHash = '';
+				lastDraftSignature = '';
 				lastContextMeta = {};
 				// The previous org's clocks must not age, throttle, or
 				// suppress this one. 429 backoff deliberately carries over.
@@ -649,10 +658,22 @@
 		}
 	}
 
+	/** For the open chat and org, and an actual tree. */
+	function isUsablePayload({ orgId, conversationId, data }) {
+		return !!conversationId && conversationId === currentConversationId
+			&& !(orgId && currentOrgId && orgId !== currentOrgId)
+			&& !!data && !data.error;
+	}
+
 	async function handleConversationPayload(payload) {
+		if (!isUsablePayload(payload)) return;
 		// Single-flight: concurrent payloads queue latest-only instead
 		// of running concurrent tokenizations that discard each other.
-		if (conversationInFlight) { conversationPending = payload; return; }
+		if (conversationInFlight) {
+			conversationPending = payload;
+			conversationSeq++; // the running count is outdated: stop it
+			return;
+		}
 		conversationInFlight = true;
 		try {
 			for (let next = payload; next; next = conversationPending) {
@@ -667,13 +688,12 @@
 		}
 	}
 
-	async function handleConversationPayloadNow({ orgId, conversationId, data }) {
-		if (!conversationId || conversationId !== currentConversationId) return;
-		if (orgId && currentOrgId && orgId !== currentOrgId) return; // stale org
+	async function handleConversationPayloadNow(payload) {
+		if (!isUsablePayload(payload)) return; // may have waited in the queue
+		const { orgId, conversationId, data } = payload;
 		updateOrgIdIfNeeded(orgId);
-		if (!data || data.error) return;
 		const seq = ++conversationSeq;
-		lastConversationData = data;
+		lastConversationRef = new WeakRef(data);
 		const metrics = await CC.tokens.computeConversationMetrics(data,
 			{ isStale: () => seq !== conversationSeq });
 		if (!metrics || seq !== conversationSeq || conversationId !== currentConversationId) return; // superseded
@@ -685,6 +705,13 @@
 		};
 		ui.setConversationMetrics(metrics);
 		scheduleTick();
+		refreshOpenDraft();
+		if (metrics.tokenizerLoaded === false) {
+			// Estimated: count again once the tokenizer is in.
+			CC.tokenizer?.ensureLoadedIdle().then((loaded) => {
+				if (loaded && seq === conversationSeq) return handleConversationPayload(payload);
+			}).catch(() => {});
+		}
 		contextState = {
 				planningTokens: metrics.planningTokens, calibrated: metrics.calibrated,
 				composition: metrics.composition, turnsToFull: metrics.turnsToFull,
@@ -724,13 +751,29 @@
 		applyUsageUpdate(parsed, 'sse', messageLimit);
 	}
 
-	ui.onExportConversation = () => {
-		if (!lastConversationData || !CC.shared) return;
-		const markdown = CC.shared.conversationToMarkdown(lastConversationData);
+	let exporting = false;
+	ui.onExportConversation = async () => {
+		const conversationId = currentConversationId;
+		const orgId = currentOrgId || getOrgIdFromCookie();
+		if (!conversationId || !CC.shared || exporting) return;
+		// Fetched on demand, so the export is also up to date.
+		const cached = lastConversationRef;
+		exporting = true;
+		let data = null;
+		try {
+			if (orgId) data = await CC.bridge.requestConversation(orgId, conversationId);
+		} catch (err) {
+			console.warn('Claude Counter: export fetch failed', err);
+		} finally {
+			exporting = false;
+		}
+		if (!data || data.error) data = cached?.deref();
+		if (!data) return;
+		const markdown = CC.shared.conversationToMarkdown(data);
 		const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown' }));
 		const a = document.createElement('a');
 		a.href = url;
-		a.download = CC.shared.exportFilename(lastConversationData.name, 'md');
+		a.download = CC.shared.exportFilename(data.name, 'md');
 		a.click();
 		setTimeout(() => URL.revokeObjectURL(url), 5000);
 	};
@@ -749,15 +792,14 @@
 	});
 
 	let navAbort = null;
-	let settleTimer = null;
 	async function handleUrlChange() {
 		const prevConversationId = currentConversationId;
 		currentConversationId = getConversationId();
 		if (currentConversationId !== prevConversationId) {
 			conversationSeq++;
-			lastConversationData = null;
+			lastConversationRef = null;
 			lastContextMeta = {};
-			lastDraftHash = '';
+			lastDraftSignature = '';
 		}
 
 		// Attach usage line and header independently - they have different anchor elements
@@ -774,11 +816,6 @@
 		waitForAnyElement(CC.DOM.HEADER_ANCHORS, 60000, { signal }).then((el) => {
 			if (el && !signal.aborted) ui.attachHeader();
 		});
-		// The old page's anchors can match before the SPA swaps them out.
-		clearTimeout(settleTimer);
-		settleTimer = setTimeout(() => ui.ensureDomScope(), 1500);
-		if (currentConversationId) CC.tokenizer?.ensureLoadedIdle?.();
-
 		// Best-effort orgId from cookie. Before the no-chat return:
 		// switching accounts usually lands on a page without a chat.
 		const prevOrgId = currentOrgId;
@@ -786,7 +823,8 @@
 
 		if (!currentConversationId) {
 			ui.setConversationMetrics();
-			if (prevOrgId && currentOrgId !== prevOrgId) await refreshUsage();
+			await storedReady; // a stored reading saves the fetch
+			if (!usageState || (prevOrgId && currentOrgId !== prevOrgId)) await refreshUsage();
 			return;
 		}
 
@@ -867,14 +905,10 @@
 		return { text: String(text || '').trim(), attachments, effort };
 	}
 
-	function draftHash(text, attachments, effort) {
-		let h = 2166136261;
-		const sig = `${effort}|${attachments.map((a) => `${a.name || ''}:${a.bytes || 0}:${a.width || 0}x${a.height || 0}`).join(',')}|${text}`;
-		for (let i = 0; i < sig.length; i++) {
-			h ^= sig.charCodeAt(i);
-			h = Math.imul(h, 16777619);
-		}
-		return `${sig.length}:${(h >>> 0).toString(16)}`;
+	/** Everything the forecast depends on, not just the draft. */
+	function draftSignature(text, attachments, effort) {
+		return JSON.stringify([effort, lastContextMeta.contextTokens, lastContextMeta.model, lastContextMeta.cacheWarm,
+			usageState?.five_hour?.utilization, usageState?.seven_day?.utilization, attachments, text]);
 	}
 
 	function updateDraftForecast() {
@@ -884,9 +918,9 @@
 			return;
 		}
 		const { text, attachments, effort } = readDraft();
-		const hash = draftHash(text, attachments, effort);
-		if (hash === lastDraftHash) return; // unchanged draft: skip forecast
-		lastDraftHash = hash;
+		const signature = draftSignature(text, attachments, effort);
+		if (signature === lastDraftSignature) return; // unchanged draft: skip forecast
+		lastDraftSignature = signature;
 		if (!text && !attachments.length) {
 			if (lastDraftForecast) {
 				lastDraftForecast = null;
@@ -974,16 +1008,16 @@
 			try { updateDraftForecast(); } catch { /* draft UI is best-effort */ }
 		}, 300);
 	};
+	/** New usage or context: a warning already shown may be outdated. */
+	function refreshOpenDraft() {
+		if (lastDraftForecast) scheduleDraftForecast();
+	}
 	document.addEventListener('input', (e) => {
 		if (e.target?.closest?.('[data-cc]')) return;
 		scheduleDraftForecast();
 	}, true);
 	document.addEventListener('focusin', (e) => {
-		// Composer focus is the other tokenizer demand signal; idle,
-		// so the ~2MB parse never competes with the first keystrokes.
-		if (e.target?.closest?.('div[contenteditable="true"], textarea')) {
-			CC.tokenizer?.ensureLoadedIdle?.();
-			scheduleDraftForecast();
-		}
+		// The forecast works from character counts: no tokenizer needed.
+		if (e.target?.closest?.('div[contenteditable="true"], textarea')) scheduleDraftForecast();
 	}, true);
 })();

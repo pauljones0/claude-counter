@@ -40,12 +40,6 @@
 			'header [role="heading"]',
 			'.chat-project-wrapper',
 			'header'
-		]),
-		// Scope for the shared MutationObserver once anchors exist.
-		MAIN_SCOPES: Object.freeze([
-			'[data-testid="chat-input-grid-container"]',
-			'main',
-			'[role="main"]'
 		])
 	});
 

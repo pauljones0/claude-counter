@@ -9,9 +9,10 @@
  * UMD bundle sets globalThis.GPTTokenizer_o200k_base in that world,
  * no eval / Function / blob script (all CSP- or security-hostile),
  * and no extra permission (scripting.executeScript would need one).
- * Tradeoff: first count after load may use the chars/token fallback
- * below until the import resolves; if import is blocked (older
- * Firefox), the fallback stays and counts are labelled ~ as before.
+ * Evaluating it blocks the main thread, so it only starts at idle in
+ * a visible tab. Until then counts use the chars/token fallback below,
+ * and main.js recounts once ensureLoadedIdle() resolves true; if
+ * import is blocked (older Firefox), the fallback stays, labelled ~.
  * Userscript builds keep their @require copy and skip this loader.
  */
 (() => {
@@ -20,7 +21,7 @@
 
 	let loadPromise = null;
 	let lastFailureMs = 0;
-	let idleQueued = false;
+	let idlePromise = null;
 
 	function getRuntime() {
 		return globalThis.browser?.runtime || globalThis.chrome?.runtime || null;
@@ -53,13 +54,28 @@
 		return loadPromise;
 	}
 
-	/** Schedule a load during idle time (never blocks first paint). */
+	/** Run fn now, or when a background tab is first looked at. */
+	function whenVisible(fn) {
+		if (!globalThis.document?.hidden) { fn(); return; }
+		const onChange = () => {
+			if (document.hidden) return;
+			document.removeEventListener('visibilitychange', onChange);
+			fn();
+		};
+		document.addEventListener('visibilitychange', onChange);
+	}
+
+	/** Load during idle time in a visible tab. Resolves like ensureLoaded(). */
 	function ensureLoadedIdle() {
-		if (idleQueued || loadPromise || isLoaded()) return;
-		idleQueued = true;
-		const load = () => { idleQueued = false; void ensureLoaded('idle'); };
-		if (typeof requestIdleCallback === 'function') requestIdleCallback(load, { timeout: 5000 });
-		else setTimeout(load, 2000);
+		if (isLoaded() || loadPromise) return ensureLoaded('idle');
+		idlePromise ??= new Promise((resolve) => {
+			const load = () => { idlePromise = null; resolve(ensureLoaded('idle')); };
+			whenVisible(() => {
+				if (typeof requestIdleCallback === 'function') requestIdleCallback(load, { timeout: 5000 });
+				else setTimeout(load, 2000);
+			});
+		});
+		return idlePromise;
 	}
 
 	/**

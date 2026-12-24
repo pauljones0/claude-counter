@@ -100,7 +100,9 @@ core -> usage -> i18n -> analytics -> advanced -> reliability -> storage -> even
 `quantile`, `sliceStr`) and `assertDeps`; each module asserts its
 dependencies at load and merges into `ClaudeCounter.shared` —
 never overwrites it. A wrong order throws immediately instead of
-silently degrading parsing. Guard tests assert the order is
+silently degrading parsing. `i18n.js` holds only the strings used on
+claude.ai; `i18n-extension.js` (popup, welcome page, notifications)
+loads right after it everywhere except the content scripts. Guard tests assert the order is
 identical in every inventory and that `build.sh` packages every
 manifest-referenced file.
 

@@ -200,7 +200,10 @@
 		alertBtn.classList.toggle('on', !!settings.queueReminder);
 	}
 
+	/** Everything inside Details. Runs a dozen passes over the history,
+	 * so only while Details is open; the toggle listener catches up. */
 	function renderExtras(usage) {
+		if ($('details').open === false) return;
 		// Buckets / credits / routines / plan — hidden when absent, never 0%.
 		const bucketsEl = $('buckets');
 		const bits = [];
@@ -392,7 +395,10 @@
 				.join(' · ') : '';
 		}
 
-		// Settings inputs (non-checkbox)
+	}
+
+	/** Settings inputs (non-checkbox). */
+	function renderSettings() {
 		$('alerts-label').textContent = tr('alertsAt', { thresholds: settings.alertThresholds.map((t) => `${t}%`).join(' / ') });
 		$('alert-thresholds').disabled = !settings.alerts;
 		$('badge-mode').disabled = !settings.showBadge;
@@ -547,6 +553,7 @@
 		renderHistory(usage);
 
 		renderExtras(usage);
+		renderSettings();
 		const showSponsored = shared.shouldShowSponsored(usage, settings);
 		$('sponsored').hidden = !showSponsored;
 		$('sponsored-body').textContent = showSponsored ? shared.sponsoredText() : '';
@@ -558,6 +565,8 @@
 			input.checked = !!settings[input.dataset.setting];
 		}
 	}
+
+	$('details').addEventListener('toggle', () => renderExtras(snapshot?.usage || null));
 
 	async function saveSettings() {
 		if (demo) return;
