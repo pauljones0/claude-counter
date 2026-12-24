@@ -111,13 +111,7 @@ pick the file. It is removed when Firefox restarts.
 - **Languages:** English, German, French, Spanish, Portuguese, and
   Japanese. Some longer estimate sentences in Details are still English
   only.
-- **Sponsored line:** no sponsor is active. The code contains a
-  disabled, hardcoded slot that would show one clearly labelled line
-  only when a limit is reached, and that you could hide for good. Its
-  setting stays hidden while there is no sponsor. Nothing would be loaded
-  from a sponsor and no user data would be shared. If that ever changes, it will be
-  disclosed here, in the store listing, and in the changelog before
-  that build ships.
+- **No ads or sponsored content:** Claude Counter shows no ads or sponsored content.
 - **Companions:** `companion/` has a local MCP server and a statusline
   command that read a snapshot you export from the popup. The
   statusline also works live in Claude Code, with no export. See

@@ -30,7 +30,7 @@ PRIVACY
 FOR TERMINAL USERS
 Optional companion scripts in the source repository show your limits in a statusline or an MCP client. They run locally and are not part of this extension.
 
-Sponsored line: none is active. A disabled slot exists in the code and stays off.
+No ads or sponsored content.
 
 SUPPORT
 claudecounter@pauljones0.uk

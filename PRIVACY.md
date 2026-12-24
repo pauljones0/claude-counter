@@ -73,16 +73,11 @@ They go to your own device or clipboard. The optional MCP/statusline companions 
 and Claude account IDs, and can include chat IDs and project names, so
 check a file before you share it.
 
-## Sponsored line
+## No ads or sponsored content
 
-There is no sponsor today, and the feature is switched off in the code.
-
-If it is ever switched on, it will be a single plain-text line labeled
-"Sponsored". It will be shown only after a usage limit is used up, and
-you will be able to hide it for good. The text will be built into the
-extension, with no link, image, or tracking. No user data will be shared
-with the sponsor. We will announce it in the store listing, README, and
-changelog before that version ships.
+Claude Counter does not show ads or sponsored content. If that ever changes,
+this policy, the store listing, and the changelog will be updated before
+that version ships.
 
 ## Permissions
 

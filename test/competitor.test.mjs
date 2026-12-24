@@ -290,9 +290,8 @@ test('popup: ~8 common settings visible, Forecast/Advanced nested collapsed', ()
 	const visible = html.slice(settingsAt, forecastAt);
 	const visibleSettings = [...visible.matchAll(/data-setting="([^"]+)"/g)].map((m) => m[1]);
 	assert.deepEqual(visibleSettings, ['showTokens', 'showCacheTimer', 'showUsageBars',
-		'showPace', 'showSponsored', 'alerts', 'resetAlerts', 'queueReminder']);
-	assert.match(visible, /Show a sponsored line at the limit/);
-	assert.match(visible, /No sponsor is running now/);
+		'showPace', 'alerts', 'resetAlerts', 'queueReminder']);
+	assert.doesNotMatch(visible, /sponsored/i, 'sponsored toggle stays out of frontend UI');
 	// One-line explanations for cache/pace (visible) and busy/thinking (Forecast).
 	assert.match(visible, /replying while warm usually costs less/);
 	assert.match(visible, /Estimates messages left from your recent usage/);

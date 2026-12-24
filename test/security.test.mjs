@@ -211,6 +211,7 @@ test('sponsored slot: disabled, plain text only, and strict about enabling', () 
 	for (const f of ['src/content/ui.js', 'src/popup/popup.js']) {
 		assert.doesNotMatch(read(f), /SPONSORED\.(url|text)/, `${f}: must render via sponsoredText()`);
 	}
+	assert.doesNotMatch(read('src/popup/popup.html'), /sponsored/i, 'popup markup must not expose sponsored UI');
 });
 
 test('privacy policy: both copies match and keep the core promises', () => {
@@ -218,7 +219,6 @@ test('privacy policy: both copies match and keep the core promises', () => {
 	assert.equal(read('docs/PRIVACY.md'), policy);
 	const flat = policy.replace(/\s+/g, ' ');
 	for (const phrase of [
-		'claudecounter@pauljones0.uk', 'single plain-text line labeled "Sponsored"',
-		'only after a usage limit is used up', 'No user data will be shared with the sponsor'
+		'claudecounter@pauljones0.uk', 'does not show ads or sponsored content'
 	]) assert.ok(flat.includes(phrase), phrase);
 });

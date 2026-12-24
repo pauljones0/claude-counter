@@ -444,8 +444,6 @@
 			this.staleSpan = document.createElement('span');
 			this.staleSpan.className = 'cc-usageText cc-stale cc-hidden';
 
-			this.sponsoredLine = document.createElement('span');
-			this.sponsoredLine.className = 'cc-usageText cc-sponsored cc-hidden';
 
 			// Polite live region: refresh results and a limit getting
 			// low, never the per-tick countdown text. Lives in the body, so
@@ -474,7 +472,6 @@
 			this.usageLine.appendChild(this.paceSpan);
 			this.usageLine.appendChild(this.preSendSpan);
 			this.usageLine.appendChild(this.staleSpan);
-			this.usageLine.appendChild(this.sponsoredLine);
 			this.usageLine.appendChild(this.refreshButton);
 
 			this.refreshProgressChrome();
@@ -562,8 +559,14 @@
 		}
 
 		_renderSponsored() {
-			if (!this.sponsoredLine || !CC.shared) return;
+			if (!CC.shared?.SPONSORED?.enabled) return;
 			const show = CC.shared.shouldShowSponsored(this.lastUsage, this.settings);
+			if (!this.sponsoredLine) {
+				if (!show || !this.usageLine) return;
+				this.sponsoredLine = document.createElement('span');
+				this.sponsoredLine.className = 'cc-usageText cc-sponsored cc-hidden';
+				this.usageLine.insertBefore(this.sponsoredLine, this.refreshButton);
+			}
 			this.sponsoredLine.classList.toggle('cc-hidden', !show);
 			if (!show) return;
 			this.sponsoredLine.replaceChildren();

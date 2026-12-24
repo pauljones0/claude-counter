@@ -47,7 +47,7 @@ test('store descriptions: same facts, disclosures present, no unsupported markup
 	assert.doesNotMatch(firefox, /^#/m, 'AMO has no headings');
 	for (const text of [chrome, firefox]) {
 		assert.match(text, /not affiliated with Anthropic/);
-		assert.match(text, /Sponsored line: none is active/);
+		assert.match(text, /No ads or sponsored content/);
 	}
 	const bullets = (text) => text.split('\n').filter((l) => l.startsWith('- '));
 	const extra = bullets(firefox).filter((l) => !bullets(chrome).includes(l));

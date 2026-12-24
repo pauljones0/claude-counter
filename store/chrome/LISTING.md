@@ -78,8 +78,7 @@ claude.ai and the toolbar popup.
   numbers, account and chat IDs, and project names. Do not describe this
   as "accesses no user data". Read the form's current definitions before
   answering, and match `PRIVACY.md`.
-- Sponsored slot: disabled in code. Turning it on needs updated copy here,
-  in README, and in the changelog first.
+- No ads or sponsored content are shown in the extension.
 
 ## Reviewer notes
 Needs a signed-in claude.ai account; no Claude Counter account exists. Open

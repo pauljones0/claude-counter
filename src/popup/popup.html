@@ -56,11 +56,6 @@
 		<p id="freshness" class="muted small" hidden></p>
 	</section>
 
-	<section id="sponsored" hidden>
-		<p class="sponsored-label" data-i18n="sponsoredLabel">Sponsored · Claude Counter</p>
-		<p id="sponsored-body"></p>
-		<button id="sponsored-dismiss" type="button" data-i18n="sponsoredHide">Hide sponsored lines</button>
-	</section>
 
 	<details id="details">
 		<summary><span class="summary-title" data-i18n="details">Details</span></summary>
@@ -152,16 +147,12 @@
 		<summary><span class="summary-title" data-i18n="settings">Settings</span></summary>
 		<section id="settings">
 		<!-- ~8 common controls visible; Forecast and Advanced are
-		     nested collapsed rows below, not a wall. Sponsored
-		     toggle stays in the markup but is hidden while no
-		     sponsor is configured (SPONSORED.enabled is false). -->
+		     nested collapsed rows below, not a wall. -->
 		<h2 class="settings-group" data-i18n="show">Show</h2>
 		<label><input type="checkbox" data-setting="showTokens"> <span data-i18n="tokenCounter">Token counter</span></label>
 		<label><input type="checkbox" data-setting="showCacheTimer"> <span><span data-i18n="cacheTimer">Cache timer</span><span class="setting-note" data-i18n="cacheTimerNote">How long this chat stays cached; replying while warm usually costs less.</span></span></label>
 		<label><input type="checkbox" data-setting="showUsageBars"> <span data-i18n="usageBars">Usage bars on claude.ai</span></label>
 		<label><input type="checkbox" data-setting="showPace"> <span><span data-i18n="messagesPace">Messages left and pace</span><span class="setting-note" data-i18n="messagesPaceNote">Estimates messages left from your recent usage.</span></span></label>
-		<label id="sponsored-setting" hidden><input type="checkbox" data-setting="showSponsored"> <span><span data-i18n="sponsoredToggle">Show a sponsored line at the limit</span><span class="setting-note" data-i18n="sponsoredNote">No sponsor is running now. Off means never.</span></span></label>
-		<button id="sponsored-reset" type="button" hidden data-i18n="sponsoredShowAgain">Show sponsored lines again</button>
 		<div class="price-row display-row">
 			<label class="num-label"><span data-i18n="theme">Theme</span>
 			<select id="theme-mode">

@@ -11,7 +11,7 @@ test('docs: README and both store listings carry support and key disclosures', (
 	for (const file of ['README.md', ...LISTINGS]) {
 		const text = flat(file);
 		for (const re of [/claudecounter@pauljones0\.uk/, /not affiliated with Anthropic/,
-			/the open chat/, /90 days/, /project names/, /Sponsored line:(\*\*)? (none|no sponsor) is active/]) {
+			/the open chat/, /90 days/, /project names/, /No ads or sponsored content/i]) {
 			assert.match(text, re, file);
 		}
 	}
