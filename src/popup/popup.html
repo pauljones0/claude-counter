@@ -17,12 +17,15 @@
 	     bars with resets under each. A per-model cap that runs out
 	     first gets its own third bar (no separate callout line).
 	     No pace tick, no low pill, no per-window verdicts: hero and
-	     the one verdict say it once. Freshness only when stale. -->
+	     the one verdict say it once. One reset-alert button under
+	     the hero only when low/binding; a tiny freshness line under
+	     the bars whenever a snapshot exists. -->
 	<section id="usage" aria-live="polite">
 		<div id="hero" hidden>
 			<p id="messages-left"><span id="messages-count"></span> <span id="messages-label"></span></p>
 			<p id="hero-sub">At your usual length.</p>
 			<p id="verdict" hidden><span id="verdict-text"></span></p>
+			<button id="reset-alert" type="button" aria-pressed="false" hidden>Notify me at reset</button>
 		</div>
 		<div id="session-block" class="metric">
 		<div class="metric-head"><span class="metric-label" data-i18n="session">Session (5h)</span><span class="metric-pct" id="session-pct">—</span></div>

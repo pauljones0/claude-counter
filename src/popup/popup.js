@@ -51,7 +51,7 @@
 		return shared.resetLabel ? shared.resetLabel(w) : '';
 	}
 
-	function renderWindow(prefix, w, label) {
+	function renderWindow(prefix, w, label, tightest = false) {
 		const pct = w && typeof w.utilization === 'number' ? w.utilization : null;
 		// Quiet supporting bar: % left (or % used if flipped) + reset.
 		// No tick, no Low pill, no per-window verdict — the hero and
@@ -69,9 +69,12 @@
 			pctEl.appendChild(unit);
 		}
 		const fill = $(`${prefix}-fill`);
+		// Width lands instantly (no CSS transition), so the fill
+		// always pixel-matches the label beside it.
 		fill.style.width = `${shown === null ? 0 : Math.round(shown * 10) / 10}%`;
-		// One accent on both bars; red only under 10% left.
-		fill.className = `fill${pct !== null && 100 - pct < 10 ? ' low' : ''}`;
+		// Severity colour, one rule: tightest bar accent, any bar
+		// under 10% left red (red wins), the rest charcoal.
+		fill.className = `fill${tightest ? ' binding' : ''}${pct !== null && 100 - pct < 10 ? ' low' : ''}`;
 		const reset = resetText(w);
 		const bar = $(`${prefix}-bar`);
 		const name = label || (prefix === 'session' ? 'Session' : 'Weekly');
@@ -151,15 +154,26 @@
 		}
 		// One quiet basis/action line, only when a model cap binds
 		// or things are low; otherwise the usual-length note stands.
-		// Replaces hero-sub rather than adding a line.
+		// Replaces hero-sub rather than adding a line. A binding
+		// model cap is not a wait-for-reset problem: the other
+		// models still have room, so say switch, not wait.
 		const binding = shared.bindingBucket ? shared.bindingBucket(usage) : null;
 		const bindingAll = shared.bindingUsage ? shared.bindingUsage(usage) : null;
 		const low = (bindingAll && 100 - bindingAll.pct <= 20)
 			|| verdict === 'Burning too fast' || verdict === 'Limit reached';
-		$('hero-sub').textContent = !range ? 'At your usual length.'
-			: binding ? `Switch model or wait for the ${binding.label} reset. Estimate from your recent messages.`
+		$('hero-sub').textContent = binding
+			? `${binding.label} ${binding.window} is the tighter limit. Switch model to keep going.`
+			: !range ? 'At your usual length.'
 			: low ? 'Shorter messages, or wait for the reset. Estimate from your recent messages.'
 			: 'At your usual length.';
+		// One contextual action under the hero, only when a model
+		// cap binds or things are low: arm the reset reminder
+		// (same queueReminder setting as the Settings toggle).
+		const alertBtn = $('reset-alert');
+		alertBtn.hidden = !(binding || low);
+		alertBtn.textContent = settings.queueReminder ? 'Reset alert on' : 'Notify me at reset';
+		alertBtn.setAttribute('aria-pressed', String(!!settings.queueReminder));
+		alertBtn.classList.toggle('on', !!settings.queueReminder);
 	}
 
 	function renderExtras(usage) {
@@ -358,23 +372,21 @@
 		if (document.activeElement !== $('work-end')) $('work-end').value = settings.workEndHour;
 	}
 
-	// Freshness is a small footer line under the numbers; the header
-	// is title + refresh only. Stale is bold, not a second colour.
+	// Freshness is a tiny muted line under the bars, always shown
+	// when a snapshot exists so the numbers carry their age; the
+	// header is title + refresh only. Stale is bold, not a colour.
 	function renderFreshness() {
 		const el = $('freshness');
 		const staleInfo = shared.snapshotStaleInfo ? shared.snapshotStaleInfo(snapshot) : null;
 		let text = '';
 		let stale = false;
 		if (snapshot?.state === 'limit-refused') {
-			text = `Limit reached${snapshot.resetsAtMs ? ` · resets in ${shared.formatDurationMs(snapshot.resetsAtMs - Date.now())}` : ''}`;
+			text = `Limit reached${snapshot.resetsAtMs ? ` · resets in ${shared.formatDurationMs(snapshot.resetsAtMs - Date.now())}` : ''}${staleInfo ? ` · Updated ${shared.formatAge(snapshot.updatedAt)}` : ''}`;
 			stale = true;
-		} else if (snapshot?.state === 'no-limits') {
-			text = '';
 		} else if (staleInfo) {
-			// Fresh is silent; only staleness earns a line.
 			text = staleInfo.stale
 				? `Updated ${shared.formatAge(snapshot.updatedAt)} — open claude.ai to refresh`
-				: '';
+				: `Updated ${shared.formatAge(snapshot.updatedAt)}`;
 			stale = staleInfo.stale;
 		}
 		el.textContent = text;
@@ -396,20 +408,34 @@
 		// bar + reset, same shape as the main windows. No separate
 		// callout line, and Details skips it (see renderExtras).
 		const binding = shared.bindingBucket ? shared.bindingBucket(usage) : null;
+		// The tightest bar (lowest % left among the bars shown) is
+		// the one accent bar; ties keep the earlier window, the
+		// same winner bindingUsage/badge pick. A binding bucket
+		// outranks both mains by construction, so it wins here.
+		let tightest = null;
+		for (const [prefix, pct] of [
+			['session', usage?.five_hour?.utilization],
+			['weekly', usage?.seven_day?.utilization],
+			['binding', binding?.pct]
+		]) {
+			if (typeof pct !== 'number' || !Number.isFinite(pct)) continue;
+			if (!tightest || pct > tightest.pct) tightest = { prefix, pct };
+		}
 		$('binding-block').hidden = !binding;
 		if (binding) {
 			const label = `${binding.label} ${binding.window} · runs out first`;
 			$('binding-label').textContent = label;
 			renderWindow('binding',
-				{ utilization: binding.pct, resets_at: binding.resets_at }, label);
+				{ utilization: binding.pct, resets_at: binding.resets_at }, label,
+				tightest?.prefix === 'binding');
 		}
 		locale = shared.resolveLocale ? shared.resolveLocale(globalThis.navigator?.language, settings.language) : locale; applyLocale();
 		const evts = demo?.events || (shared.detectEvents && snapshot?.previousUsage ? shared.detectEvents(snapshot.previousUsage, usage, Date.now(), { currAt: snapshot.updatedAt || null, prevAt: snapshot.previousUsageAt || null }) : []);
 		$('events-section').hidden = !evts.length;
 		if (evts.length) $('events').replaceChildren(...evts.map((e) => { const d = document.createElement('p'); d.textContent = e.text; if (e.severity === 'warn') d.className = 'warn-text'; return d; }));
 		$('session-block').hidden = !!(usage && !usage.five_hour && usage.seven_day);
-		renderWindow('session', usage?.five_hour);
-		renderWindow('weekly', usage?.seven_day);
+		renderWindow('session', usage?.five_hour, null, tightest?.prefix === 'session');
+		renderWindow('weekly', usage?.seven_day, null, tightest?.prefix === 'weekly');
 		renderFreshness();
 		$('empty').hidden = !!usage || snapshot?.state === 'no-limits';
 		const noLimits = $('no-limits');
@@ -493,6 +519,25 @@
 			render();
 		});
 	}
+
+	// Hero reset-alert button: same queueReminder setting as the
+	// Settings toggle, including the optional notifications
+	// permission. Denied permission leaves it off and unchanged.
+	$('reset-alert').addEventListener('click', async () => {
+		if (settings.queueReminder) {
+			settings = { ...settings, queueReminder: false };
+			await saveSettings();
+			render();
+			return;
+		}
+		if (!demo && ext?.permissions) {
+			const granted = await ext.permissions.request({ permissions: ['notifications'] });
+			if (!granted) return;
+		}
+		settings = { ...settings, queueReminder: true };
+		await saveSettings();
+		render();
+	});
 
 	$('sponsored-dismiss').addEventListener('click', async () => {
 		settings = { ...settings, sponsoredDismissed: true };

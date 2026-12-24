@@ -15,7 +15,7 @@
 	--accent: #c15f3c;
 	--accent-soft: #c96a4a;
 	--accent-text: #a34a2c;
-	/* One accent on both bars; red only under 10% left. */
+	/* Accent marks the tightest bar only; red only under 10% left. */
 	--status-risk: #b3261e; --status-risk-text: #b3261e;
 	--line: #c4b998;
 	--focus: #a34a2c;
@@ -91,20 +91,21 @@ h1 { font-size: 11px; font-weight: 650; letter-spacing: .16em; text-transform: u
 }
 /* "left" direction, subordinate to the whole-percent number. */
 .pct-unit { font-size: 11.5px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
-/* Bar fill is % left, matching the headline. One accent both bars
-   (the AA accent twin, so the fill clears the track in both
-   themes); red only under 10% left. */
+/* Bar fill is % left, matching the headline, and lands instantly:
+   no width transition, so the bar can never be caught mid-flight
+   disagreeing with its label. Colour encodes severity, one rule:
+   the tightest (lowest % left) bar is accent, any bar under 10%
+   left is red, every other bar is charcoal. */
 .bar {
 	position: relative; height: 7px; border-radius: 999px;
 	background: var(--track); overflow: visible;
 }
 .fill {
 	height: 100%; width: 0; border-radius: 999px;
-	background: var(--accent-text);
-	transition: width .45s cubic-bezier(.22, 1, .36, 1);
+	background: var(--fg); opacity: .72;
 }
-.fill.low { background: var(--status-risk); }
-#weekly-fill:not(.low) { background: var(--fg); opacity: .72; }
+.fill.binding { background: var(--accent-text); opacity: 1; }
+.fill.low { background: var(--status-risk); opacity: 1; }
 .metric-meta {
 	font-size: 12px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums;
 }
@@ -116,20 +117,25 @@ h1 { font-size: 11px; font-weight: 650; letter-spacing: .16em; text-transform: u
 	font-size: 30px; font-weight: 500; line-height: 1.18; letter-spacing: -.01em;
 	font-variant-numeric: tabular-nums;
 }
-#messages-count { color: var(--accent-text); }
+/* Hero text is neutral: the accent belongs to the tightest bar. */
+#messages-count { color: inherit; }
 #hero-sub { margin: 6px 0 0; font-size: 13.5px; color: var(--muted); }
+/* One contextual action, only when low/binding. */
+#reset-alert { margin-top: 8px; padding: 6px 12px; font-size: 12.5px; }
+#reset-alert.on { border-color: var(--fg); color: var(--fg); font-weight: 650; }
 #verdict {
 	margin: 0; font-size: 13px; font-weight: 500; color: var(--muted);
 	font-variant-numeric: tabular-nums;
 }
 #verdict-text { font-weight: 650; color: var(--fg); }
 /* Binding bucket: same quiet bar as the main windows, only when a
-   per-model cap runs out first. Label carries "runs out first". */
-#binding-fill:not(.low) { background: var(--fg); opacity: .72; }
-#verdict.burning #verdict-text { color: var(--accent-text); }
+   per-model cap runs out first. Label carries "runs out first";
+   as the tightest bar it takes the accent (see .fill.binding).
+   Verdict text stays neutral; red only at the limit. */
 #verdict.limit #verdict-text { color: var(--status-risk-text); }
 #drain { margin: 0; font-size: 12.5px; }
-#freshness { margin: -6px 0 0; font-size: 11.5px; color: var(--muted); }
+/* Always present when a snapshot exists, deliberately tiny. */
+#freshness { margin: -8px 0 0; font-size: 11px; color: var(--muted); }
 #freshness.stale { color: var(--fg); font-weight: 600; }
 #empty, #no-limits { margin: 0; color: var(--muted); font-size: 13px; }
 .warn-text { color: var(--status-risk-text); font-weight: 600; }
@@ -287,7 +293,7 @@ select { width: 100%; }
 #settings button { margin-top: 8px; }
 
 @media (prefers-reduced-motion: reduce) {
-	.fill, details > summary::after { transition: none; }
+	details > summary::after { transition: none; }
 	#refresh.spinning svg { animation: none; }
 }
 @media (forced-colors: active) {

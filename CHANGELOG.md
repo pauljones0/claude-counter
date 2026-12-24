@@ -6,6 +6,22 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (round 3: trustworthy bars, one action)
+- Bar fills land instantly (width transition removed in the popup
+  and on claude.ai), so a bar can never be caught mid-flight
+  disagreeing with its label. One severity rule: the tightest
+  (lowest % left) bar is accent, any bar under 10% left is red,
+  the rest are charcoal; hero text is neutral.
+- When a per-model cap binds, the hero sub-line says so plainly
+  ("Opus weekly is the tighter limit. Switch model to keep
+  going.") instead of suggesting waiting for that reset.
+- One contextual "Notify me at reset" button under the hero when
+  usage is low or a model cap binds; it enables the existing
+  reset-reminder setting (requesting the notifications permission)
+  and reads "Reset alert on" while armed.
+- A tiny "Updated Xm ago" freshness line under the bars whenever
+  a snapshot exists (bold with a refresh hint when stale).
+
 ### Changed (round 2: binding bar, settings, README)
 - A per-model cap that runs out first now gets its own quiet bar +
   reset in the popup default view (replacing the text callout, and

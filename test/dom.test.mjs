@@ -25,6 +25,7 @@ class El {
 		this.disabled = false;
 		this.value = '';
 		this.title = '';
+		this.listeners = {};
 		this.classList = {
 			add: (...c) => c.forEach((x) => this._classes.add(x)),
 			remove: (...c) => c.forEach((x) => this._classes.delete(x)),
@@ -43,7 +44,7 @@ class El {
 	get className() { return [...this._classes].join(' '); }
 	appendChild(child) { this.children.push(child); return child; }
 	replaceChildren(...kids) { this.children = kids; }
-	addEventListener() {}
+	addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
 	setAttribute(k, v) { this.attributes[k] = String(v); }
 	getAttribute(k) { return this.attributes[k] ?? null; }
 	removeAttribute(k) { delete this.attributes[k]; }
@@ -71,6 +72,7 @@ function makeDocument() {
 	});
 	return {
 		byId,
+		settingInputs,
 		activeElement: null,
 		getElementById: (id) => byId.get(id) || null,
 		createElement: (tag) => new El(tag),
@@ -151,8 +153,15 @@ test('popup renders limits-shape usage (both windows + buckets + peak/working ro
 	assert.equal(doc.byId.get('weekly-meta').hidden, false);
 	assert.match(doc.byId.get('weekly-reset').textContent, /^Resets \w{3} in 3d \(\d{1,2}:\d{2} [AP]M\)$/);
 	assert.equal(doc.byId.get('empty').hidden, true);
-	// Fresh is silent; header has no status.
-	assert.equal(doc.byId.get('freshness').hidden, true);
+	// Tiny freshness line always, when a snapshot exists.
+	assert.equal(doc.byId.get('freshness').hidden, false);
+	assert.equal(doc.byId.get('freshness').textContent, 'Updated just now');
+	assert.equal(doc.byId.get('freshness').classList.contains('stale'), false);
+	// Severity colour: session is tightest (27% left) so it alone
+	// is accent; weekly is charcoal. Not low: no reset-alert button.
+	assert.equal(doc.byId.get('session-fill').className, 'fill binding');
+	assert.equal(doc.byId.get('weekly-fill').className, 'fill');
+	assert.equal(doc.byId.get('reset-alert').hidden, true);
 	assert.equal(doc.byId.get('status'), undefined);
 	assert.equal(doc.byId.get('status-text'), undefined);
 	assert.ok(doc.byId.get('refresh')); // visible refresh affordance
@@ -179,6 +188,9 @@ test('popup renders free-plan / no-limits and null usage without zeros', () => {
 	assert.match(doc.byId.get('no-limits').textContent, /free plan/);
 	assert.equal(doc.byId.get('session-pct').textContent, '—');
 	assert.equal(doc.byId.get('empty').hidden, true);
+	// Snapshot exists, so freshness shows even with no limits.
+	assert.equal(doc.byId.get('freshness').hidden, false);
+	assert.equal(doc.byId.get('freshness').textContent, 'Updated just now');
 });
 
 test('popup survives malformed snapshot/history/settings', () => {
@@ -248,7 +260,7 @@ test('popup default view is minimal: extras collapsed behind Details/Settings', 
 	assert.ok(head.indexOf('id="messages-left"') < head.indexOf('id="session-pct"'),
 		'hero must lead the default view');
 	for (const id of ['hero', 'messages-count', 'messages-label', 'verdict',
-		'verdict-text', 'session-pct', 'weekly-pct', 'refresh',
+		'verdict-text', 'reset-alert', 'session-pct', 'weekly-pct', 'refresh',
 		'freshness', 'session-reset', 'weekly-reset', 'messages-left']) {
 		assert.ok(head.includes(`id="${id}"`), `${id} should be in default view`);
 	}
@@ -328,7 +340,7 @@ test('welcome: single column, steps + CTA near top, Example mock, badge visual',
 		'27% <span class="mock-unit">left</span>',
 		'mock-fill" style="width:27%"',
 		'59% <span class="mock-unit">left</span>',
-		'mock-fill" style="width:59%"',
+		'mock-fill mock-fill-quiet" style="width:59%"',
 		'Resets Sun in 3d (3:29 AM)',
 		'<strong>Details</strong>', '<strong>Settings</strong>']) {
 		assert.ok(welcome.includes(label), `welcome mock missing exact label: ${label}`);
@@ -376,19 +388,26 @@ test('low bar turns red under 10% left; used-first still matches bar', () => {
 		'Opus weekly · runs out first');
 	assert.equal(doc.byId.get('binding-pct').textContent, '5% left');
 	assert.equal(doc.byId.get('binding-fill').style.width, '5%');
-	assert.equal(doc.byId.get('binding-fill').className, 'fill low');
+	// Tightest bar, and under 10% left: binding + low (red wins).
+	assert.equal(doc.byId.get('binding-fill').className, 'fill binding low');
 	assert.doesNotMatch(doc.byId.get('buckets').textContent, /Opus/);
-	// Hero basis/action line when binding.
+	// Hero clarity when a model cap binds: switch, don't wait.
 	assert.equal(doc.byId.get('hero-sub').textContent,
-		'Switch model or wait for the Opus reset. Estimate from your recent messages.');
-	// 60/50% left: accent, not red. Under 10% left: red.
+		'Opus weekly is the tighter limit. Switch model to keep going.');
+	// Contextual reset-alert action under the hero.
+	assert.equal(doc.byId.get('reset-alert').hidden, false);
+	assert.equal(doc.byId.get('reset-alert').textContent, 'Notify me at reset');
+	assert.equal(doc.byId.get('reset-alert').getAttribute('aria-pressed'), 'false');
+	// 60/50% left and not tightest: charcoal, not accent, not red.
 	assert.equal(doc.byId.get('session-fill').className, 'fill');
+	assert.equal(doc.byId.get('weekly-fill').className, 'fill');
 	const low = runPopup({ ...base, settings: {}, snapshot: { ...base.snapshot,
 		usage: { ...base.snapshot.usage,
 			five_hour: { utilization: 91, resets_at: new Date(now + 3600000).toISOString(), window_hours: 5 },
 			seven_day: { utilization: 90, resets_at: new Date(now + 86400000).toISOString(), window_hours: 168 } } } });
-	assert.equal(low.byId.get('session-fill').className, 'fill low'); // 9% left
-	assert.equal(low.byId.get('weekly-fill').className, 'fill'); // exactly 10% left
+	assert.equal(low.byId.get('session-fill').className, 'fill low'); // 9% left: red
+	assert.equal(low.byId.get('weekly-fill').className, 'fill'); // exactly 10% left: charcoal
+	assert.equal(low.byId.get('binding-fill').className, 'fill binding low');
 	// One verdict only, for the hero (session) window: session is
 	// on pace here even though weekly is burning; weekly % + reset
 	// still show under its bar.
@@ -404,6 +423,72 @@ test('low bar turns red under 10% left; used-first still matches bar', () => {
 	assert.equal(flipped.byId.get('session-pct').textContent, '40% used');
 	assert.equal(flipped.byId.get('session-fill').style.width, '40%');
 	assert.equal(flipped.byId.get('session-used'), undefined);
+});
+
+test('bars land instantly; tightest accent; reset alert arms; freshness ages', async () => {
+	// No width transition anywhere a bar fill is styled: a fill
+	// caught mid-transition disagrees with its label.
+	const popupCss = readFileSync(new URL('../src/popup/popup.css', import.meta.url), 'utf8');
+	const contentCss = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
+	assert.doesNotMatch(popupCss, /transition:[^;}]*\bwidth\b/);
+	assert.doesNotMatch(contentCss, /transition:[^;}]*\bwidth\b/);
+	// One severity rule in CSS: charcoal default, accent tightest,
+	// red low; hero count neutral (no rust About).
+	assert.match(popupCss, /\.fill \{[^}]*background: var\(--fg\); opacity: \.72;/);
+	assert.match(popupCss, /\.fill\.binding \{ background: var\(--accent-text\);/);
+	assert.match(popupCss, /\.fill\.low \{ background: var\(--status-risk\);/);
+	assert.match(popupCss, /#messages-count \{ color: inherit; \}/);
+	assert.doesNotMatch(popupCss, /#weekly-fill|#binding-fill|#verdict\.burning/);
+	// Button wiring: notifications permission + queueReminder.
+	assert.match(popupJs, /\$\('reset-alert'\)\.addEventListener\('click'/);
+	assert.match(popupJs, /permissions\.request\(\{ permissions: \['notifications'\] \}\)/);
+	assert.match(popupJs, /queueReminder: true/);
+
+	const demo = (session, weekly, updatedAt, settings = {}) => runPopup({
+		snapshot: {
+			usage: {
+				five_hour: { utilization: session, resets_at: new Date(now + 3600000).toISOString(), window_hours: 5 },
+				seven_day: { utilization: weekly, resets_at: new Date(now + 86400000).toISOString(), window_hours: 168 }
+			},
+			state: 'ok', updatedAt, fetchedAt: updatedAt, source: 'usage', orgId: 'org-a'
+		},
+		settings, history, context: null, profiles: null, draft: null, observations: []
+	});
+
+	// Weekly tightest + low (20% left): weekly accent, session
+	// charcoal, reset-alert button offered.
+	const weeklyLow = demo(40, 80, now - 5 * 60000);
+	assert.equal(weeklyLow.byId.get('weekly-fill').className, 'fill binding');
+	assert.equal(weeklyLow.byId.get('session-fill').className, 'fill');
+	assert.equal(weeklyLow.byId.get('reset-alert').hidden, false);
+	assert.equal(weeklyLow.byId.get('freshness').textContent, 'Updated 5m ago');
+	assert.equal(weeklyLow.byId.get('freshness').classList.contains('stale'), false);
+
+	// Clicking arms queueReminder: label flips, Settings toggle
+	// follows; clicking again disarms.
+	const btn = weeklyLow.byId.get('reset-alert');
+	await btn.listeners.click[0]();
+	assert.equal(btn.textContent, 'Reset alert on');
+	assert.equal(btn.getAttribute('aria-pressed'), 'true');
+	assert.equal(btn.classList.contains('on'), true);
+	assert.equal(weeklyLow.settingInputs.find((i) => i.dataset.setting === 'queueReminder').checked, true);
+	await btn.listeners.click[0]();
+	assert.equal(btn.textContent, 'Notify me at reset');
+	assert.equal(weeklyLow.settingInputs.find((i) => i.dataset.setting === 'queueReminder').checked, false);
+
+	// Already enabled in settings: button reads as on.
+	const armed = demo(40, 80, now, { queueReminder: true });
+	assert.equal(armed.byId.get('reset-alert').textContent, 'Reset alert on');
+
+	// Comfortable + stale snapshot: session accent, no button,
+	// freshness bold with the refresh hint.
+	const stale = demo(30, 20, now - 2 * 3600000);
+	assert.equal(stale.byId.get('session-fill').className, 'fill binding');
+	assert.equal(stale.byId.get('weekly-fill').className, 'fill');
+	assert.equal(stale.byId.get('reset-alert').hidden, true);
+	assert.equal(stale.byId.get('freshness').textContent,
+		'Updated 2h ago — open claude.ai to refresh');
+	assert.equal(stale.byId.get('freshness').classList.contains('stale'), true);
 });
 
 test('icon tile reads on dark and light toolbars (dark-icon fix)', () => {
