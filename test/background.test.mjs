@@ -20,6 +20,7 @@ const s = loadShared().ClaudeCounter.shared;
 function startWorker(stored = {}, { failSet = () => null } = {}) {
 	const sets = [];
 	const created = [];
+	const shown = [];
 	const messageListeners = [];
 	let changed = null;
 	const on = { addListener() {} };
@@ -42,14 +43,14 @@ function startWorker(stored = {}, { failSet = () => null } = {}) {
 		},
 		action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {}, setTitle: async () => {} },
 		permissions: { contains: async () => true },
-		notifications: { create: async (id) => { created.push(id); }, onClicked: on }
+		notifications: { create: async (id, options) => { created.push(id); shown.push(options); }, onClicked: on }
 	};
 	vm.runInContext(read('src/background.js'), loadShared({ chrome, console: { ...console, warn() {} } }));
 	const send = (message, sender = { id: 'ext', url: 'https://claude.ai/chat/1' }) => new Promise((resolve) => {
 		const results = messageListeners.map((fn) => fn(message, sender, (r) => resolve(plain(r))));
 		if (!results.includes(true)) resolve(undefined);
 	});
-	return { stored, sets, created, send, change: (c) => changed(c, 'local') };
+	return { stored, sets, created, shown, send, change: (c) => changed(c, 'local') };
 }
 
 test('worker: migration lands before the first write and never downgrades', async () => {
@@ -102,12 +103,14 @@ test('worker: quota failure trims profiles on the chain; other failures reach th
 
 test('worker: simultaneous queue-reset triggers notify once', async () => {
 	const resetMs = Date.now() - 1000;
-	const w = startWorker({ ccSettings: { queueReminder: true }, ccQueueReminder: { resetMs, notifiedForMs: null } });
+	const w = startWorker({ ccSettings: { queueReminder: true, language: 'de' }, ccQueueReminder: { resetMs, notifiedForMs: null } });
 	w.send({ type: 'cc:queue-reset' });
 	w.send({ type: 'cc:queue-reset' });
 	w.change({ ccSnapshot: { newValue: null } });
 	await settle();
 	assert.deepEqual(w.created, [`cc-queue-reset-${resetMs}`]);
+	assert.equal(w.shown[0].title, s.t('queueTitle', 'de'));
+	assert.notEqual(w.shown[0].title, s.t('queueTitle', 'en'));
 });
 
 test('storage merge: org isolation across a switch', () => {

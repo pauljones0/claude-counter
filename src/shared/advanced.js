@@ -266,8 +266,15 @@
 				weightedTokens: o.weightedTokens,
 				predictedPct: num(o.predictedPct), actualPct: o.actualPct,
 				model: typeof o.model === 'string' ? o.model.slice(0, 80) : null,
-				conversationId: typeof o.conversationId === 'string' ? o.conversationId.slice(0, 80) : null
+				conversationId: typeof o.conversationId === 'string' ? o.conversationId.slice(0, 80) : null,
+				...(typeof o.accountId === 'string' ? { accountId: o.accountId.slice(0, 128) } : {})
 			})).slice(-200);
+	}
+	/** One account's share of the forecast log. Entries from before
+	 * tagging have no accountId and still count for everyone. */
+	function observationsForOrg(raw, orgId) {
+		return (Array.isArray(raw) ? raw : [])
+			.filter((o) => !o?.accountId || !orgId || o.accountId === orgId);
 	}
 	function observationsFromHistory(history) {
 		const pts = base.normalizeHistory ? base.normalizeHistory(history) : [];
@@ -346,7 +353,8 @@
 			predictedPct: num(observation.predictedPct),
 			actualPct: observation.actualPct,
 			model: typeof observation.model === 'string' ? observation.model.slice(0, 80) : null,
-			conversationId: typeof observation.conversationId === 'string' ? observation.conversationId.slice(0, 80) : null
+			conversationId: typeof observation.conversationId === 'string' ? observation.conversationId.slice(0, 80) : null,
+			...(typeof observation.accountId === 'string' ? { accountId: observation.accountId.slice(0, 128) } : {})
 		}].slice(-200);
 	}
 
@@ -795,7 +803,7 @@
 		EFFORT_WEIGHTS, effortWeight, peakHourInfo,
 		weighImage, weighAttachment, weighAttachments, pdfPageCountFromText,
 		normalizeObservations, observationsFromHistory, learnedLimitSizes,
-		forecastAccuracy, recordForecastObservation, dailyBudget, replyCostStats,
+		forecastAccuracy, recordForecastObservation, observationsForOrg, dailyBudget, replyCostStats,
 		preSendForecast, burnRateSplit,
 		profileLabel, upsertProfile, mergeProfiles, listProfiles, parseSpendBuckets, displayPct,
 		attributionBreakdown, periodComparison,

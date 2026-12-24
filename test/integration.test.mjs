@@ -174,3 +174,78 @@ test('bridge validator: deep/oversized payloads rejected', () => {
 		payload: { blob: 'x'.repeat(2000000) }
 	}).ok, false);
 });
+
+test('storage merge: a context from another org than the live snapshot is dropped', () => {
+	const stored = { ccSnapshot: { orgId: 'org-b', updatedAt: 1 }, ccContext: { orgId: 'org-a', updatedAt: 900 } };
+	assert.equal('ccContext' in s.mergeStorageWrite(stored, { ccContext: { orgId: 'org-a', updatedAt: 999 } }), false);
+	// The live org's context wins even over a newer foreign one.
+	assert.equal(s.mergeStorageWrite(stored, { ccContext: { orgId: 'org-b', updatedAt: 5 } }).ccContext.orgId, 'org-b');
+});
+
+test('storage schema: migrations run in order, each seeing the previous result', () => {
+	const steps = [() => ({ a: 1 }), (st) => ({ b: st.a + 1 }), (st) => ({ c: st.b + 1 })];
+	assert.deepEqual(s.migrateStored({}, steps), { a: 1, b: 2, c: 3, ccSchemaVersion: 3 });
+	assert.deepEqual(s.migrateStored({ ccSchemaVersion: 2, b: 7 }, steps), { c: 8, ccSchemaVersion: 3 });
+	assert.deepEqual(s.migrateStored({ ccSchemaVersion: 4 }, steps), {});
+	assert.equal(s.migrateStored({ ccSchemaVersion: NaN }, steps).ccSchemaVersion, 3);
+});
+
+test('org tags: queue reminder and forecast log stay with their account', () => {
+	const now = Date.now();
+	const settings = { queueReminder: true };
+	const armed = { resetMs: now - 1000, notifiedForMs: null, orgId: 'org-a' };
+	assert.equal(s.queueReminderState(null, settings, armed, now, 'org-a').shouldNotify, true);
+	const other = s.queueReminderState(null, settings, armed, now, 'org-b');
+	assert.equal(other.shouldNotify, false);
+	assert.equal(other.armed, null);
+	const log = s.recordForecastObservation([], { t: now, weightedTokens: 10, actualPct: 1, accountId: 'org-a' });
+	assert.equal(s.observationsForOrg(log, 'org-a').length, 1);
+	assert.equal(s.observationsForOrg(log, 'org-b').length, 0);
+});
+
+test('bridge: a chunk of many complete events survives, tagged with the request org', async () => {
+	const event = (u) => `data: ${JSON.stringify({ message_limit: { five_hour: { utilization: u } }, pad: 'x'.repeat(100000) })}\n\n`;
+	const { context, posted } = makeBridgeContext(async () => sseResponse([event(0.1) + event(0.2) + event(0.3)]));
+	await context.fetch('/api/organizations/org-a/chat_conversations/c/completion', { method: 'POST' });
+	await new Promise((r) => setTimeout(r, 20));
+	const limits = posted.filter((m) => m.type === 'cc:message_limit').map((m) => m.payload);
+	assert.deepEqual(limits.map((l) => l.five_hour.utilization), [0.1, 0.2, 0.3]);
+	assert.ok(limits.every((l) => l.orgId === 'org-a'));
+});
+
+test('bridge: request validation matches validateBridgeRequest', async () => {
+	const base = { cc: 'ClaudeCounter', type: 'cc:request', requestId: 'r', kind: 'ping', payload: {} };
+	const ids = { orgId: 'o', conversationId: 'c' };
+	const cases = [
+		null, 'x', [], {}, base, { ...base, cc: 'x' }, { ...base, type: 'cc:response' },
+		{ ...base, requestId: 1 }, { ...base, requestId: 'x'.repeat(128) }, { ...base, requestId: 'x'.repeat(129) },
+		{ ...base, kind: 'hash' }, { ...base, kind: ['ping'] }, { ...base, payload: null }, { ...base, payload: [] },
+		{ ...base, kind: 'usage' }, { ...base, kind: 'usage', payload: ids },
+		{ ...base, kind: 'usage', payload: { orgId: ['o'] } }, { ...base, kind: 'usage', payload: { orgId: '../x' } },
+		{ ...base, kind: 'conversation', payload: ids }, { ...base, kind: 'conversation', payload: { orgId: 'o' } },
+		{ ...base, kind: 'conversation', payload: { orgId: 'o', conversationId: 'a'.repeat(129) } }
+	];
+	for (const data of cases) {
+		const { context, posted, listeners } = makeBridgeContext(async () => { throw new Error('offline'); });
+		await listeners.message({ source: vm.runInContext('window', context), origin: 'https://claude.ai', data });
+		// Any answer, even an error, means the request was accepted.
+		assert.equal(posted.length === 1, s.validateBridgeRequest(data).ok, JSON.stringify(data)?.slice(0, 120));
+	}
+});
+
+test('bridge events: every type has its own shape check', () => {
+	const ok = (type, payload) => s.validateBridgeEvent({ cc: 'ClaudeCounter', type, payload }).ok;
+	assert.equal(ok('cc:generation_start', {}), true);
+	assert.equal(ok('cc:generation_start', { x: 1 }), false);
+	const error = { type: 'rate_limit_error' };
+	assert.equal(ok('cc:limit_refused', { error, status: null, orgId: null }), true);
+	assert.equal(ok('cc:limit_refused', { error, status: 429, orgId: 'o' }), true);
+	for (const bad of [{}, { error: 5 }, { error, status: 'x' }, { error, orgId: '../x' }]) {
+		assert.equal(ok('cc:limit_refused', bad), false);
+	}
+	assert.equal(ok('cc:message_limit', { windows: {}, orgId: ['o'] }), false);
+});
+
+test('events.js fails loudly when loaded before core.js', () => {
+	assert.throws(() => vm.runInContext(read('src/shared/events.js'), vm.createContext({})), /before core\.js/);
+});

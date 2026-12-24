@@ -31,6 +31,8 @@
 	const MAX_SSE_EVENT_BYTES = 262144;
 	const MAX_USAGE_BYTES = 1048576;
 	const MAX_CONVERSATION_BYTES = 16777216;
+	const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+	const isId = (v) => typeof v === 'string' && ID_RE.test(v);
 
 	// Capture original fetch before anyone else can wrap it
 	const originalFetch = window.fetch;
@@ -70,7 +72,7 @@
 		// event-stream on the origin wastes CPU and connection.
 		if (sameOrigin && contentType.includes('event-stream')
 			&& (url.includes('/completion') || url.includes('/retry_completion'))) {
-			handleEventStream(response);
+			handleEventStream(response, orgIdFromUrl(url));
 		}
 
 		// Catch conversation tree fetches
@@ -110,6 +112,12 @@
 		if (input instanceof URL) return input.href;
 		if (input instanceof Request) return input.url;
 		return '';
+	}
+
+	/** The account a request was made for, or null. */
+	function orgIdFromUrl(url) {
+		const id = url.match(/^https:\/\/claude\.ai\/api\/organizations\/([^/?#]+)/)?.[1];
+		return isId(id) ? id : null;
 	}
 
 	function getConversationMeta(url) {
@@ -159,7 +167,7 @@
 		}
 	}
 
-	async function handleEventStream(response) {
+	async function handleEventStream(response, orgId) {
 		try {
 			const cloned = response.clone();
 			const reader = cloned.body?.getReader?.();
@@ -183,11 +191,11 @@
 						const limit = json?.message_limit || json?.ml || json?.limit || json?.usage_limit
 							|| ((json?.windows || Array.isArray(json?.limits)) ? json : null);
 						if (limit && (limit.windows || limit.limits || limit.five_hour || limit.seven_day)) {
-							post('cc:message_limit', limit);
+							post('cc:message_limit', { ...limit, orgId });
 						}
 						const errType = String(json?.error?.type ?? json?.type ?? '').toLowerCase();
 						if (/rate_?limit|limit_?refused|usage_?limit|quota/.test(errType) || json?.error?.resets_at) {
-							post('cc:limit_refused', { error: json.error || json, status: null });
+							post('cc:limit_refused', { error: json.error || json, status: null, orgId });
 						}
 						if (json?.usage?.input_tokens || json?.message?.usage?.input_tokens) {
 							post('cc:measured_usage', json.usage || json.message.usage);
@@ -200,10 +208,12 @@
 				const { done, value } = await reader.read();
 				if (done) break;
 				buffer += decoder.decode(value, { stream: true });
-				if (buffer.length > MAX_SSE_EVENT_BYTES) buffer = ''; // drop runaway line
 				if (dataLines.length > 4096) { dataLines = []; dataBytes = 0; } // drop runaway event
 				const lines = buffer.split(/\r\n|\r|\n/);
 				buffer = lines.pop() || '';
+				// Only the unfinished line counts: one large chunk may
+				// hold many complete, valid events.
+				if (buffer.length > MAX_SSE_EVENT_BYTES) buffer = '';
 				for (const line of lines) {
 					if (line === '') { flushEvent(); continue; }
 					if (line.startsWith('data:')) {
@@ -231,10 +241,9 @@
 	 * @property {'usage'|'conversation'|'ping'} kind
 	 * @property {Object} payload
 	 * Runtime mirror of shared/reliability.js validateBridgeRequest
-	 * (the page world cannot load extension shared code). Keep in sync.
+	 * (the page world cannot load extension shared code). A parity
+	 * test runs both over the same requests.
 	 */
-	const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
-	const isId = (v) => typeof v === 'string' && ID_RE.test(v);
 	function validateRequest(data) {
 		if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
 		if (data.cc !== CC_MARKER || data.type !== 'cc:request') return null;

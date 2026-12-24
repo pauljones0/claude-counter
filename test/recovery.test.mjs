@@ -62,6 +62,7 @@ async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMe
 	const clock = makeClock();
 	const listeners = {};
 	const usageCalls = [], conversationCalls = [], rpc = [], metrics = [], handlers = {};
+	const sets = [], changeListeners = [];
 	const document = {
 		cookie: `lastActiveOrg=${org}`, hidden: false,
 		addEventListener() {}, querySelector: () => null, querySelectorAll: () => []
@@ -72,7 +73,8 @@ async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMe
 		addEventListener: (type, fn) => { (listeners[type] ??= []).push(fn); },
 		removeEventListener() {},
 		chrome: {
-			storage: { local: { get: async () => stored, set: async () => {} }, onChanged: { addListener() {} } },
+			storage: { local: { get: async () => stored, set: async (v) => { sets.push(plain(v)); } },
+				onChanged: { addListener: (fn) => changeListeners.push(fn) } },
 			runtime: { sendMessage: async (msg) => {
 				rpc.push(plain(msg));
 				return sendMessage ? sendMessage(msg) : { ok: true, merged: msg.write };
@@ -100,7 +102,8 @@ async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMe
 	vm.runInContext(read('src/content/main.js'), context, { filename: 'main.js' });
 	await settle();
 	return {
-		clock, document, usageCalls, conversationCalls, rpc, metrics, handlers,
+		clock, document, usageCalls, conversationCalls, rpc, metrics, handlers, sets,
+		changed: (changes) => changeListeners.forEach((fn) => fn(changes, 'local')),
 		fire: (type) => { for (const fn of listeners[type] || []) fn({}); },
 		navigate: async (to) => {
 			location.pathname = to;
@@ -222,6 +225,117 @@ test('recovery: Retry-After on a 429 is honoured, then the state clears', async 
 	app.usageCalls[2].resolve(body(50, resetMs)); // identical numbers
 	await app.clock.advance(1500);
 	assert.equal(app.writes('ccSnapshot').at(-1).state, 'ok');
+});
+
+// ---------- Org isolation and the single-writer contract ----------
+
+const sse = (u, resetMs, extra = {}) => ({ windows: { '5h': { utilization: u, resets_at: iso(resetMs) } }, ...extra });
+
+test('writer: a refusal is final; only an unreachable worker allows a direct write', async () => {
+	const refused = await startMain({ sendMessage: () => ({ ok: false, error: 'write too large' }) });
+	refused.handlers['cc:message_limit'](sse(0.1, refused.clock.now() + HOUR));
+	await refused.clock.advance(1500);
+	assert.ok(refused.writes('ccSnapshot').length);
+	assert.deepEqual(refused.sets, []);
+
+	const offline = await startMain({ sendMessage: () => { throw new Error('no receiver'); } });
+	offline.handlers['cc:message_limit'](sse(0.1, offline.clock.now() + HOUR));
+	await offline.clock.advance(1500);
+	assert.equal(offline.sets.length, 1);
+	assert.equal(offline.sets[0].ccSnapshot.usage.five_hour.utilization, 10);
+	assert.equal('ccSchemaVersion' in offline.sets[0], false); // never migrates
+});
+
+test('org: a late reply for the previous org is not adopted by the new one', async () => {
+	const reply = deferred();
+	const leaked = { t: 5, session: 99, accountId: 'org-a' };
+	const app = await startMain({ path: '/new', sendMessage: (msg) =>
+		(msg.write.ccSnapshot?.orgId === 'org-a' ? reply.promise : { ok: true, merged: msg.write }) });
+	app.handlers['cc:message_limit'](sse(0.4, app.clock.now() + HOUR));
+	await app.clock.advance(1500);
+	app.document.cookie = 'lastActiveOrg=org-b';
+	await app.navigate('/recents');
+	reply.resolve({ ok: true, merged: { ccHistory: [leaked], ccProfiles: { 'org-a': { history: [leaked] } } } });
+	await settle();
+	app.usageCalls.at(-1).resolve(body(5, app.clock.now() + HOUR));
+	await app.clock.advance(1500);
+	const history = app.writes('ccHistory').at(-1);
+	assert.ok(history.length);
+	assert.ok(history.every((pt) => pt.accountId === 'org-b'));
+});
+
+test('org: stream readings follow the request org, and late ones are dropped', async () => {
+	const app = await startMain();
+	const send = (u, orgId) => app.handlers['cc:message_limit'](sse(u, app.clock.now() + HOUR, { orgId }));
+	send(0.3, 'org-z'); // neither current nor in the cookie
+	app.handlers['cc:limit_refused']({ error: { type: 'rate_limit_error' }, status: null, orgId: 'org-z' });
+	await app.clock.advance(1500);
+	assert.equal(app.writes('ccSnapshot').length, 0);
+	app.document.cookie = 'lastActiveOrg=org-b'; // switched, no navigation yet
+	send(0.5, 'org-b');
+	send(0.9, 'org-a');
+	await app.clock.advance(1500);
+	assert.deepEqual(app.writes('ccSnapshot').map((x) => [x.orgId, x.usage.five_hour.utilization]), [['org-b', 50]]);
+});
+
+test('org: a no-limits answer also confirms a switch and replaces old live state', async () => {
+	const app = await startMain({ path: '/new' });
+	app.handlers['cc:message_limit'](sse(0.4, app.clock.now() + HOUR));
+	await settle();
+	app.document.cookie = 'lastActiveOrg=org-b';
+	await app.navigate('/recents');
+	assert.equal(app.rpc.some((m) => m.replace), false); // unconfirmed
+	app.usageCalls.at(-1).resolve({ status: 200, body: { five_hour: null, seven_day: null } });
+	await app.clock.advance(1500);
+	const replace = app.rpc.find((m) => m.replace);
+	assert.deepEqual(replace.write.ccHistory, []);
+	// Profiles go as a merge, never a wholesale replace.
+	assert.equal('ccProfiles' in replace.write, false);
+	assert.ok(app.writes('ccProfiles').at(-1)['org-a']);
+	assert.equal(app.writes('ccSnapshot').at(-1).state, 'no-limits');
+});
+
+test('org: switching without account profiles wipes profiles and the forecast log', async () => {
+	const app = await startMain({ path: '/new', stored: { ccSettings: { keepAccountProfiles: false } } });
+	app.handlers['cc:message_limit'](sse(0.4, app.clock.now() + HOUR));
+	await settle();
+	app.document.cookie = 'lastActiveOrg=org-b';
+	await app.navigate('/recents');
+	app.usageCalls.at(-1).resolve(body(5, app.clock.now() + HOUR));
+	await app.clock.advance(1500);
+	const { write } = app.rpc.find((m) => m.replace);
+	assert.deepEqual([write.ccProfiles, write.ccForecastLog, write.ccHistory], [{}, [], []]);
+});
+
+test('org: another account\'s context from a different tab is ignored', async () => {
+	const app = await startMain();
+	const context = (orgId) => ({ ccContext: { newValue: { orgId, planningTokens: 1, updatedAt: app.clock.now() } } });
+	app.changed(context('org-b'));
+	app.handlers['cc:measured_usage']({ input_tokens: 500, output_tokens: 5 });
+	await settle();
+	assert.equal(app.writes('ccContext').length, 0);
+	app.changed(context('org-a'));
+	app.handlers['cc:measured_usage']({ input_tokens: 500, output_tokens: 5 });
+	await settle();
+	assert.equal(app.writes('ccContext').at(-1)?.orgId, 'org-a');
+});
+
+test('usage: repeated stream readings are skipped, a bucket-only change is stored', async () => {
+	const app = await startMain({ path: '/new' });
+	const resetMs = app.clock.now() + HOUR;
+	const send = async (opus) => {
+		app.handlers['cc:message_limit']({ windows: {
+			'5h': { utilization: 0.1, resets_at: iso(resetMs) },
+			'7d': { utilization: 0.2, resets_at: iso(resetMs) },
+			'7d_opus': { utilization: opus, resets_at: iso(resetMs) }
+		} });
+		await app.clock.advance(1500);
+		return app.writes('ccSnapshot').length;
+	};
+	assert.equal(await send(0.3), 1);
+	assert.equal(await send(0.3), 1);
+	assert.equal(await send(0.6), 2);
+	assert.ok(app.writes('ccSnapshot').at(-1).usage.buckets.some((b) => b.pct === 60));
 });
 
 // ---------- Bridge client ----------

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const ev = require('../src/shared/events.js');
 const usage = require('../src/shared/core.js');
+const ev = require('../src/shared/events.js');
 require('../src/shared/usage.js');
 require('../src/shared/i18n.js');
 

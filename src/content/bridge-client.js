@@ -232,8 +232,10 @@
 				} catch { return false; }
 			};
 			if (await ping()) return true;
-			// Element present but bridge dead (blocked, forged guard
-			// flag, stale version): remove and inject fresh once.
+			// Element present but nothing answers: the script never ran
+			// (blocked, or a page-planted element). Inject fresh once.
+			// A page that forges the guard flag still wins: the new
+			// script exits on it. That only disables our own bridge.
 			document.getElementById(CC.DOM.BRIDGE_SCRIPT_ID)?.remove();
 			return (await appendBridgeScript(src)) && ping();
 		})().then((ok) => {

@@ -44,20 +44,16 @@ const onStoreChain = serialized((job) => job());
 /** Queued at every worker start, so it runs before any write. */
 function migrateStore() {
 	return onStoreChain(async () => {
-		const patch = shared.migrateStored(await ext.storage.local.get(['ccSchemaVersion', 'ccHistoryClearedAt']));
+		const head = await ext.storage.local.get(['ccSchemaVersion', 'ccHistoryClearedAt']);
+		// The whole store is only read when a step may need it.
+		const patch = shared.migrateStored(head.ccSchemaVersion >= shared.SCHEMA_VERSION
+			? head : await ext.storage.local.get([...shared.STORAGE_KEYS]));
 		if (Object.keys(patch).length) await ext.storage.local.set(patch);
 	});
 }
 
 function storeWrite(write, opts = {}) {
-	return onStoreChain(async () => {
-		const keys = [...new Set([...Object.keys(write), 'ccHistoryClearedAt'])];
-		const stored = await ext.storage.local.get(keys);
-		const merged = shared.mergeStorageWrite(stored, write, opts);
-		if (!Object.keys(merged).length) return merged;
-		// Returns what was stored, so senders adopt any quota trimming.
-		return shared.setWithQuotaRecovery(ext.storage.local, merged);
-	});
+	return onStoreChain(() => shared.applyStorageWrite(ext.storage.local, write, opts));
 }
 
 function trustedSender(sender) {
@@ -75,8 +71,6 @@ function isExtensionPage(sender) {
 	return sender?.id === ext.runtime.id
 		&& String(sender.url || '').startsWith(ext.runtime.getURL(''));
 }
-
-const ORG_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 let lastBadge = '';
 // Serialized: interleaved setBadgeText/setTitle from two refreshes
@@ -103,6 +97,8 @@ async function refreshBadgeNow() {
 	lastBadge = sig; // only after writes succeed, so failures retry
 }
 
+const localeFor = (settings) => shared.resolveLocale(globalThis.navigator?.language, settings.language);
+
 /** One failed notification must not swallow the ones after it. */
 async function notify(id, options) {
 	try { await ext.notifications.create(id, options); } catch (err) { swallow('notification')(err); }
@@ -115,8 +111,7 @@ async function maybeAlert(prevSnapshot, nextSnapshot) {
 	if (prevSnapshot?.orgId && nextSnapshot.orgId && prevSnapshot.orgId !== nextSnapshot.orgId) return;
 	const stored = await ext.storage.local.get(['ccSettings']);
 	const settings = shared.normalizeSettings(stored.ccSettings);
-	const locale = shared.resolveLocale
-		? shared.resolveLocale(globalThis.navigator?.language, settings.language) : 'en';
+	const locale = localeFor(settings);
 	const windowName = (key) => key === 'seven_day' ? shared.t('weeklyShort', locale)
 		: key === 'five_hour' ? shared.t('sessionShort', locale) : key;
 	// Each notification kind gates on its own toggle: reset alerts
@@ -156,8 +151,8 @@ async function maybeWeeklyDigestNow() {
 	const digest = shared.weeklyDigest(stored.ccHistory || [], stored.ccSnapshot?.usage || null);
 	await ext.notifications.create(`cc-digest-${digest.weekKey}`, {
 		type: 'basic', iconUrl: ext.runtime.getURL('icons/icon128.png'),
-		title: 'Claude Counter weekly digest',
-		message: `${digest.totalPoints.toFixed(1)}pt of weekly quota burned last week (local history). Open the popup for the full digest.`
+		title: shared.t('digestTitle', localeFor(settings)),
+		message: shared.tf('digestBody', localeFor(settings), { points: digest.totalPoints.toFixed(1) })
 	});
 	await storeWrite({ ccDigestLastWeek: digest.weekKey });
 }
@@ -179,7 +174,8 @@ async function maybeQueueResetNotifyNow() {
 		if (stored.ccQueueReminder) await storeWrite({ ccQueueReminder: null });
 		return;
 	}
-	const result = shared.queueReminderState(stored.ccSnapshot?.usage || null, settings, stored.ccQueueReminder || null);
+	const result = shared.queueReminderState(stored.ccSnapshot?.usage || null, settings, stored.ccQueueReminder || null,
+		Date.now(), stored.ccSnapshot?.orgId || null);
 	if (result.shouldNotify
 		&& (!ext.notifications || !(await ext.permissions.contains({ permissions: ['notifications'] })))) {
 		return; // don't consume the reminder without permission
@@ -195,8 +191,8 @@ async function maybeQueueResetNotifyNow() {
 	await ext.notifications.create(`cc-queue-reset-${result.armed?.notifiedForMs || 'x'}`, {
 		type: 'basic',
 		iconUrl: ext.runtime.getURL('icons/icon128.png'),
-		title: 'Claude limit reset',
-		message: 'Your queued work can go now — Claude Counter never sends it for you.'
+		title: shared.t('queueTitle', localeFor(settings)),
+		message: shared.t('queueBody', localeFor(settings))
 	});
 	await storeWrite({ ccQueueReminder: result.armed });
 }
@@ -210,17 +206,8 @@ const MESSAGE_HANDLERS = {
 	'cc:storage-write': async (message, sender) => {
 		const request = shared.validateStorageWrite(message);
 		if (!request.ok) return request;
-		const NUMBER_KEYS = ['ccSchemaVersion', 'ccHistoryClearedAt', 'ccRefreshRequest'];
-		for (const [k, v] of Object.entries(request.write)) {
-			if (v === null) continue;
-			if (NUMBER_KEYS.includes(k) && !Number.isFinite(v)) return { ok: false, error: 'invalid number value' };
-			if (k === 'ccDigestLastWeek' && (typeof v !== 'string' || v.length > 40)) return { ok: false, error: 'invalid digest week' };
-			if (k === 'ccHistory' && Array.isArray(v) && v.length > 5000) return { ok: false, error: 'history too long' };
-			if (k === 'ccForecastLog' && Array.isArray(v) && v.length > 1000) return { ok: false, error: 'forecast log too long' };
-		}
 		const opts = {
 			...request.opts,
-			orgId: typeof request.opts?.orgId === 'string' && ORG_ID_RE.test(request.opts.orgId) ? request.opts.orgId : null,
 			allowSponsoredReset: message.allowSponsoredReset === true && isExtensionPage(sender)
 		};
 		return { ok: true, merged: await storeWrite(request.write, opts) };

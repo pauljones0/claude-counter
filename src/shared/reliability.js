@@ -366,29 +366,34 @@
 	 * Returns {nextResetMs, shouldNotify, armed} — notify exactly
 	 * once per reset, never sends anything itself.
 	 */
-	function queueReminderState(usage, settings = {}, armed = null, nowMs = Date.now()) {
+	function queueReminderState(usage, settings = {}, armed = null, nowMs = Date.now(), orgId = null) {
 		const s = base.normalizeSettings ? base.normalizeSettings(settings) : settings;
 		if (!s.queueReminder) return { nextResetMs: null, shouldNotify: false, armed: null };
 		const resets = [usage?.five_hour, usage?.seven_day]
 			.map((w) => (base.parseResetMs ? base.parseResetMs(w?.resets_at) : null))
 			.filter((ms) => ms && ms > nowMs);
 		const nextResetMs = resets.length ? Math.min(...resets) : null;
-		const prevArmed = armed && num(armed.resetMs) ? armed : null;
+		// A reminder armed for another account says nothing about this
+		// one. Arms carry their org; untagged ones predate the tag.
+		const foreign = !!(armed?.orgId && orgId && armed.orgId !== orgId);
+		const prevArmed = !foreign && armed && num(armed.resetMs) ? armed : null;
+		const owner = orgId || prevArmed?.orgId;
+		const tag = owner ? { orgId: owner } : {};
 		// Expire stale arms: re-enabling weeks later must not fire for
 		// a long-past reset.
 		if (prevArmed && nowMs > prevArmed.resetMs + 3600000) {
 			return { nextResetMs, shouldNotify: false,
-				armed: nextResetMs ? { resetMs: nextResetMs, notifiedForMs: prevArmed.resetMs } : null };
+				armed: nextResetMs ? { resetMs: nextResetMs, notifiedForMs: prevArmed.resetMs, ...tag } : null };
 		}
 		if (prevArmed && nowMs >= prevArmed.resetMs && prevArmed.notifiedForMs !== prevArmed.resetMs) {
 			return {
 				nextResetMs, shouldNotify: true,
-				armed: nextResetMs ? { resetMs: nextResetMs, notifiedForMs: prevArmed.resetMs } : { resetMs: prevArmed.resetMs, notifiedForMs: prevArmed.resetMs }
+				armed: { resetMs: nextResetMs || prevArmed.resetMs, notifiedForMs: prevArmed.resetMs, ...tag }
 			};
 		}
 		return {
 			nextResetMs, shouldNotify: false,
-			armed: nextResetMs ? { resetMs: nextResetMs, notifiedForMs: prevArmed?.notifiedForMs ?? null } : prevArmed
+			armed: nextResetMs ? { resetMs: nextResetMs, notifiedForMs: prevArmed?.notifiedForMs ?? null, ...tag } : prevArmed
 		};
 	}
 
@@ -487,6 +492,23 @@
 			}
 			if (!payload.data || typeof payload.data !== 'object' || Array.isArray(payload.data)) {
 				return { ok: false, error: 'bad conversation data' };
+			}
+		}
+		// Named by the bridge from the request URL; null when unknown.
+		if ((data.type === 'cc:message_limit' || data.type === 'cc:limit_refused')
+			&& (payload.orgId ?? null) !== null && !isId(payload.orgId)) {
+			return { ok: false, error: 'bad event orgId' };
+		}
+		if (data.type === 'cc:generation_start' && Object.keys(payload).length) {
+			return { ok: false, error: 'unexpected generation_start fields' };
+		}
+		if (data.type === 'cc:limit_refused') {
+			const { error, status } = payload;
+			const errorOk = typeof error === 'string' ? error.length <= 2000
+				: !!error && typeof error === 'object' && !Array.isArray(error);
+			if (!errorOk) return { ok: false, error: 'bad refusal error' };
+			if ((status ?? null) !== null && !(Number.isInteger(status) && status >= 100 && status <= 599)) {
+				return { ok: false, error: 'bad refusal status' };
 			}
 		}
 		if (data.type === 'cc:message_limit') {

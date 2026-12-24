@@ -43,24 +43,15 @@
 	let heatmapHistory = null; // history the heatmap grid was built from
 	let heatmapHasData = false;
 
-	/** All popup writes go through the background single-writer store
-	 * (merge + serialization across origins); direct set is fallback. */
+	/** All popup writes go through the background single-writer store.
+	 * Rejects when the write was refused or could not be stored. */
 	async function storeWrite(write, opts = {}) {
-		if (demo) return;
-		if (ext.runtime?.sendMessage) {
-			try {
-				const res = await ext.runtime.sendMessage({ type: 'cc:storage-write', write, ...opts });
-				if (res?.ok) return res.merged;
-			} catch { /* fall through to direct */ }
-		}
-		// Fallback still merges (tombstone/newer-wins/sticky rules);
-		// a raw set would bypass the contract exactly when it matters.
-		const keys = [...new Set([...Object.keys(write), 'ccHistoryClearedAt'])];
-		const stored = await ext.storage.local.get(keys);
-		const merged = shared.mergeStorageWrite(stored, write, opts);
-		await ext.storage.local.set(merged);
-		return merged;
+		if (demo) return undefined;
+		return shared.sendStorageWrite(ext, write, opts);
 	}
+
+	/** Forecast log entries for the account on screen. */
+	const orgObservations = () => shared.observationsForOrg(observations, snapshot?.orgId);
 
 	applyLocale();
 
@@ -316,7 +307,7 @@
 		const pre = settings.showPreSendForecast && draft?.forecast && Date.now() - (draft.updatedAt || 0) < 30 * 60000 ? draft.forecast : null;
 		preEl.hidden = !pre;
 		if (pre) {
-			const acc = shared.forecastAccuracy ? shared.forecastAccuracy(observations) : null;
+			const acc = shared.forecastAccuracy ? shared.forecastAccuracy(orgObservations()) : null;
 			preEl.textContent = tr('draftLine', { label: `${pre.label}${acc?.samples ? ` · ${acc.label}` : ''}` });
 		}
 		const split = shared.burnRateSplit ? shared.burnRateSplit(history, { model: context?.model }) : null;
@@ -327,7 +318,7 @@
 		const budgetEl = $('daily-budget');
 		budgetEl.hidden = !budget;
 		if (budget) budgetEl.textContent = budget.label;
-		const replyCost = shared.replyCostStats ? shared.replyCostStats(observations, usage, context?.conversationId || null) : null;
+		const replyCost = shared.replyCostStats ? shared.replyCostStats(orgObservations(), usage, context?.conversationId || null) : null;
 		const replyEl = $('reply-cost');
 		replyEl.hidden = !replyCost;
 		if (replyCost) replyEl.textContent = replyCost.label + (replyCost.expensiveChat ? ` · ${replyCost.expensiveChat.label}` : '');
@@ -559,9 +550,15 @@
 		}
 	}
 
-	async function saveSettings() {
-		if (demo) return;
-		await storeWrite({ ccSettings: settings });
+	async function saveSettings(opts) {
+		try {
+			await storeWrite({ ccSettings: settings }, opts);
+		} catch (err) {
+			// Not saved: show what is really in force, not the choice.
+			console.warn('Claude Counter: settings not saved', err);
+			const stored = await ext.storage.local.get(['ccSettings']).catch(() => null);
+			if (stored) settings = shared.normalizeSettings(stored.ccSettings);
+		}
 	}
 
 	function download(filename, text, type) {
@@ -593,19 +590,27 @@
 			return;
 		}
 		disarmClear();
-		history = [];
-		observations = [];
-		if (profiles) for (const p of Object.values(profiles)) if (p) { p.history = []; p.context = null; }
+		const clearedProfiles = Object.fromEntries(Object.entries(profiles || {})
+			.map(([id, p]) => [id, p && { ...p, history: [], context: null }]));
 		// Clear means clear: history, forecast, profile histories,
 		// context and draft go; snapshot/settings stay (live state,
 		// not history). Tombstone stops stale tabs resurrecting it.
+		try {
+			await storeWrite({
+				ccHistory: [], ccForecastLog: [], ccProfiles: clearedProfiles,
+				ccContext: null, ccDraft: null,
+				ccHistoryClearedAt: Date.now()
+			}, { replace: true });
+		} catch (err) {
+			// Never claim "cleared" for data that is still stored.
+			console.warn('Claude Counter: history not cleared', err);
+			return;
+		}
+		history = [];
+		observations = [];
+		profiles = clearedProfiles;
 		context = null;
 		draft = null;
-		await storeWrite({
-			ccHistory: [], ccForecastLog: [], ccProfiles: profiles || {},
-			ccContext: null, ccDraft: null,
-			ccHistoryClearedAt: Date.now()
-		}, { replace: true });
 		render();
 		setStatus('history-status', tr('historyCleared'));
 		announce(tr('historyCleared'));
@@ -662,7 +667,7 @@
 	});
 	$('sponsored-reset').addEventListener('click', async () => {
 		settings = { ...settings, sponsoredDismissed: false };
-		await storeWrite({ ccSettings: settings }, { allowSponsoredReset: true });
+		await saveSettings({ allowSponsoredReset: true });
 		render();
 	});
 
