@@ -51,6 +51,11 @@ git push origin main vX.Y.Z
   -> storage -> events; see ARCHITECTURE.md). DOM work stays in
   `src/content/ui.js`; storage merge semantics belong in
   `src/shared/storage.js`, never inline at a call site.
+- Docs and store copy describe what the code does today. Label estimates
+  as estimates, and update `store/*/description.txt` and README together.
+- Never mock up claude.ai in an image. Real captures follow
+  `docs/SCREENSHOT_SHOTLIST.md`; `node scripts/screenshots.mjs` only
+  renders popup and welcome drafts with demo data into `dist/`.
 - Match the existing style: tabs, `cc-` prefixed classes, comments that
   explain why.
 - Original code only — do not copy code from other extensions.

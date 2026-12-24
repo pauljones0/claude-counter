@@ -12,6 +12,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `bump-version.sh` also syncs `package-lock.json` (was stuck at 0.5.0).
 - `npm test` works on Node 20, the declared minimum; CI covers 20, 22, 24.
 
+### Documentation
+- README: support section and quick fixes, popup image in place of the
+  claude.ai mock, and fuller disclosure of what is read and stored.
+- README: corrected install steps. The Firefox `.xpi` on GitHub is
+  unsigned, so it only loads as a temporary add-on.
+- Store listings: support email, what is read on your device, and which
+  text is still English only. Security reports now go to email first.
+- `scripts/screenshots.mjs` no longer draws a fake claude.ai page or
+  overwrites store images. The shot list covers the real captures.
+
 ### Added (power-user gaps)
 - Claude Code statusline: `companion/statusline.mjs -` reads the live
   limits and context Claude Code pipes in, with reset countdowns.
