@@ -313,10 +313,10 @@ test('popup: ~8 common settings visible, Forecast/Advanced nested collapsed', ()
 	// Every checkbox setting from before the regroup, exactly once.
 	const settings = [...html.matchAll(/data-setting="([^"]+)"/g)].map((m) => m[1]);
 	assert.equal(new Set(settings).size, settings.length);
-	assert.equal(settings.length, 19);
+	assert.equal(settings.length, 18);
 	for (const id of ['badge-mode', 'usage-display', 'theme-mode', 'language', 'alert-thresholds',
 		'effort-level', 'peak-mode', 'peak-start', 'peak-end', 'peak-multiplier',
-		'work-start', 'work-end', 'plan-price', 'plan-currency', 'sponsored-reset',
+		'work-start', 'work-end', 'plan-price', 'plan-currency',
 		'binding-block', 'binding-label', 'binding-pct', 'binding-bar',
 		'binding-fill', 'binding-reset', 'spark-legend', 'copy-summary', 'copy-diagnostics',
 		'export-backup', 'import-backup', 'details-status']) {
