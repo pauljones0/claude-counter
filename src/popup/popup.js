@@ -32,13 +32,13 @@
 		return shared.resetLabel ? shared.resetLabel(w) : '';
 	}
 
-	function renderWindow(prefix, w, pace, isBinding) {
+	function renderWindow(prefix, w, pace) {
 		const pct = w && typeof w.utilization === 'number' ? w.utilization : null;
 		// One number, whole percent: % left (or % used if the user flipped
-		// the setting). The bar fill IS that number and the tick is even
-		// pace in the same direction — fill past the tick means on track.
-		// (Round 3 filled the bar with % used under a % left headline:
-		// the bar said the opposite of the number. Never again.)
+		// the setting). The bar fill IS that number; the unlabelled tick
+		// is even pace in the same direction. Nothing else is said here:
+		// no verdict, no recommendation, no runs-out-first — the two
+		// numbers and their resets are the whole default view.
 		const leadLeft = settings.usageDisplay !== 'used';
 		const pctEl = $(`${prefix}-pct`);
 		const shown = pct === null ? null : Math.max(0, Math.min(100, leadLeft ? 100 - pct : pct));
@@ -51,44 +51,26 @@
 			unit.textContent = leadLeft ? ' left' : ' used';
 			pctEl.appendChild(unit);
 		}
-		$(`${prefix}-binding`).hidden = !isBinding || pct === null;
 		const fill = $(`${prefix}-fill`);
 		fill.style.width = `${shown === null ? 0 : Math.round(shown * 10) / 10}%`;
-		// One status colour per window: fill and verdict share it.
-		const severity = shared.severityFor ? shared.severityFor(pct, pace) : null;
-		fill.className = `fill${severity ? ` sev-${severity}` : ''}`;
+		// One accent on both bars; red only under 10% left.
+		fill.className = `fill${pct !== null && 100 - pct < 10 ? ' low' : ''}`;
 		const bar = $(`${prefix}-bar`);
 		bar.setAttribute('aria-label', `${prefix === 'session' ? 'Session' : 'Weekly'}, percent ${leadLeft ? 'left' : 'used'}`);
 		if (pct === null) { bar.removeAttribute('aria-valuenow'); bar.removeAttribute('aria-valuetext'); }
 		else {
 			bar.setAttribute('aria-valuenow', String(Math.round(shown)));
 			bar.setAttribute('aria-valuetext',
-				`${prefix}: ${Math.round(shown)}% ${leadLeft ? 'left' : 'used'}${isBinding ? ', runs out first' : ''}${resetText(w) ? ', ' + resetText(w) : ''}`);
+				`${prefix}: ${Math.round(shown)}% ${leadLeft ? 'left' : 'used'}${resetText(w) ? ', ' + resetText(w) : ''}`);
 		}
 		$(`${prefix}-reset`).textContent = resetText(w);
-		const paceEl = $(`${prefix}-pace`);
 		const marker = $(`${prefix}-marker`);
-		const tickLabel = $(`${prefix}-tick-label`);
-		const verdict = settings.showPace && shared.paceVerdict ? shared.paceVerdict(pace) : null;
-		if (verdict) {
-			paceEl.textContent = `${verdict.shape} ${verdict.label}`;
-			paceEl.className = `verdict${severity ? ` sev-${severity}` : ''}`;
-			paceEl.title = shared.paceText(pace);
-			paceEl.hidden = false;
+		if (settings.showPace && pace && pace.expectedPct !== null && pace.expectedPct !== undefined) {
 			const tick = Math.max(0, Math.min(100, leadLeft ? 100 - pace.expectedPct : pace.expectedPct));
 			marker.hidden = false;
 			marker.style.left = `${Math.round(tick * 10) / 10}%`;
-			marker.title = 'Even pace: fill past this tick means on track';
-			// Label rides with the tick itself; no legend row. Clamped so
-			// it never spills out of the popup at the edges.
-			tickLabel.hidden = false;
-			tickLabel.style.left = `${Math.round(Math.max(11, Math.min(89, tick)) * 10) / 10}%`;
 		} else {
-			paceEl.textContent = '';
-			paceEl.className = 'verdict';
-			paceEl.hidden = true;
 			marker.hidden = true;
-			tickLabel.hidden = true;
 		}
 	}
 
@@ -127,7 +109,7 @@
 		if (range) {
 			el.textContent = range.high === 0
 				? 'Session limit reached'
-				: `About ${range.low === range.high ? range.high : `${range.low}–${range.high}`} messages left in this session${v2 && v2.thisChat !== v2.fresh ? ` · about ${v2.thisChat} in this chat` : ''}`;
+				: `About ${range.low === range.high ? range.high : `${range.low}–${range.high}`} message${range.high === 1 ? '' : 's'} left`;
 		}
 	}
 
@@ -310,10 +292,8 @@
 		if (document.activeElement !== $('work-end')) $('work-end').value = settings.workEndHour;
 	}
 
-	// Freshness is a quiet footer line, not header furniture: the
-	// header is title + refresh, the recommendation leads, and how
-	// old the numbers are sits under them. Only stale/refused earns
-	// the risk colour (same status system as the bars).
+	// Freshness is a small footer line under the numbers; the header
+	// is title + refresh only. Stale is bold, not a second colour.
 	function renderFreshness() {
 		const el = $('freshness');
 		const staleInfo = shared.snapshotStaleInfo ? shared.snapshotStaleInfo(snapshot) : null;
@@ -342,21 +322,9 @@
 		$('events-section').hidden = !evts.length;
 		if (evts.length) $('events').replaceChildren(...evts.map((e) => { const d = document.createElement('p'); d.textContent = e.text; if (e.severity === 'warn') d.className = 'warn-text'; return d; }));
 		const pace = shared.paceForecast(usage);
-		const binding = shared.bindingUsage ? shared.bindingUsage(usage) : null;
 		$('session-block').hidden = !!(usage && !usage.five_hour && usage.seven_day);
-		renderWindow('session', usage?.five_hour, pace.five_hour, binding?.key === 'five_hour');
-		renderWindow('weekly', usage?.seven_day, pace.seven_day, binding?.key === 'seven_day');
-		// A per-model bucket can run out before either headline window;
-		// name it in plain words rather than leaving it unmarked.
-		const bindingNote = $('binding-note');
-		const bucketBinds = binding && binding.key !== 'five_hour' && binding.key !== 'seven_day';
-		bindingNote.hidden = !bucketBinds;
-		if (bucketBinds) {
-			bindingNote.textContent = `${binding.label || binding.key} runs out first · ${Math.round(Math.max(0, 100 - binding.pct))}% left`;
-		}
-		const rec = usage && shared.recommendation ? shared.recommendation(usage, pace) : null;
-		$('recommendation').hidden = !rec;
-		$('recommendation').textContent = rec || '';
+		renderWindow('session', usage?.five_hour, pace.five_hour);
+		renderWindow('weekly', usage?.seven_day, pace.seven_day);
 		renderFreshness();
 		$('empty').hidden = !!usage || snapshot?.state === 'no-limits';
 		const noLimits = $('no-limits');

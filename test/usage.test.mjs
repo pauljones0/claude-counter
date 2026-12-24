@@ -32,10 +32,11 @@ test('badge text is % left, marks weekly binding with W, respects toggle', () =>
 	assert.equal(shared.badgeText(null), '');
 });
 
-test('badge color encodes severity state', () => {
-	assert.equal(shared.badgeColor(usage(10, 10)), '#3e6b4a'); // ok
-	assert.equal(shared.badgeColor(usage(73, 10)), '#9a6206'); // watch >=70
-	assert.equal(shared.badgeColor(usage(10, 99)), '#b3261e'); // risk >=90
+test('badge color: one accent, red only under 10% left', () => {
+	assert.equal(shared.badgeColor(usage(10, 10)), '#a34a2c');
+	assert.equal(shared.badgeColor(usage(73, 10)), '#a34a2c'); // 27% left: still accent
+	assert.equal(shared.badgeColor(usage(90, 10)), '#a34a2c'); // exactly 10% left: not red
+	assert.equal(shared.badgeColor(usage(10, 91)), '#b3261e'); // 9% left: red
 	assert.equal(shared.badgeColor(null), '#6b7280');
 });
 
@@ -61,31 +62,18 @@ test('severityFor + paceVerdict: plain, quantified, one status system', () => {
 	assert.equal(shared.paceVerdict(null), null);
 });
 
-test('recommendation: one plain line from the limit that runs out first', () => {
-	const now = 1_700_000_000_000;
-	const mk = (session, weekly, sResetH, wResetH) => ({
-		five_hour: { utilization: session, resets_at: new Date(now + sResetH * 3600000).toISOString(), window_hours: 5 },
-		seven_day: { utilization: weekly, resets_at: new Date(now + wResetH * 3600000).toISOString(), window_hours: 168 }
-	});
-	const rec = (u) => shared.recommendation(u, shared.paceForecast(u, now), now);
-	assert.equal(rec(mk(73.4, 41.2, 64 / 60, 74)),
-		"Keep going — you're on track, and session resets in 1h 04m.");
-	assert.match(rec(mk(90, 10, 4, 100)), /^Slow down or wait — session runs out in ~/);
-	assert.match(rec(mk(100, 10, 1, 100)), /^Wait for the reset/);
-	assert.match(rec(mk(88, 10, 0.2, 100)), /^Use it sparingly — 12% left/);
-	assert.equal(shared.recommendation(null, null), null);
-});
-
-test('resetLabel: absolute time plus precise relative', () => {
-	const now = new Date(2026, 11, 23, 15, 28).getTime(); // local Wed 3:28 PM
-	assert.equal(shared.resetLabel(now + 64 * 60000, now), 'Resets 4:32 PM · in 1h 04m');
+test('resetLabel: relative first, clock near, day far', () => {
+	const now = new Date(2026, 11, 24, 1, 29).getTime(); // local Thu 1:29 AM
+	assert.equal(shared.resetLabel(now + 64 * 60000, now), 'Resets in 1h 04m (2:33 AM)');
 	assert.equal(shared.formatDurationPrecise(3 * 86400000 + 2 * 3600000), '3d 02h');
-	assert.match(shared.resetLabel(now + 26 * 3600000, now), /^Resets tomorrow 5:28 PM · in 1d 02h$/);
-	assert.match(shared.resetLabel(now + 3 * 86400000, now), /^Resets Sat 3:28 PM · in 3d 00h$/);
+	assert.equal(shared.resetLabel(now + 74 * 3600000, now), 'Resets Sun in 3d');
+	assert.match(shared.resetLabel(now + 20 * 3600000, now), /^Resets in 20h 00m \(9:29 PM\)$/);
+	assert.match(shared.resetLabel(new Date(2026, 11, 24, 23, 0).getTime() + 2 * 3600000,
+		new Date(2026, 11, 24, 23, 0).getTime()), /^Resets in 2h 00m \(tomorrow 1:00 AM\)$/);
 	assert.equal(shared.resetLabel(now - 1000, now), 'Reset due · refresh');
 	assert.equal(shared.resetLabel(null, now), '');
 	assert.equal(shared.resetLabel({ resets_at: new Date(now + 3600000).toISOString() }, now),
-		'Resets 4:28 PM · in 1h 00m');
+		'Resets in 1h 00m (2:29 AM)');
 });
 
 test('staleness and age formatting', () => {
@@ -261,8 +249,8 @@ test('conversationToMarkdown exports current branch, omits thinking', () => {
 });
 
 test('i18n scaffold falls back to English then key', () => {
-	assert.equal(shared.t('session'), 'Session · 5 hours');
-	assert.equal(shared.t('session', 'fr'), 'Session (5 h)');
-	assert.equal(shared.t('session', 'xx'), 'Session · 5 hours');
+	assert.equal(shared.t('session'), 'Session');
+	assert.equal(shared.t('session', 'fr'), 'Session');
+	assert.equal(shared.t('session', 'xx'), 'Session');
 	assert.equal(shared.t('nope'), 'nope');
 });

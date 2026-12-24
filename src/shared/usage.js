@@ -141,30 +141,6 @@
 		return { key: 'on-track', label: 'On track', shape: '●' };
 	}
 
-	/**
-	 * One plain recommendation from the limit that runs out first:
-	 * keep going / use sparingly / slow down / wait. The popup leads
-	 * with this; the bars below are the evidence for it.
-	 */
-	function recommendation(usage, pace, nowMs = Date.now()) {
-		const binding = bindingUsage(usage);
-		if (!binding) return null;
-		const name = binding.key === 'five_hour' ? 'session'
-			: binding.key === 'seven_day' ? 'weekly' : (binding.label || 'limit');
-		const left = Math.round(Math.max(0, 100 - binding.pct));
-		const p = pace?.[binding.key] || null;
-		const resetsIn = p?.remainingMs > 0 ? formatDurationPrecise(p.remainingMs) : '';
-		if (binding.pct >= 100) return `Wait for the reset — the ${name} limit is reached.`;
-		if (p?.willHitLimit && p.etaToLimitMs) {
-			return `Slow down or wait — ${name} runs out in ~${formatDurationMs(Math.max(0, p.etaToLimitMs - nowMs))} at this rate, before it resets.`;
-		}
-		if (left <= 15) return `Use it sparingly — ${left}% left${resetsIn ? `, resets in ${resetsIn}` : ''}.`;
-		if (p?.status === 'over') return `Ease off — you're burning ${name} faster than the clock.`;
-		return resetsIn
-			? `Keep going — you're on track, and ${name} resets in ${resetsIn}.`
-			: `Keep going — ${name} runs out first, with ${left}% left.`;
-	}
-
 	/** Toolbar badge text: % left ("27"), or "W5" when weekly binds.
 	 * Follows usageDisplay so badge and popup lead with the same number. */
 	function badgeText(usage, settings, nowMs = Date.now()) {
@@ -194,16 +170,11 @@
 		return initial ? `${initial}${rounded}` : `${rounded}`;
 	}
 
-	/** Badge colour = severityFor state (white badge text clears AA on each). */
+	/** Badge colour: the one accent, red only under 10% left. */
 	function badgeColor(usage) {
 		const binding = bindingUsage(usage);
 		if (!binding) return '#6b7280';
-		const pace = binding.key === 'five_hour' || binding.key === 'seven_day'
-			? paceForWindow(usage?.[binding.key]) : null;
-		const severity = severityFor(binding.pct, pace);
-		if (severity === 'limit' || severity === 'risk') return '#b3261e';
-		if (severity === 'watch') return '#9a6206';
-		return '#3e6b4a';
+		return 100 - binding.pct < 10 ? '#b3261e' : '#a34a2c';
 	}
 
 	function isStale(updatedAtMs, nowMs = Date.now()) {
@@ -292,8 +263,9 @@
 	}
 
 	/**
-	 * Reset, absolute + precise relative: "Resets 4:32 PM · in 1h 04m",
-	 * "Resets tomorrow 9:15 AM · in 18h 20m", "Resets Sat 9:15 AM · in 3d 02h".
+	 * Reset, relative first: "Resets in 1h 04m (2:33 AM)" within a
+	 * day, "Resets Sun in 3d" beyond it. One fact per form: near
+	 * resets need the clock, far ones only need the day.
 	 * Accepts a window object or a reset timestamp (ms).
 	 */
 	function resetLabel(windowOrMs, nowMs = Date.now()) {
@@ -302,15 +274,15 @@
 		if (ms <= nowMs) return 'Reset due · refresh';
 		const d = new Date(ms);
 		const now = new Date(nowMs);
+		const diffMs = ms - nowMs;
+		if (diffMs >= 86400000) {
+			return `Resets ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]} in ${Math.floor(diffMs / 86400000)}d`;
+		}
 		const hour12 = d.getHours() % 12 || 12;
 		const time = `${hour12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
-		const dayMs = 86400000;
 		const startOf = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-		const days = Math.round((startOf(d) - startOf(now)) / dayMs);
-		const when = days <= 0 ? time
-			: days === 1 ? `tomorrow ${time}`
-			: `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]} ${time}`;
-		return `Resets ${when} · in ${formatDurationPrecise(ms - nowMs)}`;
+		const tomorrow = Math.round((startOf(d) - startOf(now)) / 86400000) === 1;
+		return `Resets in ${formatDurationPrecise(diffMs)} (${tomorrow ? 'tomorrow ' : ''}${time})`;
 	}
 
 	const MAX_DATE_MS = 8.64e15; // largest representable Date
@@ -805,8 +777,8 @@
 	// --- i18n scaffold: add locales here; popup uses data-i18n keys. ---
 	const STRINGS = Object.freeze({
 		en: Object.freeze({
-			session: 'Session · 5 hours',
-			weekly: 'Weekly · 7 days',
+			session: 'Session',
+			weekly: 'Weekly',
 			settings: 'Settings',
 			history: 'History',
 			exportCsv: 'Export CSV',
@@ -820,8 +792,8 @@
 			events: 'Events'
 		}),
 		de: Object.freeze({
-			session: "Sitzung (5 Std.)",
-			weekly: "Wöchentlich (7 Tage)",
+			session: "Sitzung",
+			weekly: "Wöchentlich",
 			settings: "Einstellungen",
 			history: "Verlauf (nur lokal)",
 			exportCsv: "CSV exportieren",
@@ -835,8 +807,8 @@
 			events: "Ereignisse"
 		}),
 		fr: Object.freeze({
-			session: "Session (5 h)",
-			weekly: "Hebdomadaire (7 j)",
+			session: "Session",
+			weekly: "Hebdomadaire",
 			settings: "Paramètres",
 			history: "Historique (local uniquement)",
 			exportCsv: "Exporter CSV",
@@ -850,8 +822,8 @@
 			events: "Événements"
 		}),
 		es: Object.freeze({
-			session: "Sesión (5 h)",
-			weekly: "Semanal (7 d)",
+			session: "Sesión",
+			weekly: "Semanal",
 			settings: "Ajustes",
 			history: "Historial (solo local)",
 			exportCsv: "Exportar CSV",
@@ -865,8 +837,8 @@
 			events: "Eventos"
 		}),
 		pt: Object.freeze({
-			session: "Sessão (5 h)",
-			weekly: "Semanal (7 d)",
+			session: "Sessão",
+			weekly: "Semanal",
 			settings: "Configurações",
 			history: "Histórico (apenas local)",
 			exportCsv: "Exportar CSV",
@@ -880,8 +852,8 @@
 			events: "Eventos"
 		}),
 		ja: Object.freeze({
-			session: "セッション (5時間)",
-			weekly: "週間 (7日)",
+			session: "セッション",
+			weekly: "週間",
 			settings: "設定",
 			history: "履歴（ローカルのみ）",
 			exportCsv: "CSVを書き出す",
@@ -910,7 +882,6 @@
 		bindingUsage,
 		severityFor,
 		paceVerdict,
-		recommendation,
 		badgeText,
 		badgeColor,
 		isStale,

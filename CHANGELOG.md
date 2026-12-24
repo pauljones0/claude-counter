@@ -6,6 +6,24 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (UX round 5)
+- Subtracted the popup default view to only: title + refresh,
+  Session % left bar (fill = % left, tick unlabelled),
+  "Resets in 1h 04m (2:33 AM)", "About 4–6 messages left",
+  Weekly % left bar, "Resets Sun in 3d", small "Updated just now"
+  footer, Details, Settings. Recommendation, on-track verdicts,
+  "Runs out first" and the even-pace label are gone (they restated
+  the bars); the drain alert moved behind Details.
+- One accent colour on both bars and the badge; red only under
+  10% left. No green/amber status colours in the popup.
+- Resets read relative-first: clock time within a day, weekday
+  beyond it. Window labels are plain "Session" / "Weekly";
+  Details/Settings rows are title only.
+- Welcome is a single column: headline, one sentence, the popup
+  mock large and alone (same words/numbers), pin/open/read steps,
+  privacy line, Open button. Toolbar/composer mocks, the false
+  tagline and duplicated pin/privacy lines are gone.
+
 ### Changed (UX round 4)
 - Fixed the inverted bar: fill is now % left, matching the headline
   number exactly (round 3 filled % used under a % left headline, so

@@ -1,22 +1,20 @@
-/* Welcome — copy left, product preview right, then three steps.
-   Same palette as the popup; secondary text clears WCAG AA in both
-   themes (hierarchy by size/weight, not washed-out grey). */
+/* Welcome — one column: headline, one sentence, the popup large,
+   three steps, privacy line, Open button. Same palette as the popup;
+   secondary text clears WCAG AA in both themes. */
 :root {
 	color-scheme: light dark;
 	--bg: #faf9f5; --surface: #ffffff; --fg: #201f1c;
 	--muted: #4f4c42; --track: #e0dacb; --line: #ddd7c8;
-	--accent: #c15f3c; --accent-soft: #c96a4a; --accent-text: #a34a2c;
-	--status-ok: #4c7a57; --status-ok-text: #38603f; --status-watch: #b7791f; --status-watch-text: #8a5a00; --status-risk: #b3261e; --status-risk-text: #b3261e;
-	--badge-bg: #9a6206; --btn-bg: #a34a2c; --btn-fg: #ffffff;
+	--accent: #c15f3c; --accent-text: #a34a2c;
+	--btn-bg: #a34a2c; --btn-fg: #ffffff;
 	--shadow: 0 18px 44px rgba(60, 42, 28, .14), 0 2px 8px rgba(60, 42, 28, .08);
 }
 @media (prefers-color-scheme: dark) {
 	:root {
 		--bg: #1e1d1a; --surface: #262521; --fg: #f3f0e8;
 		--muted: #c9c4b6; --track: #4d4a40; --line: #45423a;
-		--accent: #d97757; --accent-soft: #e08a6d; --accent-text: #e08a6d;
-		--status-ok: #8fbc9a; --status-ok-text: #9cc7a6; --status-watch: #e0a458; --status-watch-text: #e0a458; --status-risk: #f08a80; --status-risk-text: #f08a80;
-		--badge-bg: #9a6206; --btn-bg: #d97757; --btn-fg: #1e1d1a;
+		--accent: #d97757; --accent-text: #e08a6d;
+		--btn-bg: #d97757; --btn-fg: #1e1d1a;
 		--shadow: 0 18px 44px rgba(0, 0, 0, .45), 0 2px 8px rgba(0, 0, 0, .35);
 	}
 }
@@ -26,162 +24,85 @@ body {
 	font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
 	-webkit-font-smoothing: antialiased;
 }
-main { max-width: 1060px; margin: 0 auto; padding: 52px 28px 48px; display: grid; gap: 42px; }
+main { max-width: 560px; margin: 0 auto; padding: 56px 28px 56px; display: grid; gap: 36px; }
 
-/* Hero */
-.hero {
-	display: grid; grid-template-columns: minmax(0, 1fr) 408px;
-	gap: 48px; align-items: center;
-}
-header { display: grid; gap: 16px; justify-items: start; }
+header { display: grid; gap: 14px; justify-items: start; }
 header img { width: 44px; height: 44px; border-radius: 11px; }
-h1 { margin: 0; font-size: 38px; font-weight: 650; letter-spacing: -.025em; line-height: 1.12; max-width: 13ch; }
-.lede { margin: 0; font-size: 17px; color: var(--muted); max-width: 36ch; }
-.actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
-.actions a {
-	padding: 10px 20px; border-radius: 999px; font-size: 14.5px; font-weight: 600;
-	text-decoration: none; border: 1px solid var(--line); color: var(--fg);
-	background: var(--surface);
-}
-.actions a:hover { border-color: var(--accent-text); color: var(--accent-text); }
-/* Pinning is an instruction, not a button: plain note, no pill. */
-.pin-note {
-	margin: 0; max-width: 38ch; padding-left: 14px;
-	border-left: 3px solid var(--accent); color: var(--muted); font-size: 15px;
-}
-.pin-note strong { color: var(--fg); }
-.micro { margin: 0; font-size: 13px; font-weight: 550; color: var(--muted); }
+h1 { margin: 0; font-size: 38px; font-weight: 650; letter-spacing: -.025em; line-height: 1.12; max-width: 18ch; }
+.lede { margin: 0; font-size: 17px; color: var(--muted); max-width: 44ch; }
 :focus-visible { outline: 2.5px solid var(--accent-text); outline-offset: 3px; }
 
-/* Product preview: CSS mock of the popup over the composer row. */
-.preview { margin: 0; display: grid; gap: 12px; }
-/* Toolbar strip: pinned icon with its % left badge. */
-.mock-toolbar {
-	display: flex; justify-content: space-between; align-items: center; gap: 12px;
-	background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
-	padding: 7px 22px 7px 12px;
-}
-.mock-address {
-	font-size: 12px; font-weight: 550; color: var(--muted);
-	background: var(--bg); border: 1px solid var(--line); border-radius: 999px;
-	padding: 3px 12px;
-}
-.mock-tool { position: relative; display: inline-flex; flex: none; }
-.mock-tool img { width: 26px; height: 26px; border-radius: 7px; }
-.mock-badge {
-	position: absolute; right: -9px; bottom: -7px;
-	background: var(--badge-bg); color: #fff; border-radius: 999px;
-	font-size: 10.5px; font-weight: 700; line-height: 1; padding: 3px 5px;
-	font-variant-numeric: tabular-nums;
-}
+/* The popup, large: same words, same one accent, tick unlabelled. */
+.preview { margin: 0; }
 .mock-popup {
-	background: var(--bg); border: 1px solid var(--line); border-radius: 16px;
-	box-shadow: var(--shadow); padding: 20px 22px 10px; display: grid; gap: 16px;
-	font-size: 14px; line-height: 1.45;
+	background: var(--bg); border: 1px solid var(--line); border-radius: 18px;
+	box-shadow: var(--shadow); padding: 24px 26px 12px; display: grid; gap: 22px;
+	font-size: 15px; line-height: 1.45;
 }
-.mock-head { display: flex; align-items: center; gap: 7px; }
-.mock-head img { width: 18px; height: 18px; border-radius: 5px; }
-.mock-title { font-weight: 600; flex: 1; }
-.mock-refresh { color: var(--muted); font-size: 14px; line-height: 1; }
-.mock-recommendation { margin: 0; font-size: 16.5px; font-weight: 620; line-height: 1.4; letter-spacing: -.01em; }
-.mock-freshness { margin: -6px 0 0; font-size: 12.5px; color: var(--muted); }
-.mock-metric { display: grid; gap: 5px; }
-.mock-row { display: flex; align-items: center; gap: 7px; }
-.mock-runs-out { margin-left: auto; font-size: 12.5px; font-weight: 650; white-space: nowrap; }
-.mock-verdict { margin-left: auto; font-size: 13px; font-weight: 650; white-space: nowrap; text-align: right; }
-.mock-verdict.sev-ok { color: var(--status-ok-text); }
-.mock-verdict.sev-watch { color: var(--status-watch-text); }
-.mock-verdict.sev-risk { color: var(--status-risk-text); }
-.mock-main { display: flex; align-items: baseline; gap: 9px; }
+.mock-head { display: flex; align-items: center; gap: 8px; }
+.mock-head img { width: 20px; height: 20px; border-radius: 5px; }
+.mock-title { font-size: 14.5px; font-weight: 600; flex: 1; }
+.mock-refresh {
+	width: 26px; height: 26px; flex: none; border-radius: 999px;
+	border: 1px solid var(--line); background: var(--surface);
+	display: grid; place-content: center; color: var(--muted);
+}
+.mock-metric { display: grid; gap: 7px; }
+.mock-row { display: flex; align-items: baseline; gap: 8px; }
 .mock-label {
-	font-size: 11px; font-weight: 650; letter-spacing: .09em;
+	font-size: 12px; font-weight: 650; letter-spacing: .09em;
 	text-transform: uppercase; color: var(--muted);
 }
-.mock-pct { font-size: 29px; font-weight: 650; line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.mock-unit { font-size: 14px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
-.mock-bar-wrap { position: relative; padding-bottom: 16px; }
+.mock-pct { margin-left: auto; font-size: 30px; font-weight: 650; line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.mock-unit { font-size: 15px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
 .mock-bar { position: relative; height: 9px; border-radius: 999px; background: var(--track); }
-.mock-fill { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--status-ok); }
-.mock-fill.sev-ok { background: var(--status-ok); }
-.mock-fill.sev-watch { background: var(--status-watch); }
-.mock-fill.sev-risk { background: var(--status-risk); }
+.mock-fill { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--accent-text); }
 .mock-tick {
 	position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1.5px;
 	border-radius: 2px; background: var(--fg); opacity: .8;
 	box-shadow: 0 0 0 1.5px var(--bg);
 }
-.mock-tick-label {
-	position: absolute; top: 13px; transform: translateX(-50%);
-	font-size: 11px; font-weight: 550; line-height: 1; color: var(--muted); white-space: nowrap;
-}
-.mock-meta { font-size: 12.5px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
-.mock-messages { margin: 2px 0 0; font-size: 15.5px; font-weight: 650; }
+.mock-meta { font-size: 13.5px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+.mock-messages { margin: 2px 0 0; font-size: 16px; font-weight: 650; }
+.mock-freshness { margin: -8px 0 0; font-size: 12.5px; color: var(--muted); }
 .mock-disclosure {
 	display: flex; align-items: center; justify-content: space-between; gap: 12px;
-	border-top: 1px solid var(--line); padding: 9px 2px;
+	border-top: 1px solid var(--line); padding: 10px 2px;
 }
-.mock-disclosure + .mock-disclosure { margin-top: -14px; }
-.mock-disclosure span:first-child { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.mock-disclosure strong { font-size: 13.5px; font-weight: 650; line-height: 1.3; flex: none; }
-.mock-disclosure small { font-size: 12px; font-weight: 500; line-height: 1.3; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mock-disclosure + .mock-disclosure { margin-top: -20px; }
+.mock-disclosure strong { font-size: 15px; font-weight: 650; line-height: 1.3; }
 .mock-chevron {
-	content: ""; width: 22px; height: 22px; flex: none; border-radius: 999px;
+	width: 24px; height: 24px; flex: none; border-radius: 999px;
 	border: 1px solid var(--line); background-color: var(--surface);
 	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%238a8578' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-	background-repeat: no-repeat; background-position: center; background-size: 13px;
+	background-repeat: no-repeat; background-position: center; background-size: 14px;
 }
-.mock-composer {
-	background: var(--surface); border: 1px solid var(--line); border-radius: 16px;
-	padding: 14px 18px 12px; display: grid; gap: 10px;
-}
-.mock-placeholder { margin: 0; font-size: 14.5px; color: var(--muted); }
-/* Plain composer row, exactly as injected: % left, bars, verdict, refresh. */
-.mock-composer-row {
-	margin: 0; padding-top: 10px; border-top: 1px solid var(--line);
-	display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; white-space: nowrap;
-	font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums;
-}
-.mock-composer-row-2 { padding-top: 0; border-top: 0; margin-top: -4px; }
-.mock-composer-row strong { color: var(--fg); font-weight: 700; }
-.mock-composer-row .mock-verdict { margin-left: 0; font-size: 12px; }
-.mock-mini-bar {
-	position: relative; flex: 1 1 60px; min-width: 48px; height: 6px;
-	border-radius: 999px; background: var(--track);
-}
-.preview figcaption { font-size: 13px; color: var(--muted); text-align: center; }
 
-/* Steps */
-.steps h2 {
-	margin: 0 0 6px; font-size: 12px; font-weight: 650; letter-spacing: .09em;
-	text-transform: uppercase; color: var(--accent-text);
-}
-.steps ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; }
-.steps li {
-	display: grid; grid-template-columns: 26px 1fr; gap: 12px;
-	padding-top: 18px; border-top: 1px solid var(--line);
-}
+/* Three steps, one column. */
+.steps ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 20px; }
+.steps li { display: grid; grid-template-columns: 26px 1fr; gap: 12px; }
 .steps .n {
 	width: 24px; height: 24px; border-radius: 999px; display: grid; place-content: center;
 	background: var(--btn-bg); color: var(--btn-fg);
 	font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums;
 }
-.steps h3 { margin: 0 0 4px; font-size: 15px; font-weight: 620; }
+.steps h2 { margin: 0 0 2px; font-size: 15.5px; font-weight: 620; }
 .steps p { margin: 0; color: var(--muted); font-size: 14.5px; }
 .steps strong { color: var(--fg); font-weight: 600; }
 
-.footer {
-	margin: 0; padding-top: 20px; border-top: 1px solid var(--line);
-	color: var(--muted); font-size: 14px;
+.privacy { margin: 0; font-size: 13.5px; font-weight: 550; color: var(--muted); }
+.actions { margin: -16px 0 0; }
+.actions a {
+	display: inline-block; padding: 11px 22px; border-radius: 999px;
+	font-size: 15px; font-weight: 600; text-decoration: none;
+	background: var(--btn-bg); color: var(--btn-fg);
 }
-.footer a { color: var(--accent-text); font-weight: 600; text-decoration: none; }
-.footer a:hover { text-decoration: underline; }
+.actions a:hover { text-decoration: underline; }
 
-@media (max-width: 760px) {
-	main { padding: 44px 22px 48px; gap: 44px; }
-	.hero { grid-template-columns: 1fr; gap: 36px; }
-	.preview { max-width: 408px; }
-	.steps ol { grid-template-columns: 1fr; gap: 18px; }
+@media (max-width: 560px) {
+	main { padding: 44px 22px 48px; gap: 32px; }
 	h1 { font-size: 32px; }
+	.mock-popup { padding: 20px 20px 10px; }
 }
 @media (prefers-contrast: more) {
 	:root { --muted: var(--fg); --line: var(--fg); }

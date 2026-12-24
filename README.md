@@ -22,32 +22,32 @@ Approximate token count for your current conversation, with a mini progress bar 
 Live countdown showing how long your conversation stays cached. This matters because **cache reads are free on subscription plans** — if you send a message while cached (within 5 minutes of the last response), your entire conversation history costs zero credits. The timer tells you the optimal window to keep chatting.
 
 ### Usage Bars
-Session (5-hour) and weekly (7-day) usage bars leading with one
-whole-percent **% left** number — the bar fill is that same number,
-never its opposite — plus absolute + relative reset times, and the
-limit that runs out first named in plain words. A recommendation
-line leads the popup: keep going, use sparingly, slow down, or wait. These are **more accurate than Claude's own /usage page** because they use the unrounded utilization fractions from Claude's live SSE stream rather than the rounded percentages.
+Session and weekly usage bars leading with one whole-percent
+**% left** number — the bar fill is that same number, never its
+opposite — plus when each limit resets and roughly how many
+messages are left. The popup default view is only that: title,
+refresh, the two bars, "Updated just now", Details, Settings.
+These are **more accurate than Claude's own /usage page** because
+they use the unrounded utilization fractions from Claude's live SSE
+stream rather than the rounded percentages.
 
-- One status colour system — green on track, amber watch, red risk —
-  drives bar fill, verdict, badge and stale warning alike
-- A labelled tick marks even pace (fill past it = on track); the
-  verdict is quantified — ● On track · 16m to spare, ▲ Burning too
-  fast · runs out in ~40m
+- One accent colour on both bars; red only under 10% left
+- An unlabelled tick marks even pace (fill past it = using the
+  limit slower than the clock)
 - Refresh button in the popup and composer row
 - Stale data is labelled with its age instead of silently showing old numbers
 
 ### Toolbar Badge, Popup, and Settings
-The toolbar badge shows % left on whichever limit runs out first
-(`27`, or `W5` for weekly), coloured by the same status states.
+The toolbar badge shows the lowest % left (`27`, or `W5` for
+weekly), in the same accent, red only under 10% left.
 Click it for a popup with both windows, reset countdowns, and settings:
 toggle the token counter, cache timer, usage bars, and badge, or opt in
 to notifications when you cross 80% / 95% of a limit.
 
 ### Pace Forecast, History, and Export
-- **Pace:** each bar's tick is even pace, labelled in place. The
-  verdict is On track (with spare time) or Burning too fast (with
-  time until the limit). "About 4–6 messages left" is a range from
-  your own recorded usage jumps, never from a server.
+- **Pace:** each bar's unlabelled tick is even pace. "About 4–6
+  messages left" is a range from your own recorded usage jumps,
+  never from a server.
 - **Local history:** usage points are recorded in your browser only
   (throttled, capped at 90 days), shown as a trend sparkline in the
   popup, and exportable as CSV/JSON. Clear or disable it in settings.
