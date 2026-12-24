@@ -160,9 +160,10 @@ async function maybeWeeklyDigestNow() {
 /**
  * Queue-at-reset reminder: local notification only, never auto-sends
  * a message. Triggered by the content script (which sees the reset
- * pass) or re-checked here on snapshot changes/startup. No alarms
- * permission is requested, so delivery is best-effort while the
- * browser/content script is alive — documented in README.
+ * pass, even from a hidden tab) or re-checked here on snapshot and
+ * settings changes and every worker start. No alarms permission is
+ * requested, so without an open claude.ai tab it can arrive late;
+ * the popup and README say so. One-shot: firing turns it off.
  */
 async function maybeQueueResetNotifyNow() {
 	const stored = await ext.storage.local.get(['ccSettings', 'ccSnapshot', 'ccQueueReminder']);
@@ -186,15 +187,28 @@ async function maybeQueueResetNotifyNow() {
 		}
 		return;
 	}
+	const locale = shared.resolveLocale(globalThis.navigator?.language, settings.language);
+	const { window: which } = result.armed;
+	const name = which === 'session' ? shared.t('sessionShort', locale)
+		: which === 'weekly' ? shared.t('weeklyShort', locale) : which;
 	// Notify first (idempotent ID), then persist consumed state: a
 	// failed create must not eat the reminder.
 	await ext.notifications.create(`cc-queue-reset-${result.armed?.notifiedForMs || 'x'}`, {
 		type: 'basic',
 		iconUrl: ext.runtime.getURL('icons/icon128.png'),
-		title: shared.t('queueTitle', localeFor(settings)),
+		title: name ? shared.tf('resetNotifyTitle', localeFor(settings), { window: name }) : shared.t('queueTitle', localeFor(settings)),
 		message: shared.t('queueBody', localeFor(settings))
 	});
-	await storeWrite({ ccQueueReminder: result.armed });
+	await finishReminder();
+}
+
+/** The promised one reminder is done. Settings are re-read on the
+ * store chain, so a change made meanwhile in the popup survives. */
+function finishReminder() {
+	return onStoreChain(async () => {
+		const { ccSettings } = await ext.storage.local.get(['ccSettings']);
+		await ext.storage.local.set({ ccSettings: { ...ccSettings, queueReminder: false }, ccQueueReminder: null });
+	});
 }
 // Serialized: the snapshot change and the content script's message
 // arrive together at a reset; only the first may consume the reminder.
@@ -236,8 +250,9 @@ ext.storage.onChanged.addListener((changes, area) => {
 	if (changes.ccSnapshot || changes.ccSettings) refreshBadge();
 	if (changes.ccSnapshot) {
 		maybeAlert(changes.ccSnapshot.oldValue, changes.ccSnapshot.newValue).catch(swallow('alert'));
-		maybeQueueResetNotify().catch(swallow('queue'));
 	}
+	// Settings too: arming must not wait for the next reading.
+	if (changes.ccSnapshot || changes.ccSettings) maybeQueueResetNotify().catch(swallow('queue'));
 });
 
 // Every worker start (install, update, wake) passes through here.
@@ -251,4 +266,5 @@ ext.runtime.onInstalled.addListener((details) => {
 });
 ext.runtime.onStartup?.addListener(() => { refreshBadge(); maybeWeeklyDigest().catch(swallow('digest')); maybeQueueResetNotify().catch(swallow('queue')); });
 refreshBadge();
+maybeQueueResetNotify().catch(swallow('queue'));
 maybeWeeklyDigest().catch(swallow('digest'));

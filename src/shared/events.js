@@ -120,7 +120,192 @@
 			limits, text: `Page payload ${Math.round(pageBytes / 1024)} KiB (budget ${Math.round(limits.pageBytes / 1024)} KiB); slowest helper ${slowest ? `${slowest.name} ${slowest.ms.toFixed(2)}ms` : 'n/a'} (budget ${limits.helperMs}ms).` };
 	}
 
-	const api = { detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
+	// Popup, welcome and background only; moved out of usage.js
+	// so claude.ai pages do not download them.
+	/** Quote per RFC 4180; defuse text a spreadsheet would run as a formula. */
+	function csvCell(value) {
+		if (value === null || value === undefined) return '';
+		if (typeof value !== 'string') return String(value);
+		const text = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+		return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+	}
+
+	/**
+	 * Short verdict for the popup reset line, integrated there rather
+	 * than as its own row: "On pace · Resets …" / "Burning too fast ·
+	 * Resets …". Null when pace is unknown, so the line is reset only.
+	 */
+	function paceVerdictShort(pace) {
+		if (!pace || pace.status === 'unknown' || pace.expectedPct === null || pace.expectedPct === undefined) return null;
+		if (pace.pct >= 100) return 'Limit reached';
+		return pace.status === 'over' ? 'Burning too fast' : 'On pace';
+	}
+
+	/** Toolbar badge text: % left ("27"), or "W5" when weekly binds.
+	 * Follows usageDisplay so badge and popup lead with the same number. */
+	function badgeText(usage, settings, nowMs = Date.now()) {
+		const s = base.normalizeSettings(settings);
+		if (!s.showBadge) return '';
+		let binding = base.bindingUsage(usage);
+		if (s.badgeMode === 'session' || s.badgeMode === 'weekly') {
+			let key = s.badgeMode === 'session' ? 'five_hour' : 'seven_day';
+			let pct = base.windowPct(usage?.[key]);
+			if (pct === null) { key = key === 'five_hour' ? 'seven_day' : 'five_hour'; pct = base.windowPct(usage?.[key]); }
+			binding = pct === null ? null : { key, pct };
+		} else if (s.badgeMode === 'rotating') {
+			const options = [
+				{ key: 'five_hour', pct: base.windowPct(usage?.five_hour) },
+				{ key: 'seven_day', pct: base.windowPct(usage?.seven_day) },
+				...(Array.isArray(usage?.buckets) ? usage.buckets.filter((b) => b?.key).map((b) => ({ key: b.key, pct: b.pct, label: b.label })) : [])
+			].filter((o) => typeof o.pct === 'number' && Number.isFinite(o.pct)).map((o) => ({ ...o, pct: Math.max(0, Math.min(100, o.pct)) }));
+			if (!options.length) return '';
+			binding = options[Math.floor(nowMs / 60000) % options.length];
+		}
+		if (!binding) return '';
+		const shown = s.usageDisplay === 'used' ? binding.pct : Math.max(0, 100 - binding.pct);
+		const rounded = Math.round(shown);
+		if (binding.key === 'seven_day') return `W${rounded}`;
+		if (binding.key === 'five_hour') return `${rounded}`;
+		const initial = String(binding.label || String(binding.key).replace(/^(seven_day|five_hour)_/, '')).replace(/[^a-z]/gi, '').charAt(0).toUpperCase();
+		return initial ? `${initial}${rounded}` : `${rounded}`;
+	}
+
+	/** Badge colour: the one accent, red only under 10% left. */
+	function badgeColor(usage) {
+		const binding = base.bindingUsage(usage);
+		if (!binding) return '#6b7280';
+		return 100 - binding.pct < 10 ? '#b3261e' : '#a34a2c';
+	}
+
+	/** Thresholds crossed moving prev -> next, per window. */
+	function crossedThresholds(prevUsage, nextUsage, thresholds = base.ALERT_THRESHOLDS) {
+		const crossed = [];
+		const pctOf = (usage, key) => {
+			if (key === 'five_hour' || key === 'seven_day') return base.windowPct(usage?.[key]);
+			const b = (Array.isArray(usage?.buckets) ? usage.buckets : []).find((x) => x?.key === key);
+			return b && typeof b.pct === 'number' && Number.isFinite(b.pct) ? b.pct : null;
+		};
+		const keys = ['five_hour', 'seven_day',
+			...(Array.isArray(nextUsage?.buckets) ? nextUsage.buckets.filter((b) => b?.key).map((b) => b.key) : [])];
+		for (const key of keys) {
+			const prev = pctOf(prevUsage, key);
+			const next = pctOf(nextUsage, key);
+			if (next === null) continue;
+			for (const threshold of thresholds) {
+				if (next >= threshold && prev !== null && prev < threshold) { // no prev = first sighting, don't spam
+					crossed.push({ key, threshold, pct: next });
+				}
+			}
+		}
+		return crossed;
+	}
+
+	// Exports carry the model/context fields but never account id,
+	// conversation id, or project name: these files get shared.
+	function historyToCsv(rawHistory) {
+		const rows = ['timestamp_iso,session_pct,weekly_pct,model,context_tokens,cache_warm,effort'];
+		for (const pt of base.normalizeHistory(rawHistory)) {
+			rows.push([
+				new Date(pt.t).toISOString(),
+				pt.session === null ? '' : pt.session.toFixed(2),
+				pt.weekly === null ? '' : pt.weekly.toFixed(2),
+				csvCell(pt.model), csvCell(pt.contextTokens), csvCell(pt.cacheWarm), csvCell(pt.effort)
+			].join(','));
+		}
+		return rows.join('\n') + '\n';
+	}
+
+	function historyToJson(rawHistory) {
+		return JSON.stringify({
+			exported_by: 'Claude Counter',
+			points: base.normalizeHistory(rawHistory).map((pt) => ({
+				timestamp: new Date(pt.t).toISOString(),
+				session_pct: pt.session,
+				weekly_pct: pt.weekly,
+				// undefined fields are dropped by JSON.stringify
+				model: pt.model,
+				context_tokens: pt.contextTokens,
+				weighted_tokens: pt.weightedTokens,
+				cache_warm: pt.cacheWarm,
+				effort: pt.effort,
+				credits_balance: pt.creditsBalance,
+				credits_spent: pt.creditsSpent
+			}))
+		}, null, 2) + '\n';
+	}
+
+	/** Sparkline-ready summary: normalized 0-100 series + 24h delta. */
+	function trendSummary(rawHistory, nowMs = Date.now()) {
+		const history = base.normalizeHistory(rawHistory, nowMs);
+		const series = (key) => history.filter((pt) => pt[key] !== null).map((pt) => ({ t: pt.t, pct: pt[key] }));
+		const delta = (key) => {
+			const pts = series(key);
+			if (pts.length < 2) return null;
+			const dayAgo = pts.filter((pt) => pt.t <= nowMs - 20 * 3600 * 1000).pop();
+			if (!dayAgo) return null; // not enough history for a 24h delta
+			return pts[pts.length - 1].pct - dayAgo.pct;
+		};
+		return {
+			points: history.length,
+			session: series('session'),
+			weekly: series('weekly'),
+			sessionDelta24h: delta('session'),
+			weeklyDelta24h: delta('weekly'),
+			latest: history[history.length - 1] || null
+		};
+	}
+
+	/**
+	 * Rough messages-left from your own history: median positive
+	 * session jump between recorded points is a typical message's
+	 * cost. Needs >=3 jumps; returns null rather than guessing.
+	 */
+	function estimateMessagesLeft(rawHistory, usage) {
+		const useWeekly = base.windowPct(usage?.five_hour) === null;
+		const pct = useWeekly ? base.windowPct(usage?.seven_day) : base.windowPct(usage?.five_hour);
+		if (pct === null || pct >= 100) return pct >= 100 ? 0 : null;
+		const field = useWeekly ? 'weekly' : 'session';
+		const pts = base.normalizeHistory(rawHistory).filter((pt) => pt[field] !== null);
+		const jumps = [];
+		for (let i = 1; i < pts.length; i++) {
+			const jump = pts[i][field] - pts[i - 1][field];
+			// Ignore window resets (big drops) and multi-hour gaps.
+			if (jump > 0.05 && jump < 50 && pts[i].t - pts[i - 1].t < 6 * 3600 * 1000) jumps.push(jump);
+		}
+		if (jumps.length < 3) return null;
+		const median = base.medianOf(jumps);
+		return Math.max(0, Math.floor((100 - pct) / median));
+	}
+
+	/**
+	 * Messages-left as a range, not a point: high uses the median
+	 * message cost, low the 90th-percentile cost. A single "~8" claims
+	 * precision the jumps don't support. Null when history is too thin.
+	 */
+	function estimateMessagesRange(rawHistory, usage) {
+		const useWeekly = base.windowPct(usage?.five_hour) === null;
+		const pct = useWeekly ? base.windowPct(usage?.seven_day) : base.windowPct(usage?.five_hour);
+		if (pct === null) return null;
+		if (pct >= 100) return { low: 0, high: 0 };
+		const field = useWeekly ? 'weekly' : 'session';
+		const pts = base.normalizeHistory(rawHistory).filter((pt) => pt[field] !== null);
+		const jumps = [];
+		for (let i = 1; i < pts.length; i++) {
+			const jump = pts[i][field] - pts[i - 1][field];
+			if (jump > 0.05 && jump < 50 && pts[i].t - pts[i - 1].t < 6 * 3600 * 1000) jumps.push(jump);
+		}
+		if (jumps.length < 3) return null;
+		const sorted = [...jumps].sort((a, b) => a - b);
+		const median = base.medianOf(jumps);
+		const p90 = sorted[Math.min(sorted.length - 1, Math.floor(0.9 * sorted.length))];
+		const left = 100 - pct;
+		return {
+			low: Math.max(0, Math.floor(left / p90)),
+			high: Math.max(0, Math.floor(left / median))
+		};
+	}
+
+	const api = { csvCell, paceVerdictShort, badgeText, badgeColor, crossedThresholds, historyToCsv, historyToJson, trendSummary, estimateMessagesLeft, estimateMessagesRange, detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
 	CC.events = api;
 	// Merge into shared so popup/content can use one namespace.
 	Object.assign(base, api);

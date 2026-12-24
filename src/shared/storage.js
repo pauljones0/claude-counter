@@ -32,7 +32,8 @@
 	const STORAGE_KEYS = Object.freeze([
 		'ccSchemaVersion', 'ccSettings', 'ccSnapshot', 'ccHistory',
 		'ccHistoryClearedAt', 'ccProfiles', 'ccForecastLog', 'ccContext',
-		'ccDraft', 'ccQueueReminder', 'ccDigestLastWeek', 'ccRefreshRequest'
+		'ccDraft', 'ccQueueReminder', 'ccDigestLastWeek', 'ccRefreshRequest',
+		'ccFetchStatus'
 	]);
 
 	/** Patch needed to bring stored state to the current schema. */
@@ -70,7 +71,10 @@
 		ccContext: isObject,
 		ccDraft: isObject,
 		ccQueueReminder: isObject,
-		ccRefreshRequest: isTimestamp
+		ccRefreshRequest: isTimestamp,
+		// {state: ok | checking | signed-out | error, at, retryAtMs}:
+		// how the last usage fetch went, so the popup can say why.
+		ccFetchStatus: isObject
 	});
 
 	/**
@@ -403,7 +407,9 @@
 		if (has('history') && !Array.isArray(data.history)) return null;
 		if (has('profiles') && (!data.profiles || typeof data.profiles !== 'object' || Array.isArray(data.profiles))) return null;
 		if (Array.isArray(data.history) && data.history.length > 5000) return null;
+		const exportedAt = typeof data.exported_at === 'string' ? Date.parse(data.exported_at) : NaN;
 		return {
+			exportedAtMs: Number.isFinite(exportedAt) ? exportedAt : null,
 			settings: has('settings') && base.normalizeSettings ? base.normalizeSettings(data.settings) : null,
 			history: has('history')
 				? (base.compactHistory ? base.compactHistory(data.history) : base.normalizeHistory(data.history))

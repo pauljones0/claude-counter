@@ -63,6 +63,10 @@
 			routinesName: "routines",
 			enterpriseName: "enterprise",
 			floatingTip: "Claude Counter: the message box was not found. Click to retry.",
+			cacheExpired: "cache expired",
+			draftPreview: "draft ~{n} tokens",
+			draftPreviewCost: "draft ~{n} tokens · ~{pct}% of {window}",
+			pillHide: "Hide until this page reloads",
 		},
 		de: {
 			session: "Sitzung (5h)",
@@ -119,6 +123,10 @@
 			routinesName: "Routinen",
 			enterpriseName: "Enterprise",
 			floatingTip: "Claude Counter: Eingabefeld nicht gefunden. Zum Wiederholen klicken.",
+			cacheExpired: "Cache abgelaufen",
+			draftPreview: "Entwurf ~{n} Tokens",
+			draftPreviewCost: "Entwurf ~{n} Tokens · ~{pct} % ({window})",
+			pillHide: "Bis zum Neuladen der Seite ausblenden",
 		},
 		fr: {
 			session: "Session (5h)",
@@ -175,6 +183,10 @@
 			routinesName: "routines",
 			enterpriseName: "Enterprise",
 			floatingTip: "Claude Counter : zone de message introuvable. Cliquez pour réessayer.",
+			cacheExpired: "cache expiré",
+			draftPreview: "brouillon ~{n} tokens",
+			draftPreviewCost: "brouillon ~{n} tokens · ~{pct} % ({window})",
+			pillHide: "Masquer jusqu’au rechargement de la page",
 		},
 		es: {
 			session: "Sesión (5h)",
@@ -231,6 +243,10 @@
 			routinesName: "rutinas",
 			enterpriseName: "Enterprise",
 			floatingTip: "Claude Counter: no se encontró el cuadro de mensaje. Haz clic para reintentar.",
+			cacheExpired: "caché caducada",
+			draftPreview: "borrador ~{n} tokens",
+			draftPreviewCost: "borrador ~{n} tokens · ~{pct} % ({window})",
+			pillHide: "Ocultar hasta recargar la página",
 		},
 		pt: {
 			session: "Sessão (5h)",
@@ -287,6 +303,10 @@
 			routinesName: "rotinas",
 			enterpriseName: "Enterprise",
 			floatingTip: "Claude Counter: caixa de mensagem não encontrada. Clique para tentar de novo.",
+			cacheExpired: "cache expirada",
+			draftPreview: "rascunho ~{n} tokens",
+			draftPreviewCost: "rascunho ~{n} tokens · ~{pct} % ({window})",
+			pillHide: "Ocultar até recarregar a página",
 		},
 		ja: {
 			session: "セッション",
@@ -343,6 +363,10 @@
 			routinesName: "ルーティン",
 			enterpriseName: "Enterprise",
 			floatingTip: "Claude Counter：入力欄が見つかりません。クリックで再試行します。",
+			cacheExpired: "キャッシュ期限切れ",
+			draftPreview: "下書き 約{n} トークン",
+			draftPreviewCost: "下書き 約{n} トークン · {window}の約{pct}%",
+			pillHide: "ページを再読み込みするまで隠す",
 		},
 	};
 
