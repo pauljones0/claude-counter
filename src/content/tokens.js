@@ -216,10 +216,37 @@
 	}
 
 	const SLICE_MS = 12; // main-thread slice before yielding to the page
+	const CHUNK_CHARS = 8192; // most text tokenized without a yield check
+	const CHAR_BUDGET = 4000000; // tokenized per run; the rest is estimated
 
 	function yieldToPage() {
 		return globalThis.scheduler?.yield ? globalThis.scheduler.yield()
 			: new Promise((resolve) => setTimeout(resolve, 0));
+	}
+
+	/** End of the chunk starting at `at`. Cutting before a single space
+	 * between words matches the tokenizer's own split, so chunked counts
+	 * equal whole counts; unspaced text gets a hard cut. */
+	function chunkEnd(text, at) {
+		const end = at + CHUNK_CHARS;
+		if (end >= text.length) return text.length;
+		for (let i = end; i > end - 512; i--) {
+			if (text[i] === ' ' && /\S/.test(text[i - 1]) && /\S/.test(text[i + 1])) return i;
+		}
+		const code = text.charCodeAt(end);
+		return code >= 0xdc00 && code <= 0xdfff ? end - 1 : end; // keep surrogate pairs whole
+	}
+
+	/** Token count of any size of text; null once superseded. */
+	async function countTokensPaced(text, superseded) {
+		let total = 0;
+		for (let at = 0; at < text.length;) {
+			const end = chunkEnd(text, at);
+			total += countTokens(text.slice(at, end));
+			at = end;
+			if (at < text.length && await superseded()) return null;
+		}
+		return total;
 	}
 
 	/**
@@ -228,23 +255,21 @@
 	 *   yield; a superseded run stops early and resolves null.
 	 */
 	async function computeConversationMetrics(conversation, { isStale = null } = {}) {
-		// Conversation exists => tokenizer is worth its 2MB parse now.
-		// Bounded wait: a slow/blocked import must not stall metrics;
-		// the chars/token fallback covers this round.
-		if (CC.tokenizer?.ensureLoaded && !CC.tokenizer.isLoaded()) {
-			let waitTimer = null;
-			await Promise.race([
-				CC.tokenizer.ensureLoaded('conversation'),
-				new Promise((resolve) => { waitTimer = setTimeout(resolve, 3000); })
-			]);
-			clearTimeout(waitTimer);
-			if (isStale?.()) return null;
-		}
+		// Never waits for the tokenizer: until it is loaded this returns
+		// an estimate with tokenizerLoaded false, and main.js recounts.
+		const tokenizerLoaded = !!CC.tokenizer?.isLoaded();
+		let sliceStart = Date.now();
+		/** Yields when the slice is used up; true once superseded. */
+		const superseded = async () => {
+			if (Date.now() - sliceStart < SLICE_MS) return false;
+			await yieldToPage();
+			sliceStart = Date.now();
+			return !!isStale?.();
+		};
 		const shared = CC.shared || {};
 		let trunk = buildTrunk(conversation);
-		// Hostile/huge payload budget: tokenizing is synchronous main-
-		// thread work. Cap messages and yield so a forged or enormous
-		// conversation cannot freeze the tab.
+		// Hostile/huge payloads: cap messages and characters, and yield
+		// between chunks, so no conversation can freeze the tab.
 		const MAX_TRUNK_MESSAGES = 4000;
 		if (trunk.length > MAX_TRUNK_MESSAGES) trunk = trunk.slice(-MAX_TRUNK_MESSAGES);
 		// Compaction: context restarts from the summary — pre-summary
@@ -265,21 +290,36 @@
 		let measured = null;
 		let tokensAfterMeasured = 0;
 		let pendingTurnTokens = 0;
+		let charBudget = CHAR_BUDGET;
+		let overBudgetChars = 0;
+		const takeBudget = (text) => {
+			const kept = text.length > charBudget ? text.slice(0, charBudget) : text;
+			charBudget -= kept.length;
+			overBudgetChars += text.length - kept.length;
+			return kept;
+		};
 		// Project/preferences text if the payload carries it (defensive).
 		for (const field of ['project_context', 'custom_instructions', 'preferences', 'system_prompt']) {
-			if (typeof conversation?.[field] === 'string') compositionRaw.project += countTokens(conversation[field]);
+			if (typeof conversation?.[field] !== 'string') continue;
+			const n = await countTokensPaced(takeBudget(conversation[field]), superseded);
+			if (n === null) return null;
+			compositionRaw.project += n;
 		}
+		compositionRaw.project += Math.ceil(overBudgetChars / 3.5);
 		totalTokens += compositionRaw.project;
 
-		let sliceStart = Date.now();
-		let charBudget = 4000000; // global tokenization budget
-		for (const msg of trunk) {
-			if (charBudget <= 0) break;
-			if (Date.now() - sliceStart >= SLICE_MS) {
-				await yieldToPage();
-				if (isStale?.()) return null;
-				sliceStart = Date.now();
-			}
+		// Newest first: when the budget runs out it is the oldest text
+		// that falls back to an estimate, not the live end of the chat.
+		const prepared = new Array(trunk.length);
+		for (let i = trunk.length - 1; i >= 0; i--) {
+			if (await superseded()) return null;
+			overBudgetChars = 0;
+			const { parts, attachmentTokens } = categorizeMessage(trunk[i], model);
+			for (const key of Object.keys(parts)) parts[key] = parts[key].map(takeBudget);
+			prepared[i] = { parts, attachmentTokens, overBudgetChars };
+		}
+		for (const [i, msg] of trunk.entries()) {
+			if (await superseded()) return null;
 			if (msg?.sender === 'assistant' && msg?.created_at) {
 				const msgMs = Date.parse(msg.created_at);
 				if (!lastAssistantMs || msgMs > lastAssistantMs) lastAssistantMs = msgMs;
@@ -289,24 +329,23 @@
 			const m = shared.measuredInputTokensFinal ? shared.measuredInputTokensFinal(msg)
 				: shared.measuredInputTokens ? shared.measuredInputTokens(msg) : null;
 			if (m) { measured = m; tokensAfterMeasured = 0; }
-			const { parts: cats, attachmentTokens } = categorizeMessage(msg, model);
-			for (const key of Object.keys(cats)) {
-				cats[key] = cats[key].map((t) => {
-					const slice = t.slice(0, Math.max(0, charBudget));
-					charBudget -= slice.length;
-					return slice;
-				});
-			}
-			const tokenizerLoaded = !!(CC.tokenizer?.isLoaded());
-			const fp = msg?.uuid ? hashTexts([...cats.history, ...cats.tools, ...cats.files, `att:${attachmentTokens}|model:${model || ''}`]) : null;
-			let cached = fp ? tokenCache.get(msg.uuid, fp, tokenizerLoaded) : null;
+			const { parts, attachmentTokens, overBudgetChars: over } = prepared[i];
+			prepared[i] = null;
+			// Re-read per message: the tokenizer can arrive mid-run.
+			const exact = !!CC.tokenizer?.isLoaded();
+			const fp = msg?.uuid ? hashTexts([...parts.history, ...parts.tools, ...parts.files, `att:${attachmentTokens}|over:${over}|model:${model || ''}`]) : null;
+			let cached = fp ? tokenCache.get(msg.uuid, fp, exact) : null;
 			if (!cached) {
-				const counts = {};
-				for (const [key, texts] of Object.entries(cats)) {
-					counts[key] = texts.reduce((a, t) => a + countTokens(t), 0);
+				const counts = { history: Math.ceil(over / 3.5), tools: 0, files: 0 };
+				for (const [key, texts] of Object.entries(parts)) {
+					for (const text of texts) {
+						const n = await countTokensPaced(text, superseded);
+						if (n === null) return null;
+						counts[key] += n;
+					}
 				}
 				cached = { counts, attachmentTokens };
-				if (fp) tokenCache.set(msg.uuid, fp, tokenizerLoaded, counts, attachmentTokens);
+				if (fp) tokenCache.set(msg.uuid, fp, exact, counts, attachmentTokens);
 			}
 			let msgTokens = cached.attachmentTokens;
 			compositionRaw.files += cached.attachmentTokens;
@@ -343,7 +382,8 @@
 			trunkMessageCount: trunk.length,
 			totalTokens, rawTokens: totalTokens, planningTokens, calibrated,
 			composition, turnsToFull: turns, compaction, cache, model, contextLimit: limit,
-			lastAssistantMs, cachedUntil, tokenizerLoaded: !!(CC.tokenizer?.isLoaded())
+			lastAssistantMs, cachedUntil,
+			tokenizerLoaded // false: at least part of this is an estimate
 		};
 	}
 

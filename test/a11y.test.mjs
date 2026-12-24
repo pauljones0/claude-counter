@@ -9,7 +9,7 @@ const welcomeHtml = read('src/welcome/welcome.html');
 const popupCss = read('src/popup/popup.css');
 const contentCss = read('src/styles.css');
 const LOCALES = ['en', 'de', 'fr', 'es', 'pt', 'ja'];
-const SHARED = ['core', 'usage', 'i18n', 'analytics', 'advanced', 'reliability', 'storage', 'events'];
+const SHARED = ['core', 'usage', 'i18n', 'i18n-extension', 'analytics', 'advanced', 'reliability', 'storage', 'events'];
 
 class El {
 	constructor(tag) {

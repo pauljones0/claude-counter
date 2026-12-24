@@ -112,7 +112,7 @@ function runBackground(stored) {
 	});
 	context.window = context;
 	context.globalThis = context;
-	for (const file of ['core.js', 'usage.js', 'i18n.js', 'analytics.js', 'advanced.js', 'reliability.js', 'storage.js', 'events.js']) {
+	for (const file of ['core.js', 'usage.js', 'i18n.js', 'i18n-extension.js', 'analytics.js', 'advanced.js', 'reliability.js', 'storage.js', 'events.js']) {
 		vm.runInContext(read(`src/shared/${file}`), context);
 	}
 	vm.runInContext(read('src/background.js'), context);

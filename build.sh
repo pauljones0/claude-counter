@@ -55,6 +55,7 @@ COMMON_FILES=(
   src/shared/core.js
   src/shared/usage.js
   src/shared/i18n.js
+  src/shared/i18n-extension.js
   src/shared/analytics.js
   src/shared/advanced.js
   src/shared/reliability.js

@@ -6,6 +6,7 @@
  *
  * Load order (every manifest, popup, background, tests):
  * core -> usage -> i18n -> analytics -> advanced -> reliability -> storage -> events
+ * (i18n-extension follows i18n everywhere except claude.ai pages)
  */
 (() => {
 	'use strict';

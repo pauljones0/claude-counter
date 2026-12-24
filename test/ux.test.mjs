@@ -7,7 +7,7 @@ import vm from 'node:vm';
 // feedback: the popup/welcome scripts run against a small DOM shim
 // and a fake extension API, so the real handlers are exercised.
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
-const SHARED = ['core', 'usage', 'i18n', 'analytics', 'advanced', 'reliability', 'storage', 'events'];
+const SHARED = ['core', 'usage', 'i18n', 'i18n-extension', 'analytics', 'advanced', 'reliability', 'storage', 'events'];
 const now = Date.now();
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -229,7 +229,7 @@ test('welcome: ticks live, counts no-limits plans, shows the real shortcut', asy
 			storage: { local: { get: async () => store }, onChanged: { addListener: (fn) => { onChanged = fn; } } }
 		}
 	});
-	for (const f of ['core', 'usage', 'i18n']) vm.runInContext(read(`src/shared/${f}.js`), context);
+	for (const f of ['core', 'usage', 'i18n', 'i18n-extension']) vm.runInContext(read(`src/shared/${f}.js`), context);
 	vm.runInContext(read('src/welcome/welcome.js'), context);
 	await flush();
 	assert.equal(line.textContent, 'Press Ctrl+Shift+9 to open the popup.');

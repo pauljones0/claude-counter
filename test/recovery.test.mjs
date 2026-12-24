@@ -58,7 +58,7 @@ function makeContext(clock, globals) {
 	return context;
 }
 
-async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMessage = null } = {}) {
+async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMessage = null, compute = null, tokenizer } = {}) {
 	const clock = makeClock();
 	const listeners = {};
 	const usageCalls = [], conversationCalls = [], rpc = [], metrics = [], handlers = {};
@@ -89,10 +89,11 @@ async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMe
 		ui: { CounterUI: function CounterUI() { return ui; } },
 		domWatch: { waitForAny: () => new Promise(() => {}), observe: () => () => {} },
 		injectBridgeOnce: async () => true,
-		tokens: { computeConversationMetrics: async (data) => {
+		tokenizer,
+		tokens: { computeConversationMetrics: compute || (async (data) => {
 			if (data.explode) throw new Error('malformed tree');
 			return { id: data.id };
-		} },
+		}) },
 		bridge: {
 			on: (type, fn) => { handlers[type] = fn; },
 			requestUsage: (orgId) => call(usageCalls, { orgId }),
@@ -102,7 +103,7 @@ async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMe
 	vm.runInContext(read('src/content/main.js'), context, { filename: 'main.js' });
 	await settle();
 	return {
-		clock, document, usageCalls, conversationCalls, rpc, metrics, handlers, sets,
+		clock, document, ui, usageCalls, conversationCalls, rpc, metrics, handlers, sets,
 		changed: (changes) => changeListeners.forEach((fn) => fn(changes, 'local')),
 		fire: (type) => { for (const fn of listeners[type] || []) fn({}); },
 		navigate: async (to) => {
@@ -336,6 +337,72 @@ test('usage: repeated stream readings are skipped, a bucket-only change is store
 	assert.equal(await send(0.3), 1);
 	assert.equal(await send(0.6), 2);
 	assert.ok(app.writes('ccSnapshot').at(-1).usage.buckets.some((b) => b.pct === 60));
+});
+
+test('tokenizer arriving late: the estimate is recounted once, unless superseded', async () => {
+	let exact = false;
+	const loads = [];
+	const app = await startMain({
+		compute: async (data) => ({ id: `${data.id}:${exact ? 'exact' : 'estimate'}`, tokenizerLoaded: exact }),
+		tokenizer: { ensureLoadedIdle: () => { const d = deferred(); loads.push(d); return d.promise; } }
+	});
+	const send = (id) => app.handlers['cc:conversation']({ orgId: 'org-a', conversationId: 'c1', data: { id } });
+	await send('old');
+	await send('new');
+	assert.deepEqual(app.metrics, ['old:estimate', 'new:estimate']);
+	exact = true;
+	for (const d of loads) d.resolve(true);
+	await settle();
+	assert.deepEqual(app.metrics.slice(2), ['new:exact']);
+	assert.equal(loads.length, 2, 'an exact count asks for nothing more');
+});
+
+test('race: a newer payload for the same chat cancels the running count', async () => {
+	const runs = [];
+	const app = await startMain({ compute: (data, { isStale }) => {
+		const d = deferred();
+		runs.push({ isStale, finish: () => d.resolve(isStale() ? null : { id: data.id }) });
+		return d.promise;
+	} });
+	const send = (data) => app.handlers['cc:conversation']({ orgId: 'org-a', conversationId: 'c1', data });
+	const first = send({ id: 'v1' });
+	send({ error: 'not a tree' });
+	assert.equal(runs[0].isStale(), false, 'an unusable payload cancels nothing');
+	send({ id: 'v2' });
+	assert.equal(runs[0].isStale(), true);
+	runs[0].finish();
+	await settle();
+	runs[1].finish();
+	await first;
+	assert.deepEqual(app.metrics, ['v2']);
+});
+
+test('startup: the home page fetches usage only when nothing is stored', async () => {
+	const fresh = await startMain({ path: '/new' });
+	assert.equal(fresh.usageCalls.length, 1);
+	const usage = (resetMs) => ({ ccSnapshot: { usage: body(50, resetMs).body, state: 'ok', updatedAt: Date.now(), orgId: 'org-a' } });
+	const stored = await startMain({ path: '/new', stored: usage(Date.now() + HOUR) });
+	assert.equal(stored.usageCalls.length, 0);
+	// Stored numbers whose window already ended refresh at once.
+	const ended = await startMain({ path: '/new', stored: usage(Date.now() - 60000) });
+	assert.equal(ended.usageCalls.length, 1);
+});
+
+test('export: fetches the chat on demand and falls back to the last tree', async () => {
+	const app = await startMain();
+	const names = [];
+	app.document.createElement = () => ({ click() { names.push(this.download); } });
+	app.conversationCalls[0].resolve({ id: 't', name: 'Counted', chat_messages: [] });
+	await settle();
+	const online = app.ui.onExportConversation();
+	app.ui.onExportConversation(); // double click: one download
+	assert.equal(app.conversationCalls.length, 2);
+	app.conversationCalls[1].resolve({ name: 'Fresh', chat_messages: [] });
+	await online;
+	const offline = app.ui.onExportConversation();
+	app.conversationCalls[2].reject(new Error('offline'));
+	await offline;
+	assert.deepEqual(names, ['fresh.md', 'counted.md']);
 });
 
 // ---------- Bridge client ----------

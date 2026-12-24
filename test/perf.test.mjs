@@ -108,6 +108,7 @@ test('dom-watch: own-UI mutations ignored, anchor bursts coalesce to one search'
 	const [{ cb }] = observers;
 	cb([record(node(true), [node()])]); // inside our UI
 	cb([record(node(), [node(true)])]); // our root inserted into the page
+	cb([record(node(), [], [{ ...node(true), isConnected: true }])]); // our root moved
 	assert.equal(hits, 0);
 	cb([record(node(), [node(true), node()])]); // mixed counts as external
 	assert.equal(hits, 1);
@@ -119,6 +120,14 @@ test('dom-watch: own-UI mutations ignored, anchor bursts coalesce to one search'
 	assert.equal(inspected, 1, 'records skipped while a search is queued');
 	[...timers.values()][0]();
 	assert.equal(hits, 2);
+});
+
+test('dom-watch: the page removing only our root triggers a re-attach check', () => {
+	const { CC, observers } = domWatchHarness();
+	let hits = 0;
+	CC.domWatch.observe(node(), {}, () => { hits++; }, { anchorSearch: true });
+	observers[0].cb([record(node(), [], [{ ...node(true), isConnected: false }])]);
+	assert.equal(hits, 1);
 });
 
 test('dom-watch: waitForAny resolves, and abort releases observer and timeout', async () => {
@@ -179,20 +188,90 @@ test('token counting yields between slices and stops once superseded', async () 
 	assert.ok(counted < 40, 'superseded run stops at the first yield');
 });
 
+test('tokenizer: a background tab loads it only once it is looked at', async () => {
+	const idle = [];
+	const listeners = new Set();
+	const document = { hidden: true,
+		addEventListener: (type, fn) => listeners.add(fn), removeEventListener: (type, fn) => listeners.delete(fn) };
+	const CC = load(makeContext({ document, requestIdleCallback: (fn) => idle.push(fn) }), 'tokenizer-loader.js');
+	const loaded = CC.tokenizer.ensureLoadedIdle();
+	assert.equal(CC.tokenizer.ensureLoadedIdle(), loaded, 'one shared wait');
+	assert.equal(idle.length, 0);
+	document.hidden = false;
+	for (const fn of listeners) fn();
+	assert.equal(idle.length, 1);
+	assert.equal(listeners.size, 0);
+	idle[0]();
+	assert.equal(await loaded, false); // no extension runtime here
+});
+
+const chat = (...texts) => ({
+	current_leaf_message_uuid: `m${texts.length - 1}`,
+	chat_messages: texts.map((text, i) => ({
+		uuid: `m${i}`, parent_message_uuid: i ? `m${i - 1}` : null,
+		sender: i % 2 ? 'assistant' : 'human', created_at: new Date(1e12 + i * 1000).toISOString(),
+		content: [{ type: 'text', text }]
+	}))
+});
+
+test('one huge message (or system prompt) is counted in chunks that yield and can be cancelled', async () => {
+	let clock = 0, yields = 0, longest = 0, counted = 0;
+	class FakeDate extends Date { static now() { return clock; } }
+	const CC = load(makeContext({ Date: FakeDate, scheduler: { yield: async () => { yields++; } } }), 'constants.js', 'tokens.js');
+	CC.tokenizer = { isLoaded: () => true, countTokens: (t) => {
+		counted++; clock += 20; longest = Math.max(longest, t.length); return t.length;
+	} };
+	const huge = 'lorem ipsum '.repeat(20000);
+	assert.equal((await CC.tokens.computeConversationMetrics(chat(huge))).totalTokens, huge.length);
+	assert.ok(longest <= 8192, `longest synchronous chunk ${longest}`);
+	assert.ok(yields >= 25, `yields ${yields}`);
+	const before = counted;
+	assert.equal(await CC.tokens.computeConversationMetrics(
+		{ ...chat('hi'), system_prompt: huge }, { isStale: () => true }), null);
+	assert.equal(counted, before + 1, 'a superseded run stops after one chunk');
+});
+
+test('chunked counts equal whole counts with the real tokenizer', async () => {
+	const tokenizer = require('../src/vendor/o200k_base.js');
+	const CC = load(makeContext(), 'constants.js', 'tokens.js');
+	CC.tokenizer = { isLoaded: () => true, countTokens: (t) => tokenizer.countTokens(t) };
+	const text = readFileSync(new URL('../README.md', import.meta.url), 'utf8').repeat(4);
+	assert.ok(text.length > 30000);
+	assert.equal((await CC.tokens.computeConversationMetrics(chat(text))).totalTokens, tokenizer.countTokens(text));
+	// Unspaced text has no exact cut: close, and never a split emoji.
+	const emoji = 'x' + '😀'.repeat(10000);
+	const whole = tokenizer.countTokens(emoji);
+	const { totalTokens } = await CC.tokens.computeConversationMetrics(chat(emoji));
+	assert.ok(Math.abs(totalTokens - whole) <= 6, `${totalTokens} vs ${whole}`);
+});
+
+test('over budget, the oldest text is estimated and the newest still counted', async () => {
+	const CC = load(makeContext(), 'constants.js', 'tokens.js');
+	const seen = [];
+	CC.tokenizer = { isLoaded: () => true, countTokens: (t) => { seen.push(t); return t.length; } };
+	const m = await CC.tokens.computeConversationMetrics(chat('a'.repeat(3500000), 'b'.repeat(1000000), 'c', 'newest'));
+	assert.ok(seen.includes('newest'));
+	assert.equal(m.lastAssistantMs, 1e12 + 3000);
+	const kept = 4000000;
+	assert.equal(m.totalTokens, kept + Math.ceil((4500007 - kept) / 3.5));
+});
+
 function uiHarness() {
-	const stats = { textWrites: 0, styleWrites: 0, rebuilds: 0 };
+	const stats = { textWrites: 0, styleWrites: 0, attrWrites: 0, rebuilds: 0 };
 	class El {
 		constructor() {
 			this.children = []; this.attrs = {}; this.title = ''; this.className = ''; this._text = '';
 			this.tabIndex = -1; this.isConnected = true; this.dataset = {};
-			this.style = { setProperty() { stats.styleWrites++; } };
+			// Direct writes (style.width = …) count like setProperty().
+			this.style = new Proxy({ setProperty() { stats.styleWrites++; } },
+				{ set: (t, k, v) => { stats.styleWrites++; t[k] = v; return true; } });
 			this.classList = { add() {}, remove() {}, toggle() {}, contains: () => false };
 		}
 		get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); }
 		set textContent(v) { stats.textWrites++; this._text = String(v); this.children = []; }
 		appendChild(c) { this.children.push(c); return c; }
 		replaceChildren(...kids) { stats.rebuilds++; this._text = ''; this.children = kids; }
-		setAttribute(k, v) { this.attrs[k] = v; }
+		setAttribute(k, v) { stats.attrWrites++; this.attrs[k] = v; }
 		hasAttribute(k) { return k in this.attrs; }
 		addEventListener() {}
 	}
@@ -216,10 +295,10 @@ test('ui: repeating the same usage or header render writes nothing to the DOM', 
 	const u = usage(40, 20);
 	ui.setUsage(u, Date.now());
 	ui.setConversationMetrics({ totalTokens: 1000 });
-	Object.assign(stats, { textWrites: 0, styleWrites: 0, rebuilds: 0 });
+	Object.assign(stats, { textWrites: 0, styleWrites: 0, attrWrites: 0, rebuilds: 0 });
 	ui.setUsage(u, Date.now());
 	ui._renderHeader();
-	assert.deepEqual(stats, { textWrites: 0, styleWrites: 0, rebuilds: 0 });
+	assert.deepEqual(stats, { textWrites: 0, styleWrites: 0, attrWrites: 0, rebuilds: 0 });
 	assert.match(ui.headerContainer.textContent, /1,000 tokens/);
 	root.dataset.mode = 'light';
 	ui.refreshProgressChrome();
@@ -247,4 +326,60 @@ test('ui: a detached watch scope is replaced and its observer released', () => {
 	ui.ensureDomScope();
 	assert.equal(scope.live, false);
 	assert.equal(watched.at(-1).target, document.body);
+});
+
+test('ui: new metrics update the token count, bar and timer in place', () => {
+	const { ui, stats } = uiHarness();
+	const cachedUntil = Date.now() + 100000;
+	ui.setConversationMetrics({ totalTokens: 1000, cachedUntil });
+	const { lengthBar, cacheTimeSpan } = ui;
+	stats.rebuilds = 0;
+	ui.setConversationMetrics({ totalTokens: 100000, cachedUntil: cachedUntil + 60000 });
+	assert.equal(stats.rebuilds, 0);
+	assert.equal(ui.lengthBar, lengthBar);
+	assert.equal(ui.cacheTimeSpan, cacheTimeSpan);
+	assert.equal(lengthBar.children[0].style.width, '50%');
+	assert.match(ui.headerContainer.textContent, /100,000 tokens.*2:\d\d/);
+	ui.setConversationMetrics({ totalTokens: 200000 }); // full: no bar
+	assert.equal(ui.lengthBar, null);
+	assert.equal(ui.lengthGroup.children.length, 1);
+	ui.setConversationMetrics({ totalTokens: 1000, cachedUntil });
+	assert.equal(ui.lengthBar, lengthBar);
+	assert.equal(ui.lengthGroup.children.length, 3);
+	assert.match(ui.headerContainer.textContent, /cached for/);
+});
+
+test('ui: a header that attaches does not hide the pill while the usage row is lost', () => {
+	const { ui } = uiHarness();
+	const pill = [];
+	ui.floating = { hide: () => pill.push('hide'), show: () => pill.push('show'),
+		setDark() {}, update() {}, isVisible: () => false };
+	ui.setUsage(usage(40, 20), Date.now());
+	ui.attachHeader = () => true;
+	ui.attachUsageLine = () => false;
+	assert.equal(ui.attach(), false);
+	assert.deepEqual(pill, []);
+	ui.attachUsageLine = () => true;
+	assert.equal(ui.attach(), true);
+	assert.deepEqual(pill, ['hide']);
+});
+
+test('claude.ai pages carry every string they use, and not the popup ones', () => {
+	const all = require('../src/shared/i18n-extension.js').STRINGS.en;
+	const manifest = JSON.parse(readFileSync(new URL('../manifest_chrome.json', import.meta.url), 'utf8'));
+	const scripts = manifest.content_scripts.flatMap((cs) => cs.js);
+	assert.ok(!scripts.includes('src/shared/i18n-extension.js'));
+	const page = load(makeContext(), '../shared/core.js', '../shared/usage.js', '../shared/i18n.js').shared.STRINGS;
+	const need = (key, file) => {
+		if (!(key in all)) return;
+		for (const loc of Object.keys(page)) assert.ok(page[loc][key], `${file} uses ${loc}.${key}: move it to i18n.js`);
+	};
+	for (const file of scripts) {
+		const src = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+		// Content files pass keys around as plain literals; shared modules
+		// only name them in t()/tf() calls.
+		const re = file.startsWith('src/content/') ? /'(\w+)'/g : /\b(?:t|tf|i18nT|i18nTf)\([^'()]*'(\w+)'(?: : '(\w+)')?/g;
+		for (const m of src.matchAll(re)) for (const key of m.slice(1)) if (key) need(key, file);
+	}
+	assert.equal(page.en.welcomeHeadline, undefined);
 });

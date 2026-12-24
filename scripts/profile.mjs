@@ -1,5 +1,9 @@
 #!/usr/bin/env node
-// profile.mjs — local perf budget check: page payload bytes + helper timing.
+// profile.mjs — local perf budget check: page payload bytes, startup
+// (compile + run), helper timing, and the two scripts loaded outside the
+// content-script payload (page bridge, lazy tokenizer) on own budgets.
+// Startup runs every module that needs no page; ui.js/main.js DOM work
+// and memory are not covered here.
 // No network. Run: node scripts/profile.mjs
 import { readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -21,11 +25,12 @@ function timeit(name, fn, n = 2000) {
 }
 const sample = { five_hour: { utilization: 73.4, resets_at: new Date(Date.now() + 3600e3).toISOString() },
 	seven_day: { utilization: 41.2, resets_at: new Date(Date.now() + 86400e3 * 4).toISOString() } };
-measurements.push(
+const helpers = [
 	timeit('paceForecast', () => usage.paceForecast(sample)),
 	timeit('detectEvents', () => ev.detectEvents(sample, sample)),
 	timeit('normalizeSettings', () => usage.normalizeSettings({ language: 'de' })),
-);
+];
+measurements.push(...helpers);
 // Startup latency: compile every content script, uncached.
 const sources = pageFiles.filter((f) => f.endsWith('.js'))
 	.map((f) => ({ f, src: readFileSync(new URL(`../${f}`, import.meta.url), 'utf8') }));
@@ -34,12 +39,41 @@ measurements.push(timeit('compile content scripts', () => {
 	run++;
 	for (const { f, src } of sources) new vm.Script(`${src}\n//${run}`, { filename: f });
 }, 20));
-const TOKENIZER = 'src/vendor/o200k_base.js';
-const tokenizerEager = pageFiles.includes(TOKENIZER);
+// Everything up to the first module that touches the page.
+const pageless = sources.filter(({ f }) => f.startsWith('src/shared/')
+	|| /(constants|dom-watch|tokenizer-loader|tokens|ui-floating|ui)\.js$/.test(f));
+measurements.push(timeit('run shared + content modules', () => {
+	const context = vm.createContext({ console, setTimeout, clearTimeout });
+	for (const { f, src } of pageless) vm.runInContext(src, context, { filename: f });
+}, 20));
+
+const failures = [];
+const kib = (bytes) => `${Math.round(bytes / 1024)} KiB`;
 const report = ev.perfBudget(measurements);
 console.log(report.text);
-for (const m of measurements) console.log(`  ${m.name}: ${m.bytes ? Math.round(m.bytes / 1024) + ' KiB' : m.ms.toFixed(3) + ' ms/call'}`);
-const tokenizerKiB = Math.round(statSync(new URL(`../${TOKENIZER}`, import.meta.url)).size / 1024);
-console.log(`Tokenizer (${tokenizerKiB} KiB) is lazy-loaded and excluded from page payload by design.`);
-if (tokenizerEager) { console.error('TOKENIZER MUST NOT BE A CONTENT SCRIPT'); process.exit(1); }
-if (!report.ok) { console.error('PERF BUDGET EXCEEDED'); process.exit(1); }
+for (const m of measurements) console.log(`  ${m.name}: ${m.bytes ? kib(m.bytes) : m.ms.toFixed(3) + ' ms/call'}`);
+if (!report.ok) failures.push('page payload or startup');
+
+// The 50ms limit above is for startup; helpers run per tick or event.
+const HELPER_MS = 1;
+for (const h of helpers) if (h.ms > HELPER_MS) failures.push(`${h.name} over ${HELPER_MS}ms`);
+
+/** Loaded separately from the content scripts, so budgeted separately. */
+function separate(file, label, maxBytes) {
+	const { size } = statSync(new URL(`../${file}`, import.meta.url));
+	console.log(`${label}: ${kib(size)} (own budget ${kib(maxBytes)}, not in the page payload above)`);
+	if (size > maxBytes) failures.push(label);
+	if (pageFiles.includes(file)) failures.push(`${label} must not be a content script`);
+}
+separate('src/injected/bridge.js', 'Page bridge, injected into every tab', 16 * 1024);
+separate('src/vendor/o200k_base.js', 'Tokenizer, lazy-loaded after a chat is counted', 2.1 * 1024 * 1024);
+
+const tokenizerSrc = readFileSync(new URL('../src/vendor/o200k_base.js', import.meta.url), 'utf8');
+const t0 = performance.now();
+vm.runInContext(tokenizerSrc, vm.createContext({ TextEncoder, TextDecoder }));
+const evalMs = performance.now() - t0;
+const TOKENIZER_EVAL_MS = 1500; // generous: one uncached run, CI machines vary
+console.log(`Tokenizer evaluation: ${evalMs.toFixed(0)} ms, one main-thread block at idle (budget ${TOKENIZER_EVAL_MS} ms)`);
+if (evalMs > TOKENIZER_EVAL_MS) failures.push('tokenizer evaluation');
+
+if (failures.length) { console.error(`PERF BUDGET EXCEEDED: ${failures.join('; ')}`); process.exit(1); }

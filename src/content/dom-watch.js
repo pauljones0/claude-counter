@@ -34,7 +34,12 @@
 		const node = record.target;
 		const el = node?.nodeType === 1 ? node : node?.parentElement;
 		if (el?.closest?.('[data-cc]')) return false;
-		// Pure additions/removals of our own roots also count as own.
+		// The page dropping one of our roots is not our own mutation
+		// (a root we merely moved is connected again by now).
+		for (const n of record.removedNodes || []) {
+			if (n.isConnected === false && n.closest?.('[data-cc]')) return true;
+		}
+		// Pure additions/moves of our own roots count as own.
 		if (!record.addedNodes?.length && !record.removedNodes?.length) return true;
 		return !(allOwnRoots(record.addedNodes) && allOwnRoots(record.removedNodes));
 	}
