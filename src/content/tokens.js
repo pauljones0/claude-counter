@@ -386,8 +386,9 @@
 		const turns = shared.turnsToFull
 			? shared.turnsToFull({ used: planningTokens, limit, growthPerTurn }) : null;
 		const compaction = compactionEarly;
+		// Shown as "≈", so priced at the central count, not the upper bound.
 		const cache = shared.cacheEconomics
-			? shared.cacheEconomics({ contextTokens: planningTokens, model, cachedUntilMs: cachedUntil }) : null;
+			? shared.cacheEconomics({ contextTokens: calibrated?.estimate ?? totalTokens, model, cachedUntilMs: cachedUntil }) : null;
 
 		return {
 			trunkMessageCount: trunk.length,

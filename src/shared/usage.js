@@ -540,7 +540,8 @@
 	}
 
 	/**
-	 * Compact history: keep only material changes (>=0.5pt move, a
+	 * Compact history: keep only material changes (>=0.5pt move, any
+	 * move paid by one stamped send, so cheap messages stay separate, a
 	 * reset drop, or a >=6h gap so gaps stay visible as gaps),
 	 * downsample points older than 7d to one per hour and older than
 	 * 30d to one per day (last point in each bucket wins), then prune
@@ -556,7 +557,7 @@
 			const moved = Math.max(
 				Math.abs((pt.session ?? last.session ?? 0) - (last.session ?? pt.session ?? 0)),
 				Math.abs((pt.weekly ?? last.weekly ?? 0) - (last.weekly ?? pt.weekly ?? 0)));
-			if (moved >= 0.5 || pt.t - last.t >= 6 * 3600 * 1000) material.push(pt);
+			if (moved >= 0.5 || (moved > 0 && pt.weightedTokens) || pt.t - last.t >= 6 * 3600 * 1000) material.push(pt);
 		}
 		if (pts.length && material[material.length - 1] !== pts[pts.length - 1]) {
 			material.push(pts[pts.length - 1]);
@@ -592,7 +593,7 @@
 
 	/**
 	 * Append a point, throttled: skip if <5 min since last point and
-	 * nothing moved >=0.5pt. Result is compacted (material changes
+	 * nothing moved >=0.5pt, unless a send paid for the move. Result is compacted (material changes
 	 * only, age downsampling, byte cap). Returns a new array, or the
 	 * normalized input if skipped.
 	 */
@@ -620,7 +621,7 @@
 				Math.abs((point.session ?? last.session ?? 0) - (last.session ?? point.session ?? 0)),
 				Math.abs((point.weekly ?? last.weekly ?? 0) - (last.weekly ?? point.weekly ?? 0))
 			);
-			if (moved < 0.5) return history;
+			if (moved < 0.5 && !(moved > 0 && point.weightedTokens)) return history;
 		}
 		// Fast path: input already normalized+compacted (the live
 		// historyState always is) — appending one material point needs

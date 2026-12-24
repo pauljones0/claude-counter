@@ -26,6 +26,21 @@ entries under 0.4.3 were also written after the 0.4.3 package was tagged
 - Copy summary, copy redacted diagnostics, and one-file backup and restore.
 - Daily weekly-limit budget and measured cost per reply in Details.
 
+### Fixed (forecast accuracy)
+- Messages left divides by your mean message cost, not the median (which
+  overstated the count), and shows a two-sided range. Cheap messages are
+  no longer merged into one, and there is no estimate on thin data.
+- Session and weekly forecasts show their likely range. The weekly range
+  was far too narrow; it is now sized against simulated weeks.
+- Weekly "pause until" follows the same activity shape as the forecast.
+- Credit burn counts short busy intervals and needs a day of readings.
+- Draft forecast: effort counted once, limit size learned per model, and
+  past accuracy shown per window, including consistent bias.
+- Drain alert compares with your active hours and survives a reset.
+- Cache and API-equivalent costs shown as ranges; advisor savings are
+  labelled as rules of thumb; yearly waste waits until mid-week.
+- `npm test` runs `scripts/calibrate.mjs` (also `npm run calibrate`).
+
 ### Fixed (build and release)
 - Package checksums no longer depend on the builder's umask or on whether
   `zip` is installed; single-target builds no longer checksum old archives.

@@ -143,11 +143,7 @@
 	}
 
 	// ---------- 7. Peak-hour / effort weighting (heuristic, adjustable) ----------
-	const EFFORT_WEIGHTS = Object.freeze({ low: 0.6, medium: 1, high: 1.6, max: 2.5, auto: 1 });
 	const EFFORT_OUTPUT_TOKENS = Object.freeze({ low: 400, medium: 1000, high: 2500, max: 5000, auto: 1000 });
-	function effortWeight(effort) {
-		return EFFORT_WEIGHTS[String(effort || 'auto').toLowerCase()] ?? 1;
-	}
 	/**
 	 * Peak heuristic: weekday local hours [peakStartHour, peakEndHour).
 	 * Not an Anthropic-published rule; multiplier/start/end are settings.
@@ -282,11 +278,13 @@
 	}
 	function observationsFromHistory(history) {
 		const pts = base.normalizeHistory ? base.normalizeHistory(history) : [];
+		// Older history is thinned to hourly: a jump there is several sends.
+		const since = pts.length ? pts[pts.length - 1].t - 7 * 86400000 : 0;
 		const out = [];
 		for (let i = 1; i < pts.length; i++) {
 			const weighted = num(pts[i].weightedTokens);
 			// Over a long gap the jump is not this one message's cost.
-			if (!(weighted > 0) || pts[i].t - pts[i - 1].t >= 6 * 3600000) continue;
+			if (!(weighted > 0) || pts[i].t < since || pts[i].t - pts[i - 1].t >= 6 * 3600000) continue;
 			const dSession = num(pts[i].session) !== null && num(pts[i - 1].session) !== null ? pts[i].session - pts[i - 1].session : null;
 			const dWeekly = num(pts[i].weekly) !== null && num(pts[i - 1].weekly) !== null ? pts[i].weekly - pts[i - 1].weekly : null;
 			if (dSession > 0.05 && dSession < 50) out.push({ t: pts[i].t, window: 'session', weightedTokens: weighted, actualPct: dSession, model: pts[i].model || null });
@@ -294,31 +292,39 @@
 		}
 		return out;
 	}
-	function learnedLimitSizes(observations, history = []) {
+	const MIN_LEARNED_SAMPLES = 3;
+	function learnedLimitSizes(observations, history = [], model = null) {
 		// Same send is recorded in both the forecast log and history
 		// (weightedTokens stamp); dedupe by window+actual+tokens so
 		// samples/confidence aren't double-counted.
+		const known = base.modelFamily?.(model);
+		const family = known === 'default' ? null : known;
 		const seen = new Set();
 		const all = [...normalizeObservations(observations), ...observationsFromHistory(history)]
 			.filter((o) => { const k = `${o.t}|${o.window}|${o.actualPct.toFixed(3)}|${Math.round(o.weightedTokens)}`;
 				if (seen.has(k)) return false; seen.add(k); return true; });
 		const forWindow = (window) => {
-			const implied = all.filter((o) => o.window === window)
-				.map((o) => o.weightedTokens / (o.actualPct / 100))
+			const sizes = (list) => list.map((o) => o.weightedTokens / (o.actualPct / 100))
 				.filter((v) => v > 1000 && v < 1e9);
+			const inWindow = all.filter((o) => o.window === window);
+			// A token does not cost every model the same share, so use this
+			// model's own sends once there are enough; else all, at low trust.
+			const own = family ? sizes(inWindow.filter((o) => !o.model || base.modelFamily(o.model) === family)) : null;
+			const pooled = sizes(inWindow);
+			const mixed = !!own && own.length < MIN_LEARNED_SAMPLES && own.length < pooled.length;
+			const implied = own && !mixed ? own : pooled;
 			if (!implied.length) return null;
 			const med = median(implied);
 			const spread = implied.length >= 3 ? (quantile(implied, 0.75) - quantile(implied, 0.25)) / med : null;
 			return {
 				limitTokens: Math.round(med), samples: implied.length,
 				// Many samples that disagree are not a confident estimate.
-				confidence: implied.length < 8 || spread > 1 ? 'low' : implied.length < 30 || spread > 0.5 ? 'medium' : 'high',
+				confidence: mixed || implied.length < 8 || spread > 1 ? 'low' : implied.length < 30 || spread > 0.5 ? 'medium' : 'high',
 				spread
 			};
 		};
 		return { session: forWindow('session'), weekly: forWindow('weekly') };
 	}
-	const MIN_LEARNED_SAMPLES = 3;
 	const PRIOR_UNCERTAINTY = 1.68; // assumed 80% error factor before any history
 	const PRIOR_WEIGHT = 5; // ...worth this many observations
 	/**
@@ -328,7 +334,9 @@
 	 * space with a wide prior that fades as history grows. It is never
 	 * below the median error and is not capped at the prior: bad
 	 * forecasts must widen the band. biasFactor > 1 means actual cost
-	 * runs above forecast. Pass a window to score only its forecasts.
+	 * ran above forecast. It is shown, not multiplied in: the learned
+	 * limit size is refitted from the same sends, so applying it again
+	 * would correct twice. Pass a window to score only its forecasts.
 	 */
 	function forecastAccuracy(observations, window = null) {
 		const obs = normalizeObservations(observations)
@@ -379,7 +387,7 @@
 	}
 	/**
 	 * Measured per-reply cost from forecast observations (actual %
-	 * jump after a send). Replies-left as a p25-p75 range, and an
+	 * jump after a send). Replies-left is an estimate from them, and an
 	 * expensive-chat flag when this chat's median reply costs >1.8x
 	 * the median elsewhere (>=3 samples each). Labelled measured
 	 * local history; overlapping sends/other devices can inflate a
@@ -392,10 +400,9 @@
 		const med = median(deltas);
 		const pct = num(usage?.five_hour?.utilization);
 		const remaining = pct === null ? null : Math.max(0, 100 - pct);
-		const repliesLeft = remaining === null ? null : {
-			low: Math.floor(remaining / Math.max(quantile(deltas, 0.75), 0.01)),
-			high: Math.floor(remaining / Math.max(quantile(deltas, 0.25), 0.01)),
-			median: Math.floor(remaining / Math.max(med, 0.01))
+		const left = remaining === null ? null : base.countLeft(remaining, deltas);
+		const repliesLeft = left && {
+			low: left.low, high: left.high, median: Math.floor(left.mid)
 		};
 		let expensiveChat = null;
 		if (conversationId) {
@@ -412,7 +419,7 @@
 		return {
 			samples: obs.length, medianPct: med, lastPct: deltas[deltas.length - 1],
 			repliesLeft, expensiveChat, provenance: 'measured',
-			label: `last reply +${deltas[deltas.length - 1].toFixed(1)}% session · median +${med.toFixed(1)}% over ${obs.length} replies${repliesLeft ? ` · ~${repliesLeft.low}-${repliesLeft.high} replies left` : ''} (measured, local)`
+			label: `last reply +${deltas[deltas.length - 1].toFixed(1)}% session · median +${med.toFixed(1)}% over ${obs.length} replies (measured, local)${repliesLeft ? ` · ~${repliesLeft.low}-${repliesLeft.high} replies left (estimated)` : ''}`
 		};
 	}
 
@@ -447,7 +454,7 @@
 	/**
 	 * Weighted-token model (estimated): draft + attachments at input
 	 * weight, context re-read discounted when cache is warm, expected
-	 * reply at ~5x input weight scaled by effort, peak multiplier on
+	 * reply (its length set by effort) at ~5x input weight, peak multiplier on
 	 * top. Converted to % via learned limit sizes when available;
 	 * otherwise via median observed jump scaling. Nominal 80% range
 	 * from that window's own past forecast errors.
@@ -468,10 +475,10 @@
 		const contextWeight = cacheWarm ? 0.05 : 0.5;
 		const peak = peakHourInfo(nowMs, settings, usage);
 		const weightedTokens = Math.round(
-			(draft + attach + (num(contextTokens) || 0) * contextWeight + output * 5 * effortWeight(effortKey))
+			(draft + attach + (num(contextTokens) || 0) * contextWeight + output * 5)
 			* peak.multiplier
 		);
-		const learned = learnedLimitSizes(observations, history);
+		const learned = learnedLimitSizes(observations, history, model);
 		const accuracy = forecastAccuracy(observations);
 		const pctFor = (window, usageWindow) => {
 			const current = num(usageWindow?.utilization);
@@ -742,7 +749,7 @@
 	Object.assign(base, {
 		PROVENANCE, provenanceTag, provenanceRows,
 		parseLimitsArray, headlineUsage, isNoFiveHourPlan,
-		EFFORT_WEIGHTS, effortWeight, peakHourInfo,
+		peakHourInfo,
 		weighImage, weighAttachment, weighAttachments, pdfPageCountFromText,
 		normalizeObservations, observationsFromHistory, learnedLimitSizes,
 		forecastAccuracy, recordForecastObservation, observationsForOrg, dailyBudget, replyCostStats,

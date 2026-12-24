@@ -149,7 +149,7 @@ test('popup renders limits-shape usage (both windows + buckets + peak/working ro
 	assert.doesNotMatch(popupHtml, /On track|Runs out first|Keep going|even pace|low-label/);
 	// Hero leads: count + label, one verdict with its reset.
 	assert.equal(doc.byId.get('hero').hidden, false);
-	assert.equal(doc.byId.get('messages-count').textContent, 'About 5');
+	assert.equal(doc.byId.get('messages-count').textContent, 'About 5–8'); // 26.6 left / mean cost 3.8, varied costs
 	assert.equal(doc.byId.get('messages-label').textContent, 'messages left this session.');
 	assert.equal(doc.byId.get('messages-left').hidden, false);
 	// Warning-only verdict: on pace here, so no verdict line.

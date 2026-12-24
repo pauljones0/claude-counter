@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 require('../src/shared/core.js');
@@ -91,4 +93,30 @@ test('reset and age labels localize when i18n is loaded', () => {
 	assert.equal(shared.t('session', 'de'), 'Sitzung (5h)');
 	assert.match(shared.resetLabel(Date.now() + 3600000, Date.now(), 'de'), /Reset/);
 	assert.equal(shared.formatAge(Date.now() - 120000, Date.now(), 'fr'), 'il y a 2 min');
+});
+
+test('calibrate.mjs: every nominal 80% band covers what it claims', () => {
+	const script = fileURLToPath(new URL('../scripts/calibrate.mjs', import.meta.url));
+	const { status, stderr } = spawnSync(process.execPath, [script], { encoding: 'utf8' });
+	assert.equal(status, 0, stderr);
+});
+
+test('a consistent under-forecast is corrected once, by the refitted limit', () => {
+	const observations = Array.from({ length: 20 }, (_, i) => ({
+		t: 1e12 + i, window: 'session', weightedTokens: 12000, predictedPct: 2, actualPct: 6
+	}));
+	const f = advanced.preSendForecast({ draftTokens: 7000, usage: { five_hour: { utilization: 10 } }, observations,
+		settings: { peakStartHour: 0, peakEndHour: 0 } });
+	assert.ok(Math.abs(f.session.pct - 6 * f.weightedTokens / 12000) < 0.01, `pct ${f.session.pct}`); // not 18
+	assert.ok(Math.abs(advanced.forecastAccuracy(observations, 'session').biasFactor - 3) < 1e-9);
+});
+
+test('limit size: learned per model, pooled only at low confidence', () => {
+	const obs = (model, actualPct, n) => Array.from({ length: n }, (_, i) => ({ t: 1e12 + i, window: 'session', weightedTokens: 10000, actualPct, model }));
+	const log = [...obs('claude-opus-5-6', 10, 12), ...obs('claude-haiku-5-5', 1, 12)];
+	const size = (model) => advanced.learnedLimitSizes(log, [], model).session;
+	assert.equal(size('claude-opus-5-6').limitTokens, 100000);
+	assert.equal(size('claude-haiku-5-5').limitTokens, 1000000);
+	assert.equal(size('claude-sonnet-5-6').samples, 24);
+	assert.equal(size('claude-sonnet-5-6').confidence, 'low');
 });
