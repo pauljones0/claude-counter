@@ -5,8 +5,8 @@
  * All merge semantics live here (pure, tested) instead of inline in
  * the content orchestrator: history/profiles union, newer-wins for
  * snapshot/context/draft, clear-history tombstone, schema version.
- * Callers serialize with a Web Lock where available; this module
- * decides WHAT the merged write is, never performs it.
+ * The background serializes writes; this module decides WHAT a valid
+ * message and its merged write are, never performs them.
  */
 (() => {
 	'use strict';
@@ -42,11 +42,69 @@
 		return patch;
 	}
 
+	// ---------- cc:storage-write message contract ----------
+	const STORAGE_MESSAGE_MAX_CHARS = 2 * 1024 * 1024;
+	const isObject = (v) => typeof v === 'object' && !Array.isArray(v);
+	const isTimestamp = (v) => typeof v === 'number' && Number.isFinite(v);
+	/** Keys other contexts may write by message, with the shape each
+	 * must have (null always means "clear"). Background-owned keys
+	 * (ccSchemaVersion, ccDigestLastWeek) are deliberately absent. */
+	const MESSAGE_KEY_SHAPES = Object.freeze({
+		ccSettings: isObject,
+		ccSnapshot: isObject,
+		ccHistory: (v) => Array.isArray(v) && v.length <= 5000,
+		ccHistoryClearedAt: isTimestamp,
+		ccProfiles: isObject,
+		ccForecastLog: Array.isArray,
+		ccContext: isObject,
+		ccDraft: isObject,
+		ccQueueReminder: isObject,
+		ccRefreshRequest: isTimestamp
+	});
+
+	/**
+	 * Validate a cc:storage-write runtime message.
+	 * @returns {{ok: true, write: Object, opts: Object}|{ok: false, error: string}}
+	 */
+	function validateStorageWrite(message) {
+		const refuse = (error) => ({ ok: false, error });
+		const write = message?.write;
+		if (!write || !isObject(write)) return refuse('write must be an object');
+		const keys = Object.keys(write);
+		if (!keys.length) return refuse('empty write');
+		for (const key of keys) {
+			if (!Object.prototype.hasOwnProperty.call(MESSAGE_KEY_SHAPES, key)) return refuse(`key not writable: ${key.slice(0, 64)}`);
+			if (write[key] !== null && !MESSAGE_KEY_SHAPES[key](write[key])) return refuse(`bad shape: ${key}`);
+		}
+		try {
+			if (JSON.stringify(write).length > STORAGE_MESSAGE_MAX_CHARS) return refuse('write too large');
+		} catch { return refuse('write not serializable'); }
+		const orgId = message.orgId;
+		return {
+			ok: true,
+			write,
+			opts: {
+				replace: message.replace === true,
+				allowSponsoredReset: message.allowSponsoredReset === true,
+				orgId: typeof orgId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(orgId) ? orgId : null
+			}
+		};
+	}
+
 	/** Drop history points at/before a clear-history tombstone. */
 	function applyClearTombstone(history, clearedAtMs) {
 		if (!Array.isArray(history)) return [];
 		if (!(typeof clearedAtMs === 'number' && clearedAtMs > 0)) return history;
 		return history.filter((pt) => pt && typeof pt.t === 'number' && pt.t > clearedAtMs);
+	}
+
+	/** The same tombstone, applied to every profile's own history. */
+	function clearProfiles(profiles, clearedAtMs) {
+		if (!clearedAtMs || !profiles || typeof profiles !== 'object') return profiles;
+		return Object.fromEntries(Object.entries(profiles).map(([id, profile]) => [id,
+			profile && Array.isArray(profile.history)
+				? { ...profile, history: applyClearTombstone(profile.history, clearedAtMs) }
+				: profile]));
 	}
 
 	/**
@@ -55,13 +113,15 @@
 	 * @param {Object} write - proposed key/value pairs
 	 * @param {{orgId?: string|null, replace?: boolean}} [opts]
 	 *   replace=true is for org-switch/clear: values win wholesale,
-	 *   no union-merge resurrection.
+	 *   no union-merge. The clear tombstone still applies.
+	 * The result never carries ccSchemaVersion: only migrateStored
+	 * stamps it, so a write cannot skip or downgrade a migration.
 	 * @returns {Object} the object to pass to storage.local.set
 	 */
 	function mergeStorageWrite(stored, write, { orgId = null, replace = false, allowSponsoredReset = false } = {}) {
 		stored = stored && typeof stored === 'object' ? stored : {};
-		const merged = { ...write, ccSchemaVersion: SCHEMA_VERSION };
-		if (replace) return merged;
+		const merged = { ...write };
+		delete merged.ccSchemaVersion;
 
 		// Tombstone is monotonic but future-clamped: one bad future
 		// value must not poison history recording indefinitely.
@@ -70,28 +130,33 @@
 			typeof stored.ccHistoryClearedAt === 'number' ? stored.ccHistoryClearedAt : 0,
 			typeof write.ccHistoryClearedAt === 'number' ? write.ccHistoryClearedAt : 0
 		)) || null;
+		if (replace) {
+			// A stale tab switching orgs must not bring back points
+			// the user cleared while it was asleep.
+			if (write.ccHistoryClearedAt) merged.ccHistoryClearedAt = clearedAt;
+			if (write.ccHistory) merged.ccHistory = applyClearTombstone(write.ccHistory, clearedAt);
+			if (write.ccProfiles) merged.ccProfiles = clearProfiles(write.ccProfiles, clearedAt);
+			return merged;
+		}
 		if (clearedAt) merged.ccHistoryClearedAt = clearedAt;
+		// The snapshot names the org the reading was taken for. The
+		// caller's orgId is its current org, which may have changed
+		// while the write sat in a coalescing buffer.
+		const writeOrg = write.ccSnapshot?.orgId || orgId;
 
 		if (write.ccHistory) {
 			let union = stored.ccHistory
 				? base.mergeHistory(stored.ccHistory, write.ccHistory)
 				: write.ccHistory;
 			union = applyClearTombstone(union, clearedAt);
-			if (orgId) union = union.filter((pt) => !pt.accountId || pt.accountId === orgId);
+			if (writeOrg) union = union.filter((pt) => !pt.accountId || pt.accountId === writeOrg);
 			merged.ccHistory = union;
 		}
 		if (write.ccProfiles) {
 			merged.ccProfiles = stored.ccProfiles
 				? base.mergeProfiles(stored.ccProfiles, write.ccProfiles)
 				: write.ccProfiles;
-			if (clearedAt) {
-				merged.ccProfiles = Object.fromEntries(
-					Object.entries(merged.ccProfiles || {}).map(([id, profile]) => [id,
-						profile && Array.isArray(profile.history)
-							? { ...profile, history: applyClearTombstone(profile.history, clearedAt) }
-							: profile])
-				);
-			}
+			merged.ccProfiles = clearProfiles(merged.ccProfiles, clearedAt);
 		}
 		// Future-dated stored values (corrupt/imported) must not win
 		// newer-wins forever: clamp both sides to now + 5min skew.
@@ -101,6 +166,13 @@
 				&& clampTs(stored[key].updatedAt) > clampTs(write[key].updatedAt)) {
 				delete merged[key]; // a newer writer already landed
 			}
+		}
+		// Snapshot and live history must describe the same org: when
+		// this snapshot lost to another org's newer one, its history
+		// may not replace that org's (it still lands in ccProfiles).
+		if (write.ccSnapshot && !merged.ccSnapshot && writeOrg
+			&& stored.ccSnapshot?.orgId && stored.ccSnapshot.orgId !== writeOrg) {
+			delete merged.ccHistory;
 		}
 		if (write.ccForecastLog && Array.isArray(stored.ccForecastLog)) {
 			const byKey = new Map();
@@ -301,7 +373,7 @@
 	}
 
 	Object.assign(base, {
-		SCHEMA_VERSION, STORAGE_KEYS, migrateStored,
+		SCHEMA_VERSION, STORAGE_KEYS, migrateStored, validateStorageWrite,
 		applyClearTombstone, mergeStorageWrite, trimProfilesForQuota,
 		BACKUP_KIND, BACKUP_MAX_BYTES, buildBackup, parseBackup,
 		summaryText, diagnosticsText

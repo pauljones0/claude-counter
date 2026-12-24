@@ -5,7 +5,7 @@
  * script order fails loudly instead of silently degrading parsing.
  *
  * Load order (every manifest, popup, background, tests):
- * core -> usage -> analytics -> advanced -> reliability -> storage -> events
+ * core -> usage -> i18n -> analytics -> advanced -> reliability -> storage -> events
  */
 (() => {
 	'use strict';

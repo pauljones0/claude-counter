@@ -94,9 +94,10 @@
 			const listeners = this._listeners.get(type);
 			if (!listeners) return;
 			for (const fn of listeners) {
-				// One throwing listener must not break the others or
-				// escape into the page's message dispatch.
-				try { fn(payload); } catch { /* listener isolation */ }
+				// One failing listener (sync or async) must not break the
+				// others or surface as an unhandled rejection.
+				const failed = (err) => console.warn(`Claude Counter ${type} listener`, err);
+				try { fn(payload)?.catch?.(failed); } catch (err) { failed(err); }
 			}
 		}
 
@@ -141,6 +142,25 @@
 
 	let bridgeReadyPromise = null;
 
+	/** Append the bridge script element; resolves whether it loaded. */
+	function appendBridgeScript(src) {
+		return new Promise((resolve) => {
+			const script = document.createElement('script');
+			script.id = CC.DOM.BRIDGE_SCRIPT_ID;
+			script.src = src;
+			let timer = null;
+			const settle = (loaded) => {
+				clearTimeout(timer);
+				if (!loaded) script.remove();
+				resolve(loaded);
+			};
+			timer = setTimeout(() => settle(false), 5000);
+			script.onload = () => settle(true);
+			script.onerror = () => settle(false);
+			(document.head || document.documentElement).appendChild(script);
+		});
+	}
+
 	/** Inject the page bridge and prove it answers (handshake ping),
 	 * with a timeout. Failure clears the cached promise so the next
 	 * caller retries instead of awaiting a dead bridge forever. */
@@ -150,23 +170,15 @@
 		const runtime = getRuntime();
 		if (!runtime) return Promise.resolve(false);
 
+		const src = runtime.getURL('src/injected/bridge.js');
 		const existing = document.getElementById(CC.DOM.BRIDGE_SCRIPT_ID);
-		if (existing && existing.src !== runtime.getURL('src/injected/bridge.js')) {
+		if (existing && existing.src !== src) {
 			existing.remove(); // page-planted element, not ours
 		}
 
 		bridgeReadyPromise = (async () => {
 			if (!document.getElementById(CC.DOM.BRIDGE_SCRIPT_ID)) {
-				const loaded = await new Promise((resolve) => {
-					const script = document.createElement('script');
-					script.id = CC.DOM.BRIDGE_SCRIPT_ID;
-					script.src = runtime.getURL('src/injected/bridge.js');
-					const timer = setTimeout(() => { script.remove(); resolve(false); }, 5000);
-					script.onload = () => { clearTimeout(timer); resolve(true); };
-					script.onerror = () => { clearTimeout(timer); script.remove(); resolve(false); };
-					(document.head || document.documentElement).appendChild(script);
-				});
-				if (!loaded) return false;
+				if (!(await appendBridgeScript(src))) return false;
 			}
 			const ping = async () => {
 				try {
@@ -178,16 +190,7 @@
 			// Element present but bridge dead (blocked, forged guard
 			// flag, stale version): remove and inject fresh once.
 			document.getElementById(CC.DOM.BRIDGE_SCRIPT_ID)?.remove();
-			const loaded = await new Promise((resolve) => {
-				const script = document.createElement('script');
-				script.id = CC.DOM.BRIDGE_SCRIPT_ID;
-				script.src = runtime.getURL('src/injected/bridge.js');
-				const timer = setTimeout(() => { script.remove(); resolve(false); }, 5000);
-				script.onload = () => { clearTimeout(timer); resolve(true); };
-				script.onerror = () => { clearTimeout(timer); script.remove(); resolve(false); };
-				(document.head || document.documentElement).appendChild(script);
-			});
-			return loaded && ping();
+			return (await appendBridgeScript(src)) && ping();
 		})().then((ok) => {
 			if (!ok) bridgeReadyPromise = null; // retryable
 			return ok;

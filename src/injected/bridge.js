@@ -22,7 +22,8 @@
 	// Double-injection guard: extension reload/reinjection must not
 	// stack duplicate fetch wrappers or RPC responders.
 	if (window.__claudeCounterBridgeV1) return;
-	window.__claudeCounterBridgeV1 = true;
+	// Non-enumerable: the guard is the bridge's only global.
+	Object.defineProperty(window, '__claudeCounterBridgeV1', { value: true });
 
 	const CC_MARKER = 'ClaudeCounter';
 	// Byte budgets at the trust boundary: a hostile or broken page
@@ -120,8 +121,15 @@
 	/** Read a response body as JSON with a hard byte cap (streaming,
 	 * so an oversized body is abandoned, not buffered whole). */
 	async function readJsonCapped(response, maxBytes) {
+		// Abandoned bodies are cancelled so an unread clone does not
+		// buffer. Never awaited: cancelling one branch of a cloned
+		// body only settles once the page's branch is cancelled too.
+		const abandon = (stream) => {
+			try { stream?.cancel?.()?.catch?.(() => {}); } catch { /* gone */ }
+			return null;
+		};
 		const declared = Number(response.headers.get('content-length'));
-		if (Number.isFinite(declared) && declared > maxBytes) return null;
+		if (Number.isFinite(declared) && declared > maxBytes) return abandon(response.body);
 		const reader = response.body?.getReader?.();
 		if (!reader) {
 			const text = await response.text();
@@ -134,7 +142,7 @@
 			const { done, value } = await reader.read();
 			if (done) break;
 			bytes += value.byteLength;
-			if (bytes > maxBytes) { try { await reader.cancel(); } catch { /* gone */ } return null; }
+			if (bytes > maxBytes) return abandon(reader);
 			text += decoder.decode(value, { stream: true });
 		}
 		text += decoder.decode();

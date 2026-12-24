@@ -13,7 +13,7 @@ Four execution contexts share `storage.local`:
 |---|---|---|
 | Content script (per claude.ai tab) | Ingestion, forecasting, in-page UI | Snapshot, history, profiles, context, draft, settings (dismissal) |
 | Popup | Settings, clear/import history, refresh request | Settings, history (clear/import), refresh flag |
-| Background (SW / event page) | Badge, notifications, digest, queue reminder | Digest week, queue reminder |
+| Background (SW / event page) | Badge, notifications, digest, queue reminder | Every merged write; schema version, digest week, queue reminder |
 | Page world (injected bridge) | fetch/SSE interception, usage/conversation RPC | Nothing (postMessage only) |
 
 Merge semantics for every shared key live in one pure module,
@@ -22,11 +22,21 @@ union-merge, snapshot/context/draft newer-wins (future timestamps
 clamped), forecast log dedupe-by-key, sponsored dismissal sticky,
 and a clear-history tombstone (`ccHistoryClearedAt`) so a stale
 tab's union-merge can never resurrect cleared points. Org switch
-and clear use `replace: true` (wholesale, no union).
+and clear use `replace: true` (wholesale, no union), and the
+tombstone still applies to them.
+
+Org isolation: a write belongs to the org named in its snapshot, not
+the sender's current org, which may have changed while the write was
+buffered. If that snapshot loses to a newer one from another org, its
+history is dropped too, so live snapshot and history always describe
+the same account. The losing org's points stay in its profile (when
+account profiles are on).
 
 The background is the single writer: content tabs and popup send
-`cc:storage-write` runtime messages (key allowlist, 2MB cap, sender
-checked) and the background merges on one serialized chain. This
+`cc:storage-write` runtime messages and the background merges on one
+serialized chain. `validateStorageWrite` holds the message contract
+(writable keys, shape per key, 2MB cap); the sender is checked first.
+The reply is `{ok: true, merged}` or `{ok: false, error}`. This
 exists because Web Locks are origin-scoped — content (claude.ai)
 and extension contexts cannot lock against each other. Direct
 merged write is only a fallback if the worker is unreachable.
@@ -34,8 +44,16 @@ Popup refresh uses a leader lock so N tabs produce one `/usage`
 fetch. Unauthenticated bridge events are token-bucket rate-limited
 in the client and identical readings skip persistence entirely.
 Stored state carries `ccSchemaVersion`; `migrateStored` produces the
-upgrade patch. Quota failure sheds profile histories and retries
-once, then logs — never silent.
+upgrade patch, and is the only thing that stamps a version. The
+background queues it first on the store chain at every start, so no
+write it serializes can land before the migration or downgrade a newer
+schema. On quota failure the background sheds profile histories and
+retries once on the chain, then reports the error — never silent.
+
+The worker can be stopped at any time. Listeners are registered
+synchronously, in-memory state is only a cache or a queue, and
+badge, digest and queue-reminder jobs are serialized and re-read
+storage on each run, so overlapping triggers cannot notify twice.
 
 ## Trust boundary
 

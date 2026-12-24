@@ -24,7 +24,7 @@ test('storage merge: clear-history tombstone cannot be resurrected by a stale ta
 	const staleWrite = { ccHistory: [{ t: clearedAt - 1000, session: 50 }, { t: clearedAt + 1000, session: 55 }] };
 	const merged = s.mergeStorageWrite(stored, staleWrite, { orgId: 'org-a' });
 	assert.deepEqual(merged.ccHistory.map((p) => p.t), [clearedAt + 1000]);
-	assert.equal(merged.ccSchemaVersion, s.SCHEMA_VERSION);
+	assert.equal('ccSchemaVersion' in merged, false); // only migrations stamp
 });
 
 test('storage merge: newer snapshot wins, replace bypasses union (org switch)', () => {
