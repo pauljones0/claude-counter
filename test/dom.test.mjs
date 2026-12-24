@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
+import { makeClock } from './helpers/vm-app.mjs';
 
 const require = createRequire(import.meta.url);
 const shared = require('../src/shared/core.js');
@@ -84,10 +85,14 @@ function makeDocument() {
 	};
 }
 
-function runPopup(demo) {
+const now = Date.UTC(2026, 0, 15, 12);
+
+/** Render the popup at a fixed instant; its timers run only via clock.advance(). */
+function runPopup(demo, clock = makeClock(now)) {
 	const document = makeDocument();
 	const context = vm.createContext({
-		console, setTimeout, clearTimeout, URL, Blob, Intl, Date, Math, JSON,
+		console, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, Date: clock.FakeDate,
+		URL, Blob, Intl, Math, JSON,
 		navigator: { language: 'en-US' },
 		document,
 		__CC_DEMO__: demo
@@ -102,7 +107,6 @@ function runPopup(demo) {
 	return document;
 }
 
-const now = Date.now();
 const jumps = [2, 3, 4, 6, 3, 5, 2, 4, 3, 7, 3, 4, 2, 5, 3, 6, 4, 3, 5];
 let acc = 0;
 const history = [{ t: now - 20 * 3600000, session: 0, weekly: 5, model: 'claude-opus-4' },
@@ -561,7 +565,8 @@ test('popup: details localize, refresh keeps focus, live region stays quiet', as
 		context: { updatedAt: now, planningTokens: 1000, composition: { pct: 25, parts: [{ key: 'history', tokens: 10, pctOfUsed: 100, pctOfWindow: 25 }] } },
 		profiles: null, draft: null, observations: []
 	};
-	const doc = runPopup(demo);
+	const clock = makeClock(now);
+	const doc = runPopup(demo, clock);
 	const get = (id) => doc.byId.get(id);
 	for (const id of ['binding-label', 'hero-sub', 'buckets', 'forecast', 'history-delta', 'freshness', 'session-reset', 'alerts-label']) {
 		const text = get(id).textContent;
@@ -576,7 +581,7 @@ test('popup: details localize, refresh keeps focus, live region stays quiet', as
 	assert.equal(refresh.disabled, false);
 	assert.equal(refresh.getAttribute('aria-disabled'), 'true');
 	assert.equal(get('live').textContent, '更新中…');
-	await new Promise((r) => setTimeout(r, 700));
+	await clock.advance(700);
 	assert.equal(refresh.getAttribute('aria-disabled'), 'false');
 });
 

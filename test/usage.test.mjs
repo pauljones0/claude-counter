@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
@@ -7,6 +7,9 @@ const shared = require('../src/shared/core.js');
 require('../src/shared/usage.js');
 require('../src/shared/events.js');
 require('../src/shared/i18n.js');
+
+// One fixed instant for fixtures and code under test alike.
+mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 15, 12) });
 
 const usage = (session, weekly) => ({
 	five_hour: session === null ? null : { utilization: session, resets_at: null },

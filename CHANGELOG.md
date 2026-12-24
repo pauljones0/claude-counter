@@ -9,6 +9,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Fixed (build and release)
 - Package checksums no longer depend on the builder's umask or on whether
   `zip` is installed; single-target builds no longer checksum old archives.
+- A failed build no longer leaves a truncated package or old checksums, and
+  a failed `bump-version.sh` changes nothing.
+- CI compares packages from two Ubuntu/Python versions, loads the Chrome
+  package in a real browser, and lints the Firefox one with addons-linter.
+- Releases carry a build provenance attestation, must be tagged on `main`,
+  and never replace files that are already published.
 - `bump-version.sh` also syncs `package-lock.json` (was stuck at 0.5.0).
 - `npm test` works on Node 20, the declared minimum; CI covers 20, 22, 24.
 

@@ -83,16 +83,34 @@ test('version consistency: manifests, package.json, companion, CHANGELOG agree',
 	assert.match(read('CHANGELOG.md'), new RegExp(`## \\[${versions[0].replace(/\./g, '\\.')}\\]`), 'CHANGELOG entry');
 });
 
-test('CI guard: GitHub Actions are pinned (SHA or version tag, never a branch)', () => {
-	for (const name of ['test.yml', 'release.yml']) {
-		const yml = read(`.github/workflows/${name}`);
-		for (const m of yml.matchAll(/uses:\s*([^\s#]+)/g)) {
-			const ref = m[1].split('@')[1];
-			assert.ok(ref, `${name}: unpinned action ${m[1]}`);
-			assert.ok(/^[0-9a-f]{40}$/.test(ref) || /^v\d+(\.\d+)*$/.test(ref),
-				`${name}: action ${m[1]} must pin a SHA or version tag, not a branch`);
+const workflows = readdirSync(new URL('.github/workflows/', root)).map((name) => [name, read(`.github/workflows/${name}`)]);
+
+test('CI guard: every action is pinned to a full commit SHA', () => {
+	assert.ok(workflows.length >= 2);
+	for (const [name, yml] of workflows) {
+		for (const [, action] of yml.matchAll(/uses:\s*([^\s#]+)/g)) {
+			if (action.startsWith('./')) continue; // this repository, same commit
+			assert.match(action, /@[0-9a-f]{40}$/, `${name}: ${action}`);
 		}
+		assert.doesNotMatch(yml, /runs-on:.*-latest/, `${name}: runner image must be pinned`);
 	}
+});
+
+test('CI guard: only the publish job can write, and it runs no repository code', () => {
+	for (const [name, yml] of workflows) {
+		assert.match(yml, /^permissions:\n {2}contents: read\n/m, `${name}: read-only by default`);
+	}
+	const [before, publish] = read('.github/workflows/release.yml').split('\n  publish:\n');
+	assert.doesNotMatch(before, /: write\b/);
+	assert.match(publish, /contents: write/);
+	assert.doesNotMatch(publish, /actions\/checkout|\b(npm|npx|node|python3?|bash) /);
+	assert.doesNotMatch(publish, /--clobber/, 'published files are never replaced');
+	const python = (yml) => yml.match(/"(3\.\d+\.\d+)"/)[1];
+	assert.equal(python(before), python(read('.github/workflows/test.yml')), 'CI builds with the release Python');
+});
+
+test('guard: text files are LF in every checkout, so package bytes are too', () => {
+	assert.match(read('.gitattributes'), /^\* text=auto eol=lf$/m);
 });
 
 test('build inventory: every manifest-referenced file is packaged by build.sh', () => {

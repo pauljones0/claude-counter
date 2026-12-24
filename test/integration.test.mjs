@@ -1,8 +1,9 @@
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
+import { settle } from './helpers/vm-app.mjs';
 
 const require = createRequire(import.meta.url);
 require('../src/shared/core.js');
@@ -14,6 +15,9 @@ require('../src/shared/reliability.js');
 const s = require('../src/shared/storage.js');
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
+
+// One fixed instant for fixtures and code under test alike.
+mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 15, 12) });
 
 // ---------- Storage merge: the multi-writer contract ----------
 
@@ -99,7 +103,7 @@ test('bridge: SSE message_limit extracted, oversized event dropped, double-injec
 	// Second injection must be a no-op (guard flag), not stack wrappers.
 	vm.runInContext(read('src/injected/bridge.js'), context);
 	await context.fetch('https://claude.ai/api/organizations/o/chat_conversations/c/completion', { method: 'POST' });
-	await new Promise((r) => setTimeout(r, 20));
+	await settle();
 	const limits = posted.filter((m) => m.type === 'cc:message_limit');
 	assert.equal(limits.length, 1);
 	assert.equal(limits[0].payload.five_hour.utilization, 0.5);
@@ -207,7 +211,7 @@ test('bridge: a chunk of many complete events survives, tagged with the request 
 	const event = (u) => `data: ${JSON.stringify({ message_limit: { five_hour: { utilization: u } }, pad: 'x'.repeat(100000) })}\n\n`;
 	const { context, posted } = makeBridgeContext(async () => sseResponse([event(0.1) + event(0.2) + event(0.3)]));
 	await context.fetch('/api/organizations/org-a/chat_conversations/c/completion', { method: 'POST' });
-	await new Promise((r) => setTimeout(r, 20));
+	await settle();
 	const limits = posted.filter((m) => m.type === 'cc:message_limit').map((m) => m.payload);
 	assert.deepEqual(limits.map((l) => l.five_hour.utilization), [0.1, 0.2, 0.3]);
 	assert.ok(limits.every((l) => l.orgId === 'org-a'));

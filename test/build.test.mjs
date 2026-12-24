@@ -98,6 +98,27 @@ test('build: missing input or unknown target fails', (t) => {
 	assert.equal(existsSync(join(dir, 'dist/SHA256SUMS.txt')), false);
 });
 
+test('build: a failed rebuild keeps the old package whole and drops its checksums', (t) => {
+	const dir = sandbox(t);
+	ok(sh(dir, 'bash build.sh chrome'));
+	const before = readFileSync(join(dir, 'dist', CHROME));
+	rmSync(join(dir, 'src/styles.css'));
+	assert.notEqual(sh(dir, 'bash build.sh chrome').status, 0);
+	assert.deepEqual(readdirSync(join(dir, 'dist')), [CHROME], 'no checksums or staging leftovers');
+	assert.ok(before.equals(readFileSync(join(dir, 'dist', CHROME))));
+});
+
+test('build: a page that loads an unpackaged file fails verification', (t) => {
+	const dir = sandbox(t);
+	const page = join(dir, 'src/welcome/welcome.html');
+	writeFileSync(page, readFileSync(page, 'utf8').replace('<link rel="stylesheet"',
+		'<link rel="stylesheet" href="forgotten.css"><link rel="stylesheet"'));
+	const result = sh(dir, 'bash build.sh firefox');
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /src\/welcome\/forgotten\.css/);
+	assert.deepEqual(readdirSync(join(dir, 'dist')), []);
+});
+
 test('bump-version: syncs every version, changes nothing else, rejects bad input', (t) => {
 	const dir = sandbox(t);
 	const files = ['manifest.json', 'manifest_chrome.json', 'manifest_firefox.json',
@@ -121,6 +142,24 @@ test('bump-version: syncs every version, changes nothing else, rejects bad input
 	});
 	assert.match(readFileSync(join(dir, 'CHANGELOG.md'), 'utf8'),
 		/## \[Unreleased\]\n\n## \[98\.76\.54\] - \d{4}-\d\d-\d\d\n\n- Something\./);
+});
+
+test('bump-version: a missing pattern changes nothing at all', (t) => {
+	const breaks = {
+		'CHANGELOG.md': () => '# Changelog\n',
+		'companion/lib.mjs': (text) => text.replace("name: 'claude-counter', version:", "name: 'renamed', version:")
+	};
+	for (const [name, edit] of Object.entries(breaks)) {
+		const dir = sandbox(t);
+		writeFileSync(join(dir, name), edit(readFileSync(join(dir, name), 'utf8')));
+		const text = () => ['manifest.json', 'manifest_chrome.json', 'manifest_firefox.json', 'package.json',
+			'package-lock.json', 'companion/lib.mjs', 'CHANGELOG.md'].map((f) => readFileSync(join(dir, f), 'utf8'));
+		const before = text();
+		const result = sh(dir, 'bash scripts/bump-version.sh 98.76.54');
+		assert.notEqual(result.status, 0, name);
+		assert.ok(result.stderr.includes(name), result.stderr);
+		assert.deepEqual(text(), before, name);
+	}
 });
 
 test('manifest parity: root is the Firefox manifest; Chrome differs only where it must', () => {
