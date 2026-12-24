@@ -2,9 +2,13 @@
 
 ## Reporting
 
-Found a vulnerability? Please open a GitHub issue, or if it is sensitive,
-email claudecounter@pauljones0.uk instead of posting details publicly.
-You should get a reply within a few days.
+Found a vulnerability? Email **claudecounter@pauljones0.uk** rather than
+opening a public issue. Include the extension version, browser, and steps
+to reproduce. Leave out chat text, cookies, and account details.
+
+Fixes go into the latest version only, so please check that you are on it.
+Ordinary bugs belong in
+[GitHub issues](https://github.com/pauljones0/claude-counter/issues).
 
 ## Design notes
 

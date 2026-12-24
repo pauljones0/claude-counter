@@ -10,8 +10,18 @@
 Claude Counter is a small browser extension for [claude.ai](https://claude.ai).
 The popup leads with roughly how many messages you have left, then quiet
 session and weekly bars. If a per-model cap (for example Opus weekly) runs
-out first, it gets its own bar too. In the composer it adds an approximate
-token count and a cache timer.
+out first, it gets its own bar too. On claude.ai it adds the same bars under
+the message box, plus an approximate token count and a cache timer.
+
+Independent tool, not affiliated with Anthropic.
+
+![Claude Counter popup with demo data: about 5 messages left, session 27% left, weekly 59% left](./screenshot.png)
+
+*The popup, shown with demo data.*
+
+[Install](#install) · [Privacy](#privacy-local-only) ·
+[How the estimate works](#how-the-estimate-works-and-its-limits) ·
+[Features](#features) · [Support](#support)
 
 ## Install
 
@@ -26,23 +36,27 @@ package:
    [GitHub Releases](https://github.com/pauljones0/claude-counter/releases/latest)
 2. Chrome: go to `chrome://extensions`. Edge: go to `edge://extensions`.
    Enable **Developer mode**
-3. Drag and drop the zip onto the page
+3. Unzip it, click **Load unpacked**, and pick the unzipped folder.
+   Keep the folder: the browser loads the extension from it. Manual
+   installs do not update themselves
 
-Firefox manual install works the same way with the
-`claude-counter-*-firefox.xpi` file from Releases: drag it into any
-Firefox window and click **Add**.
-
-![Claude Counter usage row under the claude.ai composer (layout mock with demo numbers)](./screenshot.png)
+**Firefox, testing a release build:** the `.xpi` on GitHub Releases is not
+signed by Mozilla, so regular Firefox will not install it permanently. Go
+to `about:debugging` → **This Firefox** → **Load Temporary Add-on** and
+pick the file. It is removed when Firefox restarts.
 
 ## Privacy: local only
 
 - Everything is processed in your browser. There are no Claude Counter
   servers, no tracking, and no data collection.
-- The extension talks only to `claude.ai`, using your existing session,
-  to read the usage numbers Claude already sends your browser.
-- Settings, the last usage snapshot, and optional usage history are
-  stored locally (`storage` permission). History can be cleared or
-  turned off in Settings, and exported as CSV/JSON.
+- The extension talks only to `claude.ai`, using your existing session.
+  It reads your usage numbers, and the open chat and your draft so it can
+  count their tokens. Chat and draft text is never saved or sent
+  elsewhere.
+- Settings, the last usage snapshot, and up to 90 days of usage history
+  are stored locally (`storage` permission). History is on by default
+  and can include model names, chat and account IDs, and project names.
+  Clear it in Details, or turn it off in Settings → Advanced.
 - Notifications are an optional permission, requested only if you turn
   on an alert toggle.
 - The code is open source and unminified. See [PRIVACY.md](./PRIVACY.md).
@@ -81,8 +95,8 @@ Firefox window and click **Add**.
 - **Toolbar badge:** the lowest % left (for example `27`, or `W5` when
   the weekly limit is the tight one; a model cap shows its initial).
 - **In claude.ai:** approximate token count with a context bar, cache
-  timer, usage bars, a pre-send cost estimate while you type, and an
-  "Export MD" button that downloads the current conversation branch as
+  timer, usage bars, a cost estimate for longer drafts before you send,
+  and an "Export MD" button that downloads the current conversation branch as
   Markdown, generated locally.
 - **Alerts (all opt-in):** threshold alerts (80% / 95% by default),
   a notification after any limit resets, a one-off reminder at the next
@@ -91,15 +105,17 @@ Firefox window and click **Add**.
 - **Details:** usage history trend (local only, capped at 90 days),
   forecasts, breakdowns, and copy/export tools, including redacted
   diagnostics for bug reports and a one-file settings/history backup.
-- **Settings:** about eight common controls up front (what to show,
-  alerts, and the sponsored-line toggle), with Forecast and Advanced
-  collapsed below. Theme (auto/light/dark) and language
-  (en/de/fr/es/pt/ja) are in Advanced.
+- **Settings:** eight common controls up front (what to show, and
+  alerts), with Forecast and Advanced collapsed below. Popup theme
+  (auto/light/dark) and language are in Advanced.
+- **Languages:** English, German, French, Spanish, Portuguese, and
+  Japanese. Some longer estimate sentences in Details are still English
+  only.
 - **Sponsored line:** no sponsor is active. The code contains a
   disabled, hardcoded slot that would show one clearly labelled line
-  only when a limit is reached, with a toggle in Settings (Show) and a
-  dismiss control in the popup. Nothing would be loaded from a sponsor
-  and no user data would be shared. If that ever changes, it will be
+  only when a limit is reached, and that you could hide for good. Its
+  setting stays hidden while there is no sponsor. Nothing would be loaded
+  from a sponsor and no user data would be shared. If that ever changes, it will be
   disclosed here, in the store listing, and in the changelog before
   that build ships.
 - **Companions:** `companion/` has a local MCP server and a statusline
@@ -109,6 +125,23 @@ Firefox window and click **Add**.
 
 Deliberately not included: webhook delivery, cross-device sync, and
 multi-provider support. Each would break the local-only contract above.
+
+## Support
+
+- **Questions or private reports:** claudecounter@pauljones0.uk
+- **Bugs:** [open an issue](https://github.com/pauljones0/claude-counter/issues).
+  Popup → Details → Share & backup → **Copy diagnostics** gives you a
+  redacted report to paste. Issues are public, so leave out chat text and
+  account details.
+- **Security problems:** see [SECURITY.md](./SECURITY.md).
+
+| If you see | Try |
+|---|---|
+| No usage yet | Open claude.ai, sign in, and reload the tab |
+| Old numbers | Press refresh in the popup with a claude.ai tab open |
+| No bars on claude.ai | Check Settings → **Usage bars on claude.ai**, then reload the tab |
+| No messages-left estimate | Keep using Claude for a while; it needs recent local history |
+| No limits reported | Your account sent none, so there is nothing to show |
 
 ## How it works
 
@@ -142,7 +175,7 @@ npm run lint      # eslint
 | Permission | Why |
 |---|---|
 | `storage` | Your settings, last usage snapshot, and local history, for the popup/badge |
-| Content script on `https://claude.ai/*` | Draw the counter/bars and read Claude's own usage data |
+| Content script on `https://claude.ai/*` | Draw the counter and bars; read usage data, the open chat, and your draft to count tokens |
 | `notifications` (optional) | Only requested if you turn on a notification toggle in the popup |
 
 The userscript in [`userscript/`](./userscript/claude-counter.user.js)

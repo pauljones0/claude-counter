@@ -1,29 +1,69 @@
-# Chrome Web Store listing pack (prep only — not submitted)
+# Chrome Web Store listing pack (prep only, not submitted)
 
 Independent tool, not affiliated with Anthropic. Do not use Anthropic logos.
 
-## Assets (store/chrome/assets/)
-- icon128: `icons/icon128.png` (128x128)
-- Screenshots 1280x800 x5: limits / pace+history / attribution / settings / privacy (demo fixture data, labelled)
-- Small promo tile 440x280, marquee 1400x560
-- Regenerate screenshots after UI changes; verify dimensions before upload.
+## Copy
 
-## Summary (<=132 chars)
-Shows messages left, session/weekly usage bars, token count, and cache timer on claude.ai. Local only.
+- **Name:** Claude Counter
+- **Summary** (132 characters max; same text as `extensionDescription` in
+  `_locales/en/messages.json`, so change both together):
+
+  > Shows ~token count, cache timer, pace forecast, and native session/weekly usage bars on claude.ai.
+
+- **Description:** `description.txt`
+- **Support email:** claudecounter@pauljones0.uk
+- **Support URL:** https://github.com/pauljones0/claude-counter/issues
+- **Privacy policy:** `PRIVACY.md`, published at a stable public URL first
+
+## Images: not ready to upload
+
+Icon: `icons/icon128.png` (128x128) is ready. Every file in
+`store/chrome/assets/` is an old draft and must be replaced by following
+[`docs/SCREENSHOT_SHOTLIST.md`](../../docs/SCREENSHOT_SHOTLIST.md).
+
+| File | Problem |
+|---|---|
+| `screenshot-1` | Popup render with demo data, not a browser capture |
+| `screenshot-2` | Mock of claude.ai; its reset clocks disagree with screenshot 1 |
+| `screenshot-3` | Welcome page, not the product in use |
+| `screenshot-4` | Same view as 1; says "Settings stay local" with Settings closed |
+| `screenshot-5` | Same view as 3 |
+| `promo-small`, `promo-marquee` | Icon and name only, no product UI |
 
 ## Single purpose
-Show Claude usage limits, pace, and token/context estimates inside claude.ai and the toolbar popup.
+
+Show Claude usage limits, pace, and token/context estimates inside
+claude.ai and the toolbar popup.
 
 ## Permission justifications
-- `storage`: settings, local usage history, snapshot for popup. Never leaves browser.
-- `notifications` (optional, requested only on opt-in): limit/reset alerts.
-- Host `https://claude.ai/*` (content script): inject usage UI, read usage responses on that site only.
-- No remote code: all JS packaged; tokenizer is a packaged web-accessible resource loaded locally.
-- Data use: no collection, no sale, no third-party transfer. Privacy policy: PRIVACY.md (publish at a stable URL before submitting).
+
+- **`storage`:** saves settings, the latest usage reading, and local usage
+  history. The extension does not send them anywhere.
+- **`notifications`** (optional, requested only when an alert is turned
+  on): limit and reset alerts.
+- **Host access, `https://claude.ai/*`:** draws the usage UI. Reads usage
+  responses, the open chat, and the current draft to count tokens, and the
+  `lastActiveOrg` cookie to pick the right account. Requests go to
+  claude.ai only.
+- **Remote code:** none. All scripts, including the tokenizer, ship in the
+  package.
+
+## Data use answers
+
+- Nothing is sent to the developer or any third party. No sale, no ads, no
+  analytics.
+- Handled on the device: chat and draft text (in memory only), usage
+  numbers, account and chat IDs, and project names. Do not describe this
+  as "accesses no user data". Read the form's current definitions before
+  answering, and match `PRIVACY.md`.
+- Sponsored slot: disabled in code. Turning it on needs updated copy here,
+  in README, and in the changelog first.
 
 ## Pre-submit checklist
-- [ ] Version bump + changelog, build.sh, SHA256SUMS verified
-- [ ] Load-unpacked smoke in Chrome: popup, badge, composer UI, lazy tokenizer, floating fallback
-- [ ] Screenshots current, no real account data, no Anthropic branding
-- [ ] Privacy Practices tab matches PRIVACY.md; sponsored slot disclosed as disabled (enable only with disclosure update)
-- [ ] Support email + privacy URL reachable
+
+- [ ] Version bumped, changelog updated, `build.sh` run, SHA256SUMS checked
+- [ ] Unzipped package loaded in Chrome: popup, badge, bars on claude.ai,
+      token count, floating fallback
+- [ ] All seven images replaced and the shot list's final checks passed
+- [ ] Privacy answers match `PRIVACY.md`; its public URL loads
+- [ ] Test message to the support email arrives
