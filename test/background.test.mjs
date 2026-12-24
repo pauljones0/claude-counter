@@ -84,9 +84,9 @@ test('worker: refusals are explicit, untrusted senders get nothing', async () =>
 });
 
 test('worker: quota failure trims profiles on the chain; other failures reach the sender', async () => {
-	const history = Array.from({ length: 500 }, (_, i) => ({ t: 1000 + i }));
+	const history = Array.from({ length: 500 }, (_, i) => ({ t: Date.now() - 500000 + i }));
 	const profiles = { a: { updatedAt: 1, history } };
-	const quota = startWorker({ ccSchemaVersion: 1, ccProfiles: profiles }, {
+	const quota = startWorker({ ccSchemaVersion: s.SCHEMA_VERSION, ccPrunedAt: Date.now(), ccProfiles: profiles }, {
 		failSet: (v) => (v.ccProfiles?.a.history.length === 200 ? null : new Error('QUOTA_BYTES quota exceeded'))
 	});
 	const res = await quota.send({ type: 'cc:storage-write', write: { ccSettings: { theme: 'dark' } } });
@@ -95,10 +95,42 @@ test('worker: quota failure trims profiles on the chain; other failures reach th
 	assert.equal(quota.stored.ccProfiles.a.history.length, 200);
 
 	let failures = 1;
-	const flaky = startWorker({ ccSchemaVersion: 1 }, { failSet: () => (failures-- > 0 ? new Error('disk') : null) });
+	const flaky = startWorker({ ccSchemaVersion: s.SCHEMA_VERSION }, { failSet: () => (failures-- > 0 ? new Error('disk') : null) });
 	const message = { type: 'cc:storage-write', write: { ccSettings: {} } };
 	assert.deepEqual(await flaky.send(message), { ok: false, error: 'disk' });
 	assert.equal((await flaky.send(message)).ok, true); // chain survives
+});
+
+test('worker: migration drops organization names and switched-off profiles', async () => {
+	const usage = { five_hour: { utilization: 5 }, org: { name: 'me@example.com' } };
+	const stored = {
+		ccSchemaVersion: 1, ccSnapshot: { updatedAt: 1, usage, previousUsage: usage },
+		ccProfiles: { a: { accountId: 'a', label: 'me@example.com', usage } }
+	};
+	const on = startWorker(globalThis.structuredClone(stored));
+	await settle();
+	assert.doesNotMatch(JSON.stringify(on.stored), /example\.com/);
+	assert.equal(on.stored.ccProfiles.a.usage.five_hour.utilization, 5);
+	assert.equal(on.stored.ccSchemaVersion, s.SCHEMA_VERSION);
+
+	const off = startWorker({ ...globalThis.structuredClone(stored), ccSettings: { keepAccountProfiles: false } });
+	await settle();
+	assert.deepEqual(off.stored.ccProfiles, {});
+});
+
+test('worker: history past 90 days is removed without new points, at most daily', async () => {
+	const now = Date.now();
+	const points = [{ t: now - 91 * 86400000 }, { t: now - 1000 }];
+	const stored = { ccSchemaVersion: s.SCHEMA_VERSION, ccSettings: { recordHistory: false },
+		ccHistory: points, ccForecastLog: points, ccProfiles: { a: { history: points }, b: { history: [] } } };
+	const w = startWorker(globalThis.structuredClone(stored));
+	await settle();
+	for (const list of [w.stored.ccHistory, w.stored.ccForecastLog, w.stored.ccProfiles.a.history]) {
+		assert.deepEqual(list, [points[1]]);
+	}
+	const again = startWorker({ ...globalThis.structuredClone(stored), ccPrunedAt: now });
+	await settle();
+	assert.equal(again.sets.length, 0);
 });
 
 test('worker: simultaneous queue-reset triggers notify once', async () => {

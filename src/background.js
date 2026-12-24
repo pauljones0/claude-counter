@@ -52,6 +52,21 @@ function migrateStore() {
 	});
 }
 
+/** History is trimmed to its age limit as points are added. This
+ * covers a store that gets no more points (recording off, or an
+ * account no longer used). At most daily: it reads the bulk keys. */
+function pruneStore() {
+	return onStoreChain(async () => {
+		const now = Date.now();
+		const { ccPrunedAt } = await ext.storage.local.get(['ccPrunedAt']);
+		if (ccPrunedAt <= now && now - ccPrunedAt < 86400000) return;
+		const stored = await ext.storage.local.get(['ccHistory', 'ccProfiles', 'ccForecastLog']);
+		if (!stored.ccHistory && !stored.ccProfiles && !stored.ccForecastLog) return;
+		const cutoff = now - shared.HISTORY_MAX_AGE_MS;
+		await ext.storage.local.set({ ...shared.expiredHistoryPatch(stored, cutoff), ccPrunedAt: now });
+	});
+}
+
 function storeWrite(write, opts = {}) {
 	return onStoreChain(() => shared.applyStorageWrite(ext.storage.local, write, opts));
 }
@@ -59,8 +74,8 @@ function storeWrite(write, opts = {}) {
 function trustedSender(sender) {
 	if (sender?.id !== ext.runtime.id) return false;
 	// Popup/welcome/background have our own extension URL; the content
-	// script reports the claude.ai page. Anything else is refused.
-	if (!sender.url && !sender.origin) return true; // some Firefox paths omit both
+	// script reports the claude.ai page. Anything else is refused,
+	// a sender that names neither a URL nor an origin included.
 	if (isExtensionPage(sender)) return true;
 	return sender.url ? String(sender.url).startsWith('https://claude.ai/')
 		: sender.origin === 'https://claude.ai';
@@ -257,6 +272,7 @@ ext.storage.onChanged.addListener((changes, area) => {
 
 // Every worker start (install, update, wake) passes through here.
 migrateStore().catch(swallow('migration'));
+pruneStore().catch(swallow('prune'));
 
 ext.runtime.onInstalled.addListener((details) => {
 	refreshBadge();

@@ -119,7 +119,7 @@ test('6+7. provenance tags, peak/effort weighting', () => {
 
 test('8. multi-account profiles + enterprise/API spend defensive', () => {
 	let profiles = s.upsertProfile({}, 'org-a', {
-		usage: { five_hour: { utilization: 40 }, seven_day: { utilization: 50 }, org: { name: 'Personal' } },
+		usage: { five_hour: { utilization: 40 }, seven_day: { utilization: 50 }, org: { name: 'me@example.com' } },
 		history: [{ t: now, session: 40, weekly: 50 }]
 	}, now);
 	profiles = s.upsertProfile(profiles, 'org-b', {
@@ -129,7 +129,7 @@ test('8. multi-account profiles + enterprise/API spend defensive', () => {
 	assert.equal(rows.length, 2);
 	assert.equal(rows[0].accountId, 'org-b'); // most recent first
 	assert.equal(rows[0].sessionPct, null);
-	assert.equal(rows[1].label, 'Personal');
+	assert.equal(rows[1].label, 'account org-a'); // never the organization name
 	const spend = s.parseSpendBuckets({
 		enterprise: { month_to_date: 800, org_limit: 1000, currency: 'usd' },
 		api_console: { total_spend: 42, daily: [{ date: '2026-12-22', amount: 3 }], keys: [{ name: 'prod', spent: 30 }] }

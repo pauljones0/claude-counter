@@ -556,6 +556,10 @@
 		}
 		if (data.type === 'cc:limit_refused') {
 			const { error, status } = payload;
+			// Reset times are only read from the error, range-checked.
+			if (Object.keys(payload).some((k) => !['error', 'status', 'orgId'].includes(k))) {
+				return { ok: false, error: 'unexpected refusal fields' };
+			}
 			const errorOk = typeof error === 'string' ? error.length <= 2000
 				: !!error && typeof error === 'object' && !Array.isArray(error);
 			if (!errorOk) return { ok: false, error: 'bad refusal error' };

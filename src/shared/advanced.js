@@ -522,8 +522,7 @@
 
 	// ---------- 8. Multi-account profiles + Enterprise/API defensive ----------
 	function profileLabel(profile) {
-		return profile?.label || profile?.usage?.org?.name || profile?.usage?.plan ||
-			(profile?.accountId ? `account ${String(profile.accountId).slice(0, 8)}` : 'account');
+		return profile?.accountId ? `account ${String(profile.accountId).slice(0, 8)}` : 'account';
 	}
 	function upsertProfile(rawProfiles, accountId, patch = {}, nowMs = Date.now()) {
 		const profiles = (rawProfiles && typeof rawProfiles === 'object' && !Array.isArray(rawProfiles)) ? { ...rawProfiles } : {};
@@ -532,7 +531,6 @@
 		profiles[accountId] = {
 			...prev, ...patch, accountId,
 			...(Array.isArray(patch.history) ? { history: patch.history.slice(-600) } : {}),
-			label: patch.label || prev.label || patch.usage?.org?.name || prev.usage?.org?.name || null,
 			updatedAt: nowMs
 		};
 		// Cap stored profiles so storage stays bounded.

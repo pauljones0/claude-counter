@@ -340,9 +340,9 @@ test('welcome: single column, steps + CTA near top, Example mock, badge visual',
 		'Resets in 1h 04m (2:33 AM)',
 		'>Session (5h)<', '>Weekly (7d)<',
 		'27% <span class="mock-unit">left</span>',
-		'mock-fill" style="width:27%"',
+		'mock-fill mock-fill-session"',
 		'59% <span class="mock-unit">left</span>',
-		'mock-fill mock-fill-quiet" style="width:59%"',
+		'mock-fill mock-fill-quiet"',
 		'Resets Sun in 3d (3:29 AM)',
 		'<strong>Details</strong>', '<strong>Settings</strong>']) {
 		assert.ok(welcome.includes(label), `welcome mock missing exact label: ${label}`);
@@ -360,6 +360,9 @@ test('welcome: single column, steps + CTA near top, Example mock, badge visual',
 	assert.equal((welcome.match(/<li[ >]/g) || []).length, 3);
 	// Single column, large mock.
 	assert.match(welcomeCss, /main \{ max-width: 560px;/);
+	// Mock bar widths match the 27% and 59% beside them.
+	assert.match(welcomeCss, /\.mock-fill-session \{ width: 27%;/);
+	assert.match(welcomeCss, /\.mock-fill-quiet \{ width: 59%;/);
 	assert.doesNotMatch(welcomeCss, /grid-template-columns: minmax\(0, 1fr\)|repeat\(3, 1fr\)/);
 	assert.match(welcomeCss, /\.mock-messages \{[^}]*font-size: 30px;/);
 	const words = welcome.replace(/<!--[\s\S]*?-->/g, '').replace(/<script[\s\S]*?<\/script>/g, '')

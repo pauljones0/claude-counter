@@ -530,3 +530,38 @@ test('alerts: one failed notification does not swallow the next', async () => {
 	await settle();
 	assert.deepEqual(attempted, ['cc-five_hour-80', 'cc-five_hour-95']);
 });
+
+test('clear history and profiles-off also reach the profiles a tab holds in memory', async () => {
+	const t = Date.now();
+	const profile = (id) => ({ accountId: id, updatedAt: t, usage: null, history: [{ t: t - 5000, session: 9, weekly: 9 }] });
+	const start = () => startMain({ path: '/new', stored: { ccProfiles: { 'org-a': profile('org-a'), 'org-b': profile('org-b') } } });
+	const switchTo = async (app) => {
+		app.document.cookie = 'lastActiveOrg=org-b';
+		await app.navigate('/recents');
+		app.usageCalls.at(-1).resolve(body(5, app.clock.now() + HOUR));
+		await app.clock.advance(1500);
+	};
+	const reading = (app) => app.handlers['cc:message_limit'](sse(0.4, app.clock.now() + HOUR));
+
+	const cleared = await start();
+	reading(cleared);
+	cleared.changed({ ccHistoryClearedAt: { newValue: t - 1000 } });
+	await switchTo(cleared);
+	const { write } = cleared.rpc.find((m) => m.replace);
+	assert.deepEqual(write.ccHistory, []);
+
+	const off = await start();
+	reading(off);
+	off.changed({ ccSettings: { newValue: { keepAccountProfiles: false } } });
+	off.changed({ ccSettings: { newValue: { keepAccountProfiles: true } } });
+	reading(off);
+	await switchTo(off);
+	assert.equal(JSON.stringify(off.writes('ccProfiles').at(-1)).includes(String(t - 5000)), false);
+});
+
+test('limit refused: the stored reset time comes from the error, not a page-supplied field', async () => {
+	const app = await startMain({ path: '/new' });
+	app.handlers['cc:limit_refused']({ error: { type: 'rate_limit_error', resets_at: 'junk' }, status: null, resetsAtMs: 8e15 });
+	await app.clock.advance(1500);
+	assert.equal(app.writes('ccSnapshot').at(-1).resetsAtMs, null);
+});

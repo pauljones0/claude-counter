@@ -1,6 +1,6 @@
 # Claude Counter privacy policy
 
-Last updated: 2026-12-23
+Last updated: 2026-12-24
 
 ## The short version
 
@@ -20,7 +20,8 @@ To show its numbers, the extension has to work with some of what is on
 the claude.ai page. This happens inside your browser:
 
 - **Usage numbers** that Claude reports: percentages, reset times, plan
-  name, and credits if you have them.
+  name, and, if your account has them, credits and API spending with the
+  names of the API keys.
 - **The open chat**, to count its tokens. The text is held in memory
   while the page is open and is never saved by the extension. If you
   click the export button, it makes a file on your device.
@@ -36,18 +37,24 @@ Saved in the browser's local extension storage, on your device only:
 
 - Your settings, including a plan price or alert levels if you enter
   them.
-- The latest usage reading, and a usage history of up to 90 days.
+- The latest usage reading, and a usage history of up to 90 days. A daily
+  check removes older entries while the extension is in use.
 - Labels that go with those numbers: model name, effort level, token
   estimates, Claude account and chat ID codes, and project name if the
   chat is in a project. These power the per-chat and per-project
   breakdowns.
 - Recent cost estimates and how accurate they were.
-- A separate usage record for each Claude account you use, unless you
-  turn that off.
+- A separate usage record for each Claude account you use, labeled with
+  its ID code. Turning this off deletes these records.
 
-You can clear or turn off the history in the popup. Removing the
-extension removes everything it saved in the browser. Files you exported
-are yours to keep or delete.
+The name of your account or organization is not saved.
+
+You can clear or turn off the history in the popup. Turning it off stops
+new entries and stops saving chat ID codes; entries already saved stay
+until you clear them or they expire. Cost estimates and the latest reading
+are still saved, without chat ID codes. Removing the extension removes
+everything it saved in the browser. Files you exported are yours to keep
+or delete.
 
 ## What goes over the network
 
