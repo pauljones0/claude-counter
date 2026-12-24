@@ -215,15 +215,30 @@
 		return { parts, attachmentTokens };
 	}
 
-	async function computeConversationMetrics(conversation) {
+	const SLICE_MS = 12; // main-thread slice before yielding to the page
+
+	function yieldToPage() {
+		return globalThis.scheduler?.yield ? globalThis.scheduler.yield()
+			: new Promise((resolve) => setTimeout(resolve, 0));
+	}
+
+	/**
+	 * @param {Object} conversation
+	 * @param {{isStale?: () => boolean}} [opts] - checked after each
+	 *   yield; a superseded run stops early and resolves null.
+	 */
+	async function computeConversationMetrics(conversation, { isStale = null } = {}) {
 		// Conversation exists => tokenizer is worth its 2MB parse now.
 		// Bounded wait: a slow/blocked import must not stall metrics;
 		// the chars/token fallback covers this round.
 		if (CC.tokenizer?.ensureLoaded && !CC.tokenizer.isLoaded()) {
+			let waitTimer = null;
 			await Promise.race([
 				CC.tokenizer.ensureLoaded('conversation'),
-				new Promise((resolve) => setTimeout(resolve, 3000))
+				new Promise((resolve) => { waitTimer = setTimeout(resolve, 3000); })
 			]);
+			clearTimeout(waitTimer);
+			if (isStale?.()) return null;
 		}
 		const shared = CC.shared || {};
 		let trunk = buildTrunk(conversation);
@@ -256,11 +271,15 @@
 		}
 		totalTokens += compositionRaw.project;
 
-		let msgIndex = 0;
+		let sliceStart = Date.now();
 		let charBudget = 4000000; // global tokenization budget
 		for (const msg of trunk) {
 			if (charBudget <= 0) break;
-			if (++msgIndex % 200 === 0) await new Promise((r) => setTimeout(r, 0));
+			if (Date.now() - sliceStart >= SLICE_MS) {
+				await yieldToPage();
+				if (isStale?.()) return null;
+				sliceStart = Date.now();
+			}
 			if (msg?.sender === 'assistant' && msg?.created_at) {
 				const msgMs = Date.parse(msg.created_at);
 				if (!lastAssistantMs || msgMs > lastAssistantMs) lastAssistantMs = msgMs;

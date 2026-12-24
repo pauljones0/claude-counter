@@ -20,6 +20,7 @@
 
 	let loadPromise = null;
 	let lastFailureMs = 0;
+	let idleQueued = false;
 
 	function getRuntime() {
 		return globalThis.browser?.runtime || globalThis.chrome?.runtime || null;
@@ -31,7 +32,7 @@
 
 	/**
 	 * Load the tokenizer once. Safe to call repeatedly / concurrently.
-	 * @param {string} [reason] - 'conversation' | 'composer-focus' | 'idle' (diagnostics only)
+	 * @param {string} [reason] - 'conversation' | 'idle' (diagnostics only)
 	 * @returns {Promise<boolean>} true when the real tokenizer is ready.
 	 */
 	function ensureLoaded(reason = 'demand') {
@@ -54,12 +55,11 @@
 
 	/** Schedule a load during idle time (never blocks first paint). */
 	function ensureLoadedIdle() {
-		if (isLoaded()) return;
-		if (typeof requestIdleCallback === 'function') {
-			requestIdleCallback(() => { void ensureLoaded('idle'); }, { timeout: 5000 });
-		} else {
-			setTimeout(() => { void ensureLoaded('idle'); }, 2000);
-		}
+		if (idleQueued || loadPromise || isLoaded()) return;
+		idleQueued = true;
+		const load = () => { idleQueued = false; void ensureLoaded('idle'); };
+		if (typeof requestIdleCallback === 'function') requestIdleCallback(load, { timeout: 5000 });
+		else setTimeout(load, 2000);
 	}
 
 	/**

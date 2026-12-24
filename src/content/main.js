@@ -47,8 +47,8 @@
 	CC.waitForElement = waitForElement;
 
 	/** Wait for the first of several selectors (layout-change resilience). */
-	function waitForAnyElement(selectors, timeoutMs) {
-		return CC.domWatch ? CC.domWatch.waitForAny(selectors, timeoutMs)
+	function waitForAnyElement(selectors, timeoutMs, opts) {
+		return CC.domWatch ? CC.domWatch.waitForAny(selectors, timeoutMs, opts)
 			: Promise.resolve(CC.queryFirst ? CC.queryFirst(selectors) : null);
 	}
 	CC.waitForAnyElement = waitForAnyElement;
@@ -68,11 +68,6 @@
 		window.addEventListener('cc:urlchange', fireIfChanged);
 		// Also popstate for back/forward buttons
 		window.addEventListener('popstate', fireIfChanged);
-
-		return () => {
-			window.removeEventListener('cc:urlchange', fireIfChanged);
-			window.removeEventListener('popstate', fireIfChanged);
-		};
 	}
 
 	// Parsing lives in shared/usage.js (tested): endpoint percentages are
@@ -654,8 +649,9 @@
 		if (!data || data.error) return;
 		const seq = ++conversationSeq;
 		lastConversationData = data;
-		const metrics = await CC.tokens.computeConversationMetrics(data);
-		if (seq !== conversationSeq || conversationId !== currentConversationId) return; // superseded
+		const metrics = await CC.tokens.computeConversationMetrics(data,
+			{ isStale: () => seq !== conversationSeq });
+		if (!metrics || seq !== conversationSeq || conversationId !== currentConversationId) return; // superseded
 		lastContextMeta = {
 			model: metrics.model || undefined, contextTokens: metrics.planningTokens,
 			conversationId: currentConversationId || undefined,
@@ -724,6 +720,8 @@
 		}
 	});
 
+	let navAbort = null;
+	let settleTimer = null;
 	async function handleUrlChange() {
 		const prevConversationId = currentConversationId;
 		currentConversationId = getConversationId();
@@ -736,13 +734,21 @@
 
 		// Attach usage line and header independently - they have different anchor elements
 		// and CHAT_MENU_TRIGGER doesn't exist on home/new pages
-		waitForAnyElement(CC.DOM.USAGE_ANCHORS, 60000).then((el) => {
+		// Earlier navigation's waits are dropped, not left to time out.
+		navAbort?.abort();
+		navAbort = new AbortController();
+		const { signal } = navAbort;
+		waitForAnyElement(CC.DOM.USAGE_ANCHORS, 60000, { signal }).then((el) => {
+			if (signal.aborted) return;
 			if (el) ui.attachUsageLine();
 			else if (usageState) ui._showFloating?.();
 		});
-		waitForAnyElement(CC.DOM.HEADER_ANCHORS, 60000).then((el) => {
-			if (el) ui.attachHeader();
+		waitForAnyElement(CC.DOM.HEADER_ANCHORS, 60000, { signal }).then((el) => {
+			if (el && !signal.aborted) ui.attachHeader();
 		});
+		// The old page's anchors can match before the SPA swaps them out.
+		clearTimeout(settleTimer);
+		settleTimer = setTimeout(() => ui.ensureDomScope(), 1500);
 		if (currentConversationId) CC.tokenizer?.ensureLoadedIdle?.();
 
 		if (!currentConversationId) {
@@ -759,8 +765,9 @@
 		if (!usageState) await refreshUsage();
 	}
 
-	const unobserveUrl = observeUrlChanges(handleUrlChange);
-	window.addEventListener('beforeunload', unobserveUrl);
+	// No beforeunload cleanup: the listeners die with the page, and a
+	// beforeunload handler can disable the back/forward cache.
+	observeUrlChanges(handleUrlChange);
 
 	// Refresh on branch navigation - watch for the branch indicator to change
 	let unobserveBranch = null;
@@ -797,7 +804,11 @@
 		const composer = document.querySelector('div[contenteditable="true"][role="textbox"]') ||
 			document.querySelector('[data-testid="chat-input"] [contenteditable="true"]') ||
 			document.querySelector('textarea[placeholder]');
-		const text = composer ? (composer.value ?? composer.innerText ?? composer.textContent ?? '') : '';
+		// Not innerText: it forces a synchronous layout per read. Join
+		// block children so paragraph breaks still count as characters.
+		const text = composer ? (composer.value ?? (composer.children?.length
+			? Array.from(composer.childNodes, (n) => n.textContent).join('\n')
+			: composer.textContent) ?? '') : '';
 		const attachments = [];
 		for (const input of document.querySelectorAll('input[type="file"]')) {
 			for (const file of input.files || []) {
@@ -937,9 +948,10 @@
 		scheduleDraftForecast();
 	}, true);
 	document.addEventListener('focusin', (e) => {
-		// Composer focus is the other tokenizer demand signal.
+		// Composer focus is the other tokenizer demand signal; idle,
+		// so the ~2MB parse never competes with the first keystrokes.
 		if (e.target?.closest?.('div[contenteditable="true"], textarea')) {
-			CC.tokenizer?.ensureLoaded?.('composer-focus');
+			CC.tokenizer?.ensureLoadedIdle?.();
 			scheduleDraftForecast();
 		}
 	}, true);
