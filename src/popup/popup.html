@@ -7,10 +7,13 @@
 </head>
 <body>
 <main>
+	<!-- One polite live region. The numbers re-render on a timer, so
+	     they are not live themselves; only real changes land here. -->
+	<p id="live" class="sr-only" role="status"></p>
 	<header>
 		<img src="../../icons/icon48.png" alt="" width="20" height="20">
 		<h1>Claude Counter</h1>
-		<button id="refresh" type="button" data-i18n-aria="refresh" aria-label="Refresh usage" title="Refresh usage (asks claude.ai for fresh numbers)"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.7 1.8v3h-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+		<button id="refresh" type="button" data-i18n-aria="refresh" data-i18n-title="refreshTitle" aria-label="Refresh usage" title="Refresh usage (asks claude.ai for fresh numbers)"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.7 1.8v3h-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 	</header>
 
 	<!-- Default view, only this: messages-left hero, ONE verdict, then quiet % left
@@ -20,7 +23,7 @@
 	     the one verdict say it once. One reset-alert button under
 	     the hero only when low/binding; a tiny freshness line under
 	     the bars whenever a snapshot exists. -->
-	<section id="usage" aria-live="polite">
+	<section id="usage" data-i18n-aria="usageAria" aria-label="Claude usage">
 		<div id="hero" hidden>
 			<p id="messages-left"><span id="messages-count"></span> <span id="messages-label"></span></p>
 			<p id="hero-sub" data-i18n="usualLength">At your usual length.</p>
@@ -56,24 +59,24 @@
 	<details id="details">
 		<summary><span class="summary-title" data-i18n="details">Details</span></summary>
 		<div class="details-body">
-		<p id="drain" class="small warn-text" hidden></p>
+		<p id="drain" lang="en" class="small warn-text" hidden></p>
 		<p id="pre-send" class="small" hidden></p>
-		<p id="burn-split" class="small muted" hidden></p>
-		<p id="daily-budget" class="small muted" hidden></p>
-		<p id="reply-cost" class="small muted" hidden></p>
-		<p id="peak-info" class="small muted" hidden></p>
+		<p id="burn-split" lang="en" class="small muted" hidden></p>
+		<p id="daily-budget" lang="en" class="small muted" hidden></p>
+		<p id="reply-cost" lang="en" class="small muted" hidden></p>
+		<p id="peak-info" lang="en" class="small muted" hidden></p>
 		<p id="working-pace" class="small muted" hidden></p>
 		<div id="buckets" class="small" hidden></div>
 		<p id="forecast" class="small" hidden></p>
-		<p id="waste" class="small muted" hidden></p>
-		<p id="provenance" class="small muted" hidden></p>
+		<p id="waste" lang="en" class="small muted" hidden></p>
+		<p id="provenance" lang="en" class="small muted" hidden></p>
 	<section id="events-section" hidden aria-labelledby="events-title">
 		<h2 id="events-title" data-i18n="events">Events</h2>
-		<div id="events" class="small" role="status"></div>
+		<div id="events" lang="en" class="small"></div>
 	</section>
 	<section id="history" aria-labelledby="history-title">
-		<div class="row"><h2 id="history-title" data-i18n="history">History</h2><span id="history-delta" class="muted small"></span></div>
-		<svg id="sparkline" viewBox="0 0 272 48" role="img" aria-label="Usage history trend: session and weekly lines" preserveAspectRatio="none" hidden>
+		<div class="row"><h2 id="history-title" tabindex="-1" data-i18n="history">History</h2><span id="history-delta" class="muted small"></span></div>
+		<svg id="sparkline" viewBox="0 0 272 48" role="img" data-i18n-aria="sparklineAria" aria-label="Usage history trend: session and weekly lines" preserveAspectRatio="none" hidden>
 			<polyline id="spark-weekly" fill="none" stroke-width="1.5"></polyline>
 			<polyline id="spark-session" fill="none" stroke-width="1.5"></polyline>
 		</svg>
@@ -83,7 +86,7 @@
 			<button id="export-csv" type="button" data-i18n="exportCsv">Export CSV</button>
 			<button id="export-json" type="button" data-i18n="exportJson">Export JSON</button>
 			<button id="clear-history" type="button" data-i18n="clear">Clear</button>
-			<label class="import-label"><span data-i18n="importJson">Import JSON</span><input id="import-history" type="file" accept="application/json,.json" hidden></label>
+			<label class="import-label"><span data-i18n="importJson">Import JSON</span><input id="import-history" class="sr-only" type="file" accept="application/json,.json"></label>
 		</div>
 	</section>
 	<section id="profiles-section" hidden aria-labelledby="profiles-title">
@@ -93,7 +96,7 @@
 	<section id="attribution-section" hidden aria-labelledby="attribution-title">
 		<h2 id="attribution-title" data-i18n="breakdown">Breakdown</h2>
 		<div id="attribution" class="small"></div>
-		<p id="attribution-summary" class="small"></p>
+		<p id="attribution-summary" lang="en" class="small"></p>
 		<p id="period-compare" class="small muted"></p>
 		<div class="button-row">
 			<button id="export-digest" type="button" data-i18n="weeklySummaryMd">Weekly summary (.md)</button>
@@ -102,13 +105,13 @@
 	</section>
 	<section id="context" hidden aria-labelledby="context-title">
 		<h2 id="context-title" data-i18n="context">Context</h2>
-		<div id="composition" class="stack" role="img" aria-label="Context composition"></div>
+		<div id="composition" class="stack" role="img" data-i18n-aria="compositionAria" aria-label="Context composition"></div>
 		<p id="context-detail" class="small muted"></p>
-		<p id="advisor" class="small" hidden></p>
+		<p id="advisor" lang="en" class="small" hidden></p>
 	</section>
 	<section id="heatmap-section" hidden aria-labelledby="heatmap-title">
 		<h2 id="heatmap-title" data-i18n="whenYouUse">When you use it</h2>
-		<div id="heatmap" class="heatmap" role="img" aria-label="Usage by weekday and hour" aria-describedby="heatmap-summary"></div>
+		<div id="heatmap" class="heatmap" role="img" data-i18n-aria="heatmapAria" aria-label="Usage by weekday and hour" aria-describedby="heatmap-summary"></div>
 		<p id="heatmap-summary" class="muted small" data-i18n="heatmapHint">Darker = more used that hour.</p>
 	</section>
 	<section id="share-section" aria-labelledby="share-title">
@@ -117,9 +120,9 @@
 			<button id="copy-summary" type="button" data-i18n="copySummary">Copy summary</button>
 			<button id="copy-diagnostics" type="button" data-i18n="copyDiagnostics">Copy diagnostics</button>
 			<button id="export-backup" type="button" data-i18n="exportBackup">Export backup</button>
-			<label class="import-label"><span data-i18n="importBackup">Import backup</span><input id="import-backup" type="file" accept="application/json,.json" hidden></label>
+			<label class="import-label"><span data-i18n="importBackup">Import backup</span><input id="import-backup" class="sr-only" type="file" accept="application/json,.json"></label>
 		</div>
-		<p id="details-status" class="muted small" role="status" hidden></p>
+		<p id="details-status" class="muted small" hidden></p>
 		<p class="muted small"><span data-i18n="diagnosticsNote">Diagnostics are redacted (no account id or content).</span> <a href="mailto:claudecounter@pauljones0.uk" data-i18n="reportBug">Report a bug</a></p>
 	</section>
 		<p class="muted small"><span id="version"></span><a href="https://github.com/pauljones0/claude-counter" target="_blank" rel="noreferrer" data-i18n="source">Source</a> · <a href="../welcome/welcome.html" target="_blank" rel="noreferrer" data-i18n="guide">Guide</a> · <span data-i18n="localOnlyShort">Local only.</span></p>
@@ -133,14 +136,14 @@
 		     nested collapsed rows below, not a wall. Sponsored
 		     toggle stays in the markup but is hidden while no
 		     sponsor is configured (SPONSORED.enabled is false). -->
-		<h3 class="settings-group" data-i18n="show">Show</h3>
+		<h2 class="settings-group" data-i18n="show">Show</h2>
 		<label><input type="checkbox" data-setting="showTokens"> <span data-i18n="tokenCounter">Token counter</span></label>
 		<label><input type="checkbox" data-setting="showCacheTimer"> <span><span data-i18n="cacheTimer">Cache timer</span><span class="setting-note" data-i18n="cacheTimerNote">How long this chat stays cached; replying while warm usually costs less.</span></span></label>
 		<label><input type="checkbox" data-setting="showUsageBars"> <span data-i18n="usageBars">Usage bars on claude.ai</span></label>
 		<label><input type="checkbox" data-setting="showPace"> <span><span data-i18n="messagesPace">Messages left and pace</span><span class="setting-note" data-i18n="messagesPaceNote">Estimates messages left from your recent usage.</span></span></label>
 		<label id="sponsored-setting" hidden><input type="checkbox" data-setting="showSponsored"> <span><span data-i18n="sponsoredToggle">Show a sponsored line at the limit</span><span class="setting-note" data-i18n="sponsoredNote">No sponsor is running now. Off means never.</span></span></label>
 		<button id="sponsored-reset" type="button" hidden data-i18n="sponsoredShowAgain">Show sponsored lines again</button>
-		<h3 class="settings-group" data-i18n="alertsGroup">Alerts</h3>
+		<h2 class="settings-group" data-i18n="alertsGroup">Alerts</h2>
 		<label><input type="checkbox" data-setting="alerts"> <span id="alerts-label">Alerts at 80% / 95%</span></label>
 		<label class="block-label" id="thresholds-label"><span data-i18n="alertThresholds">Alert me at % used (comma separated)</span>
 			<input id="alert-thresholds" type="text" placeholder="80, 95">
@@ -157,11 +160,11 @@
 		<label class="block-label"><span data-i18n="thinkingEffort">Thinking effort</span>
 			<span class="setting-note" data-i18n="thinkingEffortNote">Assumed reply effort for cost estimates. Auto learns from your replies.</span>
 			<select id="effort-level">
-				<option value="auto">Auto</option>
-				<option value="low">Low</option>
-				<option value="medium">Medium</option>
-				<option value="high">High</option>
-				<option value="max">Max</option>
+				<option value="auto" data-i18n="themeAuto">Auto</option>
+				<option value="low" data-i18n="effortLow">Low</option>
+				<option value="medium" data-i18n="effortMedium">Medium</option>
+				<option value="high" data-i18n="effortHigh">High</option>
+				<option value="max" data-i18n="effortMax">Max</option>
 			</select>
 		</label>
 		<label class="block-label"><span data-i18n="busyHoursMode">Busy hours</span>
@@ -171,23 +174,23 @@
 				<option value="off" data-i18n="peakOff">Off</option>
 			</select>
 		</label>
-		<div class="block-label"><span data-i18n="busyWindow">Busy-hours window</span>
+		<div class="block-label" role="group" aria-labelledby="busyWindow-title"><span id="busyWindow-title" data-i18n="busyWindow">Busy-hours window</span>
 			<span class="price-row">
 			<label class="num-label"><span data-i18n="startHour">Start hour</span><input id="peak-start" type="number" min="0" max="24" step="1"></label>
 			<label class="num-label"><span data-i18n="endHour">End hour</span><input id="peak-end" type="number" min="0" max="24" step="1"></label>
 			<label class="num-label"><span data-i18n="extraCost">Extra cost ×</span><input id="peak-multiplier" type="number" min="1" max="3" step="0.05"></label>
 			</span>
 		</div>
-		<div class="block-label"><span data-i18n="workingHours">Working hours (for the weekly check)</span>
+		<div class="block-label" role="group" aria-labelledby="workingHours-title"><span id="workingHours-title" data-i18n="workingHours">Working hours (for the weekly check)</span>
 			<span class="price-row">
 			<label class="num-label"><span data-i18n="startHour">Start hour</span><input id="work-start" type="number" min="0" max="24" step="1"></label>
 			<label class="num-label"><span data-i18n="endHour">End hour</span><input id="work-end" type="number" min="0" max="24" step="1"></label>
 			</span>
 		</div>
 		<label><input type="checkbox" data-setting="workWeekends"> <span data-i18n="countWeekends">Count weekends as working time</span></label>
-		<div class="block-label"><span data-i18n="planPrice">Plan price per month</span>
+		<div class="block-label" role="group" aria-labelledby="planPrice-title"><span id="planPrice-title" data-i18n="planPrice">Plan price per month</span>
 			<span class="price-row">
-			<label class="num-label"><span data-i18n="price">Price</span><input id="plan-price" type="number" min="0" step="0.01" placeholder="e.g. 100"></label>
+			<label class="num-label"><span data-i18n="price">Price</span><input id="plan-price" type="number" min="0" step="0.01" data-i18n-placeholder="pricePlaceholder" placeholder="e.g. 100"></label>
 			<label class="num-label"><span data-i18n="currency">Currency</span><select id="plan-currency">
 				<option value="USD">USD</option>
 				<option value="CAD">CAD</option>
@@ -206,7 +209,7 @@
 				<option value="binding" data-i18n="badgeLowest">Lowest % left</option>
 				<option value="session" data-i18n="sessionShort">Session</option>
 				<option value="weekly" data-i18n="weeklyShort">Weekly</option>
-				<option value="rotating">Rotating</option>
+				<option value="rotating" data-i18n="badgeRotating">Rotating</option>
 			</select>
 		</label>
 		<label class="block-label"><span data-i18n="percentLead">Percentages lead with</span>

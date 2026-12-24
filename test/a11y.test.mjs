@@ -1,0 +1,186 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+const popupHtml = read('src/popup/popup.html');
+const welcomeHtml = read('src/welcome/welcome.html');
+const popupCss = read('src/popup/popup.css');
+const contentCss = read('src/styles.css');
+const LOCALES = ['en', 'de', 'fr', 'es', 'pt', 'ja'];
+const SHARED = ['core', 'usage', 'i18n', 'analytics', 'advanced', 'reliability', 'storage', 'events'];
+
+class El {
+	constructor(tag) {
+		Object.assign(this, { tagName: tag, children: [], attributes: {}, listeners: {}, dataset: {}, tabIndex: tag === 'button' ? 0 : -1, className: '', id: '', title: '', _text: '' });
+		this.style = { setProperty() {} };
+		const names = () => new Set(this.className.split(/\s+/).filter(Boolean));
+		const write = (s) => { this.className = [...s].join(' '); };
+		this.classList = {
+			add: (c) => write(names().add(c)),
+			remove: (c) => { const s = names(); s.delete(c); write(s); },
+			contains: (c) => names().has(c),
+			toggle: (c, on = !names().has(c)) => (on ? this.classList.add(c) : this.classList.remove(c))
+		};
+	}
+	get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); }
+	set textContent(v) { this._text = String(v); this.children = []; }
+	appendChild(c) { this.children.push(c); return c; }
+	replaceChildren(...c) { this._text = ''; this.children = c; }
+	setAttribute(k, v) { this.attributes[k] = String(v); }
+	getAttribute(k) { return this.attributes[k] ?? null; }
+	hasAttribute(k) { return k in this.attributes; }
+	addEventListener(t, fn) { (this.listeners[t] ??= []).push(fn); }
+	getBoundingClientRect() { return { left: 0, top: 50, bottom: 60, width: 10, height: 10 }; }
+	all() { return [this, ...this.children.flatMap((c) => (c.all ? c.all() : []))]; }
+}
+
+function makeUi(language, opts = {}) {
+	const document = {
+		documentElement: new El('html'), body: new El('body'),
+		createElement: (t) => new El(t),
+		createTextNode: (t) => ({ textContent: String(t) }),
+		contains: () => true
+	};
+	const ctx = vm.createContext({ console, setTimeout, clearTimeout, document, navigator: { language }, innerWidth: 800 });
+	ctx.window = ctx;
+	for (const f of SHARED) vm.runInContext(read(`src/shared/${f}.js`), ctx);
+	vm.runInContext(read('src/content/constants.js'), ctx);
+	vm.runInContext(read('src/content/ui.js'), ctx);
+	const ui = new ctx.ClaudeCounter.ui.CounterUI(opts);
+	ui.initialize();
+	return { ui, body: document.body, shared: ctx.ClaudeCounter.shared };
+}
+const usageAt = (session, weekly) => ({
+	five_hour: { utilization: session, resets_at: new Date(Date.now() + 3600000).toISOString(), window_hours: 5 },
+	seven_day: { utilization: weekly, resets_at: new Date(Date.now() + 3 * 86400000).toISOString(), window_hours: 168 }
+});
+
+test('i18n: same keys and placeholders in every locale, no empty strings', () => {
+	const { STRINGS } = makeUi('en').shared;
+	const holes = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join();
+	const keys = Object.keys(STRINGS.en).sort();
+	for (const loc of LOCALES) {
+		assert.deepEqual(Object.keys(STRINGS[loc]).sort(), keys, `${loc} keys`);
+		for (const k of keys) {
+			assert.ok(STRINGS[loc][k].trim(), `${loc}.${k} empty`);
+			assert.equal(holes(STRINGS[loc][k]), holes(STRINGS.en[k]), `${loc}.${k} placeholders`);
+		}
+	}
+	const manifestKeys = Object.keys(JSON.parse(read('_locales/en/messages.json')));
+	for (const loc of LOCALES) {
+		assert.deepEqual(Object.keys(JSON.parse(read(`_locales/${loc}/messages.json`))), manifestKeys, loc);
+	}
+});
+
+test('i18n: every key used by markup and UI code exists', () => {
+	const { STRINGS } = makeUi('en').shared;
+	for (const html of [popupHtml, welcomeHtml]) {
+		for (const m of html.matchAll(/data-i18n(?:-\w+)?="([^"]+)"/g)) assert.ok(STRINGS.en[m[1]], m[1]);
+	}
+	for (const file of ['src/popup/popup.js', 'src/content/ui.js', 'src/welcome/welcome.js']) {
+		for (const m of read(file).matchAll(/\b(?:tr|_t|t|tf)\('(\w+)'/g)) assert.ok(STRINGS.en[m[1]], `${file}: ${m[1]}`);
+	}
+});
+
+test('markup: labels are translatable and every control is keyboard reachable', () => {
+	for (const html of [popupHtml, welcomeHtml]) {
+		// The progressbars and the example figure are labelled from JS.
+		for (const m of html.matchAll(/<(\w+)[^>]*\saria-label="[^"]*"[^>]*>/g)) {
+			if (/role="progressbar"|class="preview"/.test(m[0])) continue;
+			assert.match(m[0], /data-i18n-aria=/, m[0]);
+		}
+		for (const m of html.matchAll(/<[^>]*\s(title|placeholder)="([^"]*)"[^>]*>/g)) {
+			if (/\d/.test(m[2]) && !/[a-z]/i.test(m[2])) continue; // "80, 95"
+			assert.match(m[0], new RegExp(`data-i18n-${m[1]}=`), m[0]);
+		}
+	}
+	const files = [...popupHtml.matchAll(/<input[^>]*type="file"[^>]*>/g)].map((m) => m[0]);
+	assert.equal(files.length, 2);
+	for (const f of files) assert.doesNotMatch(f, /\shidden/); // hidden removes it from the tab order
+	assert.match(popupCss, /\.import-label:focus-within \{ outline:/);
+	// Timed re-renders must not sit in a live region.
+	assert.doesNotMatch(popupHtml, /aria-live/);
+	assert.equal((popupHtml.match(/role="status"/g) || []).length, 1);
+	assert.doesNotMatch(popupHtml, /<h3/); // h1 > h2 only, no skipped level
+});
+
+test('css: reduced motion, focus rings, field borders at 3:1', () => {
+	for (const css of [popupCss, contentCss]) {
+		assert.match(css, /prefers-reduced-motion: reduce/);
+		assert.match(css, /:focus-visible/);
+		assert.match(css, /forced-colors: active/);
+	}
+	const lum = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+		.map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+		.reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+	const control = popupCss.match(/--control: (#\w{6})/)[1];
+	for (const m of popupCss.matchAll(/--(?:bg|surface): (#\w{6})/g)) {
+		const [hi, lo] = [lum(control), lum(m[1])].sort((a, b) => b - a);
+		assert.ok((hi + 0.05) / (lo + 0.05) >= 3, `--control on ${m[1]}`);
+	}
+});
+
+test('in-page UI: progressbars, tooltips and refresh are exposed to assistive tech', async () => {
+	let refreshed = 0;
+	const { ui, body } = makeUi('en-US', { onUsageRefresh: async () => { refreshed++; } });
+	ui.setUsage(usageAt(73, 41), Date.now());
+	assert.equal(ui.sessionBar.getAttribute('role'), 'progressbar');
+	assert.equal(ui.sessionBar.getAttribute('aria-label'), 'Session');
+	assert.equal(ui.sessionBar.getAttribute('aria-valuenow'), '27');
+	assert.equal(ui.sessionBar.getAttribute('aria-valuetext'), '27% left');
+	const tipIds = body.children.map((c) => c.id);
+	assert.equal(new Set(tipIds).size, 4);
+	assert.ok(tipIds.includes(ui.sessionGroup.getAttribute('aria-describedby')));
+	// The row used to swallow Enter/Space meant for the buttons in it.
+	assert.equal(ui.usageLine.listeners.keydown, undefined);
+	assert.equal(ui.usageLine.tabIndex, -1);
+	ui.sessionGroup.listeners.focus[0]();
+	assert.equal(ui.sessionTooltip.style.visibility, 'visible');
+	ui.sessionGroup.listeners.keydown[0]({ key: 'Escape' });
+	assert.equal(ui.sessionTooltip.style.visibility, 'hidden');
+	ui.refreshButton.listeners.click[0]({ stopPropagation() {} });
+	assert.equal(ui.liveSpan.textContent, 'Refreshing…');
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(refreshed, 1);
+	assert.equal(ui.liveSpan.textContent, 'Session 27% left, Weekly 59% left');
+});
+
+test('in-page UI: low limit is announced once, not on every update', () => {
+	const { ui } = makeUi('en-US');
+	ui.setUsage(usageAt(80, 41), Date.now());
+	assert.equal(ui.liveSpan.textContent, '');
+	ui.setUsage(usageAt(92, 41), Date.now());
+	assert.equal(ui.liveSpan.textContent, 'Session: 8% left');
+	ui.liveSpan.textContent = '';
+	ui.setUsage(usageAt(93, 41), Date.now());
+	assert.equal(ui.liveSpan.textContent, '');
+	ui.setUsage(usageAt(100, 41), Date.now());
+	assert.equal(ui.liveSpan.textContent, 'Session: Limit reached');
+});
+
+test('in-page UI: no English left in Japanese; language switch relabels', () => {
+	const { ui, body } = makeUi('ja-JP');
+	const metrics = {
+		totalTokens: 50000, contextLimit: 200000, cachedUntil: Date.now() + 60000,
+		calibrated: { tier: 'calibrated', estimate: 50000, low: 45000, high: 55000 },
+		composition: { pct: 25, parts: [{ key: 'history', pctOfUsed: 80 }, { key: 'tools', pctOfUsed: 20 }] },
+		turnsToFull: { turnsP50: 20, turnsP90: 10 }, compaction: { compacted: true }, cache: { penaltyUsd: 0.2 }
+	};
+	ui.setConversationMetrics(metrics);
+	ui.setUsage({ ...usageAt(85, 41), credits: { pct: 90 }, routines: { pct: 90 } }, Date.now() - 6 * 3600000);
+	ui.setPreSend({ session: { window: 'session', pct: 20, fits: false }, weekly: null, label: 'this message' });
+	const english = (s) => (s.replace(/Claude( Counter)?|Markdown|MD\b|claude\.ai/g, '').match(/[A-Za-z]{3,}/g) || []);
+	for (const el of [...ui.usageLine.all(), ...ui.headerContainer.all(), ...body.all()]) {
+		for (const s of [el.textContent, el.title, el.attributes['aria-label'] || '', el.attributes['aria-valuetext'] || '']) {
+			assert.deepEqual(english(s), [], s);
+		}
+	}
+	assert.equal(ui.usageLine.getAttribute('lang'), 'ja');
+	ui.applySettings({ language: 'de' });
+	assert.equal(ui.usageLine.getAttribute('lang'), 'de');
+	assert.equal(ui.refreshButton.title, 'Nutzung aktualisieren');
+	assert.match(ui.lengthDisplay.textContent, /45\.000–55\.000 Tokens/);
+	assert.match(ui.cachedDisplay.textContent, /gecacht/);
+});

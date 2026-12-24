@@ -92,9 +92,10 @@
 .cc-binding { font-weight: 700; }
 .cc-refresh {
 	font: inherit; cursor: pointer; background: transparent; border: 0;
-	border-radius: 999px; padding: 1px 5px; opacity: .65; line-height: 1;
+	border-radius: 999px; padding: 1px 5px; line-height: 1;
+	color: inherit; min-width: 24px; min-height: 24px;
 }
-.cc-refresh:hover, .cc-refresh:focus-visible { opacity: 1; }
+.cc-refresh:hover, .cc-exportButton:hover { text-decoration: underline; }
 .cc-refresh.cc-refreshing { opacity: .35; cursor: default; }
 
 
@@ -121,6 +122,7 @@
 	user-select: none;
 	pointer-events: none;
 	opacity: 0;
+	visibility: hidden;
 	transition: opacity 200ms ease;
 }
 
@@ -146,7 +148,29 @@
 .cc-pace--ok { color: var(--cc-ok-text, #38603f); font-weight: 600; }
 .cc-pace--watch { color: var(--cc-watch-text, #8a5a00); font-weight: 650; }
 .cc-pace--risk, .cc-pace--limit { color: var(--cc-risk-text, #b3261e); font-weight: 650; }
-.cc-exportButton { font: inherit; cursor: pointer; background: transparent; border: 0; border-radius: 999px; padding: 1px 7px; opacity: .55; }
-.cc-exportButton:hover, .cc-exportButton:focus-visible { opacity: 1; }
+.cc-exportButton { font: inherit; cursor: pointer; background: transparent; border: 0; border-radius: 999px; padding: 1px 7px; color: inherit; }
 .cc-presend { font-style: italic; }
 .cc-usageRow { flex-wrap: wrap; }
+
+/* Screen-reader-only live region. */
+.cc-srOnly {
+	position: absolute; width: 1px; height: 1px; margin: -1px;
+	overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+
+/* currentColor follows claude.ai's own text colour in both themes. */
+.cc-usageGroup:focus-visible, .cc-tooltipTrigger:focus-visible,
+.cc-refresh:focus-visible, .cc-exportButton:focus-visible,
+.cc-sponsored a:focus-visible, .cc-sponsoredDismiss:focus-visible {
+	outline: 2px solid currentColor;
+	outline-offset: 2px;
+	border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.cc-usageRow, .cc-tooltip { transition: none; }
+}
+@media (forced-colors: active) {
+	.cc-bar { border: 1px solid CanvasText; }
+	.cc-bar__fill { forced-color-adjust: none; background: Highlight; opacity: 1; }
+}

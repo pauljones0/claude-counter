@@ -18,6 +18,8 @@
 	/* Accent marks the tightest bar only; red only under 10% left. */
 	--status-risk: #b3261e; --status-risk-text: #b3261e;
 	--line: #c4b998;
+	/* Form-field edges: >=3:1 on --bg and --surface in both themes. */
+	--control: #8a8064;
 	--focus: #a34a2c;
 }
 @media (prefers-color-scheme: dark) {
@@ -48,6 +50,11 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* Off-screen but still announced and focusable. */
+.sr-only {
+	position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+	border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
 body {
 	margin: 0;
 	width: 340px;
@@ -71,7 +78,7 @@ h1 { font-size: 11px; font-weight: 650; letter-spacing: .16em; text-transform: u
 	padding: 0; border-radius: 999px; color: var(--muted);
 }
 #refresh:hover { color: var(--accent-text); }
-#refresh:disabled { opacity: .7; cursor: default; }
+#refresh[aria-disabled="true"] { opacity: .7; cursor: default; }
 #refresh.spinning svg { animation: cc-spin .8s linear infinite; }
 @keyframes cc-spin { to { transform: rotate(360deg); } }
 
@@ -206,7 +213,8 @@ h2 {
 }
 #sparkline { width: 100%; height: 44px; }
 #spark-session { stroke: var(--accent); }
-#spark-weekly { stroke: var(--accent-soft); opacity: .75; }
+/* Dashed as well as grey: the lines never differ by colour alone. */
+#spark-weekly { stroke: var(--muted); stroke-dasharray: 5 3; }
 #spark-legend { margin: 0; display: flex; gap: 12px; }
 .legend-session { color: var(--accent-text); font-weight: 600; }
 .legend-weekly { color: var(--muted); font-weight: 600; }
@@ -229,11 +237,14 @@ button:hover { border-color: var(--accent-text); color: var(--accent-text); }
 button:disabled { opacity: .45; cursor: default; }
 .button-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .import-label {
+	position: relative;
 	font-size: 12px; font-weight: 550; padding: 5px 11px; border-radius: 999px;
 	border: 1px solid var(--line); background: var(--surface); cursor: pointer;
 }
 .import-label:hover { border-color: var(--accent-text); color: var(--accent-text); }
-:focus-visible { outline: 2.5px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+:focus-visible { outline: 2.5px solid var(--focus); outline-offset: 2px; }
+/* The file input is visually hidden, so its label wears the ring. */
+.import-label:focus-within { outline: 2.5px solid var(--focus); outline-offset: 2px; }
 
 /* Settings: one calm column, grouped under quiet subheads. */
 #settings { display: grid; gap: 2px; padding-bottom: 14px; }
@@ -285,7 +296,7 @@ button:disabled { opacity: .45; cursor: default; }
 #thresholds-label:has(input:disabled) { opacity: .65; }
 select, input[type="number"], input[type="text"] {
 	font: inherit; font-size: 13px; color: var(--fg);
-	background: var(--surface); border: 1px solid var(--line);
+	background: var(--surface); border: 1px solid var(--control);
 	border-radius: 8px; padding: 6px 9px; min-width: 0;
 }
 select { width: 100%; }
@@ -293,14 +304,18 @@ select { width: 100%; }
 #settings button { margin-top: 8px; }
 
 @media (prefers-reduced-motion: reduce) {
-	details > summary::after { transition: none; }
-	#refresh.spinning svg { animation: none; }
+	*, *::before, *::after { animation: none !important; transition: none !important; }
+	/* No spin: a filled button still shows the refresh is running. */
+	#refresh.spinning { background: var(--track); color: var(--fg); }
 }
 @media (forced-colors: active) {
 	.fill { forced-color-adjust: none; background: Highlight; }
 	.bar { border: 1px solid CanvasText; }
+	.stack > div, .heatmap > div, #sparkline { forced-color-adjust: none; }
 	button, select, input { border: 1px solid ButtonText; }
 }
 @media (prefers-contrast: more) {
-	:root { --muted: var(--fg); --faint: var(--fg); --line: var(--fg); }
+	:root, :root[data-theme], :root:not([data-theme="light"]) {
+		--muted: var(--fg); --faint: var(--fg); --line: var(--fg); --control: var(--fg);
+	}
 }

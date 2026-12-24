@@ -29,12 +29,12 @@
 				'.pill{font:12px/1.4 system-ui,sans-serif;background:rgba(20,20,19,.92);color:#faf9f5;',
 				'border:1px solid rgba(250,249,245,.14);border-radius:999px;padding:7px 14px;font-variant-numeric:tabular-nums;',
 				'box-shadow:0 8px 28px rgba(0,0,0,.28);cursor:pointer;white-space:nowrap}',
-				'.pill:hover{border-color:rgba(250,249,245,.6)}'
+				'.pill:hover{border-color:rgba(250,249,245,.6)}',
+				'.pill:focus-visible{outline:2.5px solid #faf9f5;outline-offset:2px;box-shadow:0 0 0 6px #141413}'
 			].join('');
 			textEl = document.createElement('button');
 			textEl.type = 'button';
 			textEl.className = 'pill';
-			textEl.title = 'Claude Counter (floating fallback — composer anchor not found; click to retry)';
 			textEl.addEventListener('click', () => { if (onRetry) onRetry(); });
 			shadow.appendChild(style);
 			shadow.appendChild(textEl);
@@ -42,8 +42,9 @@
 		}
 
 		return {
-			show(text) {
+			show(text, title) {
 				ensureHost();
+				if (title) textEl.title = title;
 				if (text) textEl.textContent = text;
 				host.style.display = '';
 				if (onRetry && !retryTimer) {
