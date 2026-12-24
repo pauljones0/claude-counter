@@ -110,14 +110,14 @@
 	}
 
 	/**
-	 * One quiet line when a per-model bucket, not the session or
-	 * weekly window, is what runs out first: "Opus weekly runs out
-	 * first, 12% left." Null otherwise — when a main window binds,
-	 * its own bar already says so and a second line is noise.
-	 * Strictly greater: a bucket tied with a main window is not
-	 * the binding constraint on its own.
+	 * The per-model bucket that runs out before the session/weekly
+	 * windows, or null. Null when a main window binds — its own bar
+	 * already says so. Strictly greater: a bucket tied with a main
+	 * window is not the binding constraint on its own. Returns the
+	 * bucket with a sanitized label and its window word, so the
+	 * popup can give it a bar + reset instead of a text-only line.
 	 */
-	function bindingCallout(usage) {
+	function bindingBucket(usage) {
 		const mains = [windowPct(usage?.five_hour), windowPct(usage?.seven_day)]
 			.filter((p) => p !== null);
 		if (!mains.length) return null;
@@ -133,7 +133,14 @@
 			.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 40) || 'Model';
 		const sessionish = /five|5h|session/i.test(String(best.key || ''))
 			|| (typeof best.window_hours === 'number' && best.window_hours > 0 && best.window_hours <= 6);
-		return `${label} ${sessionish ? 'session' : 'weekly'} runs out first, ${Math.round(100 - best.pct)}% left.`;
+		return { ...best, label, window: sessionish ? 'session' : 'weekly' };
+	}
+
+	/** Text form of bindingBucket, for the copied summary. */
+	function bindingCallout(usage) {
+		const best = bindingBucket(usage);
+		if (!best) return null;
+		return `${best.label} ${best.window} runs out first, ${Math.round(100 - best.pct)}% left.`;
 	}
 
 	/**
@@ -921,6 +928,7 @@
 		SPONSORED,
 		normalizeSettings,
 		bindingUsage,
+		bindingBucket,
 		bindingCallout,
 		severityFor,
 		paceVerdict,

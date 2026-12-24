@@ -123,8 +123,9 @@ h1 { font-size: 11px; font-weight: 650; letter-spacing: .16em; text-transform: u
 	font-variant-numeric: tabular-nums;
 }
 #verdict-text { font-weight: 650; color: var(--fg); }
-/* Binding-constraint line: quiet, only when a model bucket binds. */
-#binding-callout { margin: -8px 0 0; font-size: 13px; font-weight: 550; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* Binding bucket: same quiet bar as the main windows, only when a
+   per-model cap runs out first. Label carries "runs out first". */
+#binding-fill:not(.low) { background: var(--fg); opacity: .72; }
 #verdict.burning #verdict-text { color: var(--accent-text); }
 #verdict.limit #verdict-text { color: var(--status-risk-text); }
 #drain { margin: 0; font-size: 12.5px; }
@@ -237,9 +238,10 @@ button:disabled { opacity: .45; cursor: default; }
 }
 .settings-group:first-child { margin-top: 6px; }
 #settings label {
-	display: flex; gap: 9px; align-items: center; cursor: pointer;
+	display: flex; gap: 9px; align-items: flex-start; cursor: pointer;
 	padding: 5px 0; font-size: 13px;
 }
+#settings label > input[type="checkbox"] { margin-top: 2px; }
 #settings input[type="checkbox"] {
 	appearance: none; flex: none; width: 16px; height: 16px; margin: 0;
 	border: 1.5px solid var(--muted); border-radius: 5px; cursor: pointer;
@@ -250,11 +252,31 @@ button:disabled { opacity: .45; cursor: default; }
 	content: ""; width: 8px; height: 5px; margin-top: -2px;
 	border-left: 2px solid var(--bg); border-bottom: 2px solid var(--bg); transform: rotate(-45deg);
 }
-#settings label.block-label {
+#settings .block-label {
 	display: grid; gap: 6px; padding: 9px 0 4px;
 	font-size: 12px; font-weight: 550; color: var(--muted);
 }
+/* One-line explanation under a setting's name. */
+.setting-note {
+	display: block; font-size: 11.5px; font-weight: 400;
+	color: var(--muted); line-height: 1.35; margin-top: 1px;
+}
+/* Forecast/Advanced: nested collapsed rows inside Settings,
+   quieter than the top-level Details/Settings rows. */
+#settings details.settings-nested { margin-top: 10px; }
+#settings details.settings-nested > summary { padding: 7px 8px; }
+#settings details.settings-nested .summary-title { font-size: 12.5px; }
+#settings details.settings-nested > summary::after { width: 18px; height: 18px; background-size: 11px; }
+/* Numeric inputs carry visible labels (Start hour / End hour / ×). */
 .price-row { display: flex; gap: 6px; }
+#settings label.num-label {
+	display: grid; gap: 4px; flex: 1; padding: 0; cursor: default;
+	font-size: 11px; font-weight: 550; color: var(--muted);
+}
+.num-label input, .num-label select { width: 100%; }
+/* Thresholds do nothing while alerts are off: say so visually. */
+#alert-thresholds:disabled { opacity: .45; cursor: not-allowed; }
+#thresholds-label:has(input:disabled) { opacity: .65; }
 select, input[type="number"], input[type="text"] {
 	font: inherit; font-size: 13px; color: var(--fg);
 	background: var(--surface); border: 1px solid var(--line);

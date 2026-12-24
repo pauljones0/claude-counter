@@ -128,7 +128,7 @@ test('popup renders limits-shape usage (both windows + buckets + peak/working ro
 	assert.equal(doc.byId.get('weekly-fill').style.width, '58.8%');
 	assert.equal(doc.byId.get('session-bar').getAttribute('aria-valuenow'), '27');
 	assert.match(doc.byId.get('session-bar').getAttribute('aria-valuetext'),
-		/^session: 27% left, Resets in 1h 04m/);
+		/^Session: 27% left, Resets in 1h 04m/);
 	for (const id of ['recommendation', 'session-binding', 'weekly-binding',
 		'session-pace', 'weekly-pace', 'binding-note', 'pace-legend',
 		'session-marker', 'weekly-marker', 'session-low', 'weekly-low',
@@ -159,8 +159,12 @@ test('popup renders limits-shape usage (both windows + buckets + peak/working ro
 	// Peak row renders (or is hidden only if model says so); working pace renders.
 	assert.equal(typeof doc.byId.get('peak-info').hidden, 'boolean');
 	assert.equal(doc.byId.get('working-pace').hidden, false);
-	// Bucket (55) does not bind before session (73): no callout line.
-	assert.equal(doc.byId.get('binding-callout').hidden, true);
+	// Bucket (55) does not bind before session (73): no binding bar,
+	// and the hero basis stays the quiet usual-length note.
+	assert.equal(doc.byId.get('binding-block').hidden, true);
+	assert.equal(doc.byId.get('hero-sub').textContent, 'At your usual length.');
+	// Threshold input is disabled while alerts are off (default).
+	assert.equal(doc.byId.get('alert-thresholds').disabled, true);
 	// Sparkline legend names both lines.
 	assert.equal(doc.byId.get('spark-legend').hidden, false);
 	assert.match(doc.byId.get('working-pace').textContent, /counting working hours only/);
@@ -362,14 +366,21 @@ test('low bar turns red under 10% left; used-first still matches bar', () => {
 		history, context: null, profiles: null, draft: null, observations: []
 	};
 	const doc = runPopup({ ...base, settings: {} });
-	// One quiet binding line when a model bucket runs out first
-	// (95 vs session 40 / weekly 50); the bucket row itself still
-	// lives behind Details.
+	// Binding bucket (95 vs session 40 / weekly 50) gets its own
+	// quiet bar + reset in the default view, no callout line, and
+	// is not repeated in the Details bucket list.
 	assert.equal(doc.byId.get('binding-note'), undefined);
-	assert.equal(doc.byId.get('binding-callout').hidden, false);
-	assert.equal(doc.byId.get('binding-callout').textContent,
-		'Opus weekly runs out first, 5% left.');
-	assert.match(doc.byId.get('buckets').textContent, /Opus weekly: 5% left/);
+	assert.equal(doc.byId.get('binding-callout'), undefined);
+	assert.equal(doc.byId.get('binding-block').hidden, false);
+	assert.equal(doc.byId.get('binding-label').textContent,
+		'Opus weekly · runs out first');
+	assert.equal(doc.byId.get('binding-pct').textContent, '5% left');
+	assert.equal(doc.byId.get('binding-fill').style.width, '5%');
+	assert.equal(doc.byId.get('binding-fill').className, 'fill low');
+	assert.doesNotMatch(doc.byId.get('buckets').textContent, /Opus/);
+	// Hero basis/action line when binding.
+	assert.equal(doc.byId.get('hero-sub').textContent,
+		'Switch model or wait for the Opus reset. Estimate from your recent messages.');
 	// 60/50% left: accent, not red. Under 10% left: red.
 	assert.equal(doc.byId.get('session-fill').className, 'fill');
 	const low = runPopup({ ...base, settings: {}, snapshot: { ...base.snapshot,

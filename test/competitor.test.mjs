@@ -57,6 +57,14 @@ test('binding callout only when a model bucket binds first', () => {
 	assert.equal(
 		s.bindingCallout(usage(40, 50, [{ key: 'five_hour_opus', label: 'Opus', pct: 90, window_hours: 5 }])),
 		'Opus session runs out first, 10% left.');
+	// bindingBucket carries pct + reset for the popup bar.
+	const bucket = s.bindingBucket(usage(40, 50,
+		[{ key: 'seven_day_opus', label: 'Opus', pct: 88, resets_at: '2026-12-27T00:00:00Z' }]));
+	assert.equal(bucket.label, 'Opus');
+	assert.equal(bucket.window, 'weekly');
+	assert.equal(bucket.pct, 88);
+	assert.equal(bucket.resets_at, '2026-12-27T00:00:00Z');
+	assert.equal(s.bindingBucket(usage(95, 50, [{ key: 'seven_day_opus', label: 'Opus', pct: 88 }])), null);
 });
 
 /** Run background.js in a vm with a mocked extension API. */
@@ -259,12 +267,43 @@ test('manifests: _execute_action shortcut in chrome + firefox, permissions uncha
 	}
 });
 
-test('popup: grouped settings keep every control; legend + share/backup present', () => {
+test('popup: ~8 common settings visible, Forecast/Advanced nested collapsed', () => {
 	const html = read('src/popup/popup.html');
-	const groups = ['Show', 'Alerts', 'Forecast', 'Advanced']
-		.map((g) => html.indexOf(`settings-group">${g}<`));
-	assert.ok(groups.every((i) => i > 0), 'all four subheads present');
-	assert.deepEqual([...groups].sort((a, b) => a - b), groups, 'subheads in order');
+	const settingsAt = html.indexOf('<section id="settings">');
+	const forecastAt = html.indexOf('<details class="settings-nested" id="forecast-details">');
+	const advancedAt = html.indexOf('<details class="settings-nested" id="advanced-details">');
+	assert.ok(settingsAt > 0 && forecastAt > settingsAt && advancedAt > forecastAt,
+		'Forecast/Advanced are nested details inside Settings, in order');
+	for (const g of ['Show', 'Alerts']) {
+		const at = html.indexOf(`settings-group">${g}<`);
+		assert.ok(at > settingsAt && at < forecastAt, `${g} visible above nested rows`);
+	}
+	// Visible (above Forecast): exactly the 8 common toggles,
+	// sponsored included in Show, not buried in Advanced.
+	const visible = html.slice(settingsAt, forecastAt);
+	const visibleSettings = [...visible.matchAll(/data-setting="([^"]+)"/g)].map((m) => m[1]);
+	assert.deepEqual(visibleSettings, ['showTokens', 'showCacheTimer', 'showUsageBars',
+		'showPace', 'showSponsored', 'alerts', 'resetAlerts', 'queueReminder']);
+	assert.match(visible, /Show a sponsored line at the limit/);
+	assert.match(visible, /No sponsor is running now/);
+	// One-line explanations for cache/pace (visible) and busy/thinking (Forecast).
+	assert.match(visible, /replying while warm usually costs less/);
+	assert.match(visible, /Estimates messages left from your recent usage/);
+	const forecast = html.slice(forecastAt, advancedAt);
+	assert.match(forecast, /heuristic, not an Anthropic-published rule/);
+	assert.match(forecast, /Assumed reply effort for cost estimates/);
+	// Duplicate reset controls say different things.
+	assert.match(visible, /Notify after any limit resets/);
+	assert.match(visible, /Remind me at the next reset to continue/);
+	assert.match(visible, /Never sends a message for you/);
+	// Numeric inputs are visibly labelled; currency is a select.
+	for (const label of ['Start hour', 'End hour', 'Extra cost ×', 'Price', 'Currency']) {
+		assert.ok(forecast.includes(`num-label">${label}`), `${label} label`);
+	}
+	for (const cur of ['USD', 'CAD', 'EUR', 'GBP']) {
+		assert.ok(forecast.includes(`<option value="${cur}">${cur}</option>`), cur);
+	}
+	assert.doesNotMatch(html, /id="plan-currency" type="text"/);
 	// Every checkbox setting from before the regroup, exactly once.
 	const settings = [...html.matchAll(/data-setting="([^"]+)"/g)].map((m) => m[1]);
 	assert.equal(new Set(settings).size, settings.length);
@@ -272,16 +311,21 @@ test('popup: grouped settings keep every control; legend + share/backup present'
 	for (const id of ['badge-mode', 'usage-display', 'theme-mode', 'language', 'alert-thresholds',
 		'effort-level', 'peak-mode', 'peak-start', 'peak-end', 'peak-multiplier',
 		'work-start', 'work-end', 'plan-price', 'plan-currency', 'sponsored-reset',
-		'binding-callout', 'spark-legend', 'copy-summary', 'copy-diagnostics',
+		'binding-block', 'binding-label', 'binding-pct', 'binding-bar',
+		'binding-fill', 'binding-reset', 'spark-legend', 'copy-summary', 'copy-diagnostics',
 		'export-backup', 'import-backup', 'details-status']) {
 		assert.ok(html.includes(`id="${id}"`), `${id} present`);
 	}
+	assert.doesNotMatch(html, /binding-callout/);
 	assert.match(html, /legend-session">— Session</);
 	assert.match(html, /legend-weekly">— Weekly</);
 	assert.match(html, /github\.com\/pauljones0\/claude-counter\/issues\/new/);
 	assert.match(html, /id="alerts-label">Alerts at 80% \/ 95%</);
-	// Default view still collapsed: no open disclosures.
+	// Default view still collapsed: no open disclosures, nested included.
 	assert.doesNotMatch(html, /<details[^>]*\bopen\b/);
+	// Sponsored slot stays disabled in code; default toggle unchanged.
+	assert.equal(s.SPONSORED.enabled, false);
+	assert.equal(s.DEFAULT_SETTINGS.showSponsored, true);
 });
 
 test('welcome: checklist steps are storage-aware, alerts opt-in noted', () => {

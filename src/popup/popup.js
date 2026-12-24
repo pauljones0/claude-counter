@@ -51,7 +51,7 @@
 		return shared.resetLabel ? shared.resetLabel(w) : '';
 	}
 
-	function renderWindow(prefix, w) {
+	function renderWindow(prefix, w, label) {
 		const pct = w && typeof w.utilization === 'number' ? w.utilization : null;
 		// Quiet supporting bar: % left (or % used if flipped) + reset.
 		// No tick, no Low pill, no per-window verdict — the hero and
@@ -74,12 +74,13 @@
 		fill.className = `fill${pct !== null && 100 - pct < 10 ? ' low' : ''}`;
 		const reset = resetText(w);
 		const bar = $(`${prefix}-bar`);
-		bar.setAttribute('aria-label', `${prefix === 'session' ? 'Session' : 'Weekly'}, percent ${leadLeft ? 'left' : 'used'}`);
+		const name = label || (prefix === 'session' ? 'Session' : 'Weekly');
+		bar.setAttribute('aria-label', `${name}, percent ${leadLeft ? 'left' : 'used'}`);
 		if (pct === null) { bar.removeAttribute('aria-valuenow'); bar.removeAttribute('aria-valuetext'); }
 		else {
 			bar.setAttribute('aria-valuenow', String(Math.round(shown)));
 			bar.setAttribute('aria-valuetext',
-				`${prefix}: ${Math.round(shown)}% ${leadLeft ? 'left' : 'used'}${reset ? ', ' + reset : ''}`);
+				`${name}: ${Math.round(shown)}% ${leadLeft ? 'left' : 'used'}${reset ? ', ' + reset : ''}`);
 		}
 		$(`${prefix}-reset`).textContent = reset;
 		$(`${prefix}-meta`).hidden = !reset;
@@ -148,14 +149,28 @@
 			vEl.className = verdict === 'Burning too fast' ? 'burning'
 				: verdict === 'Limit reached' ? 'limit' : '';
 		}
+		// One quiet basis/action line, only when a model cap binds
+		// or things are low; otherwise the usual-length note stands.
+		// Replaces hero-sub rather than adding a line.
+		const binding = shared.bindingBucket ? shared.bindingBucket(usage) : null;
+		const bindingAll = shared.bindingUsage ? shared.bindingUsage(usage) : null;
+		const low = (bindingAll && 100 - bindingAll.pct <= 20)
+			|| verdict === 'Burning too fast' || verdict === 'Limit reached';
+		$('hero-sub').textContent = !range ? 'At your usual length.'
+			: binding ? `Switch model or wait for the ${binding.label} reset. Estimate from your recent messages.`
+			: low ? 'Shorter messages, or wait for the reset. Estimate from your recent messages.'
+			: 'At your usual length.';
 	}
 
 	function renderExtras(usage) {
 		// Buckets / credits / routines / plan — hidden when absent, never 0%.
 		const bucketsEl = $('buckets');
 		const bits = [];
+		// The binding bucket already has its own bar in the default
+		// view; repeating it here would be duplication.
+		const bindingKey = shared.bindingBucket ? shared.bindingBucket(usage)?.key : null;
 		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
-			if (!b || typeof b.pct !== 'number') continue;
+			if (!b || typeof b.pct !== 'number' || b.key === bindingKey) continue;
 			bits.push(`${b.label || b.key || 'Limit'} weekly: ${Math.round(Math.max(0, 100 - b.pct))}% left${b.resets_at ? ` · ${shared.resetLabel(b)}` : ''}`);
 		}
 		if (usage?.credits) {
@@ -315,11 +330,23 @@
 
 		// Settings inputs (non-checkbox)
 		$('alerts-label').textContent = `Alerts at ${settings.alertThresholds.map((t) => `${t}%`).join(' / ')}`;
+		$('alert-thresholds').disabled = !settings.alerts;
 		$('theme-mode').value = settings.theme;
 		$('badge-mode').value = settings.badgeMode;
 		$('language').value = settings.language;
 		if (document.activeElement !== $('plan-price')) $('plan-price').value = settings.planPrice ?? '';
-		if (document.activeElement !== $('plan-currency')) $('plan-currency').value = settings.planCurrency;
+		if (document.activeElement !== $('plan-currency')) {
+			// Select offers USD/CAD/EUR/GBP; keep a stored currency
+			// outside that list selectable instead of dropping it.
+			const sel = $('plan-currency');
+			if (sel.options && ![...sel.options].some((o) => o.value === settings.planCurrency)) {
+				const opt = document.createElement('option');
+				opt.value = settings.planCurrency;
+				opt.textContent = settings.planCurrency;
+				sel.appendChild(opt);
+			}
+			sel.value = settings.planCurrency;
+		}
 		if (document.activeElement !== $('alert-thresholds')) $('alert-thresholds').value = settings.alertThresholds.join(', ');
 		$('usage-display').value = settings.usageDisplay;
 		$('effort-level').value = settings.effortLevel;
@@ -365,11 +392,17 @@
 				delete document.documentElement.dataset.theme;
 			}
 		}
-		// Quiet line only when a per-model bucket binds before the
-		// session/weekly windows; otherwise the bars already say it.
-		const callout = shared.bindingCallout ? shared.bindingCallout(usage) : null;
-		$('binding-callout').hidden = !callout;
-		if (callout) $('binding-callout').textContent = callout;
+		// A per-model bucket that runs out first gets its own quiet
+		// bar + reset, same shape as the main windows. No separate
+		// callout line, and Details skips it (see renderExtras).
+		const binding = shared.bindingBucket ? shared.bindingBucket(usage) : null;
+		$('binding-block').hidden = !binding;
+		if (binding) {
+			const label = `${binding.label} ${binding.window} · runs out first`;
+			$('binding-label').textContent = label;
+			renderWindow('binding',
+				{ utilization: binding.pct, resets_at: binding.resets_at }, label);
+		}
 		locale = shared.resolveLocale ? shared.resolveLocale(globalThis.navigator?.language, settings.language) : locale; applyLocale();
 		const evts = demo?.events || (shared.detectEvents && snapshot?.previousUsage ? shared.detectEvents(snapshot.previousUsage, usage, Date.now(), { currAt: snapshot.updatedAt || null, prevAt: snapshot.previousUsageAt || null }) : []);
 		$('events-section').hidden = !evts.length;

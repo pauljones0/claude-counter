@@ -6,6 +6,26 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (round 2: binding bar, settings, README)
+- A per-model cap that runs out first now gets its own quiet bar +
+  reset in the popup default view (replacing the text callout, and
+  not repeated in Details). When it binds, or usage is low, the hero
+  sub-line gives the action and basis: switch model or wait for the
+  reset; estimate from your recent messages.
+- Settings: about eight common controls visible under Show/Alerts
+  (sponsored toggle moved into Show with a plain label; still no
+  sponsor active and the slot stays disabled in code), Forecast and
+  Advanced as nested collapsed rows. One-line explanations for
+  cache/pace/busy-hours/thinking; the two reset notifications are
+  worded distinctly (after any limit resets vs remind at the next
+  reset to continue); threshold input disabled while alerts are off;
+  numeric inputs visibly labelled (start/end hour, extra cost ×) and
+  plan currency is a USD/CAD/EUR/GBP select.
+- README rewritten top-first: install (Firefox, Chrome coming/manual),
+  screenshot, local-only privacy, how the estimate works and its
+  limits, then features. Unproven economics/accuracy claims removed
+  or qualified as estimates.
+
 ### Added (onboarding, alerts, continuity)
 - Reset alerts now work without threshold alerts (each notification
   kind gates on its own toggle); the Monday summary notification is
