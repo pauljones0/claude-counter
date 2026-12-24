@@ -23,8 +23,15 @@
 		if (document.documentElement) document.documentElement.lang = locale;
 		for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = shared.t(el.dataset.i18n, locale);
 		for (const el of document.querySelectorAll('[data-i18n-aria]')) el.setAttribute('aria-label', shared.t(el.dataset.i18nAria, locale));
+		for (const el of document.querySelectorAll('[data-i18n-title]')) el.title = shared.t(el.dataset.i18nTitle, locale);
+		for (const el of document.querySelectorAll('[data-i18n-placeholder]')) el.placeholder = shared.t(el.dataset.i18nPlaceholder, locale);
 	}
 	const tr = (key, vars) => (shared.tf ? shared.tf(key, locale, vars) : shared.t(key, locale));
+	const pctLeftText = (usedPct) => tr('pctLeft', { n: Math.round(Math.max(0, 100 - usedPct)) });
+	const windowName = (w) => tr(w === 'session' ? 'windowSession' : 'windowWeekly');
+
+	/** Screen-reader announcement; the visible numbers are not live. */
+	function announce(text) { $('live').textContent = text; }
 
 	let settings = shared.normalizeSettings(demo?.settings);
 	let snapshot = demo?.snapshot || null;
@@ -88,12 +95,12 @@
 		const reset = resetText(w);
 		const bar = $(`${prefix}-bar`);
 		const name = label || (prefix === 'session' ? shared.t('sessionShort', locale) : shared.t('weeklyShort', locale));
-		bar.setAttribute('aria-label', `${name}, percent ${leadLeft ? shared.t('left', locale) : shared.t('used', locale)}`);
+		bar.setAttribute('aria-label', `${name}, ${tr(leadLeft ? 'pctLeftChoice' : 'pctUsedChoice')}`);
 		if (pct === null) { bar.removeAttribute('aria-valuenow'); bar.removeAttribute('aria-valuetext'); }
 		else {
 			bar.setAttribute('aria-valuenow', String(Math.round(shown)));
 			bar.setAttribute('aria-valuetext',
-				`${name}: ${Math.round(shown)}% ${leadLeft ? shared.t('left', locale) : shared.t('used', locale)}${reset ? ', ' + reset : ''}`);
+				`${name}: ${tr(leadLeft ? 'pctLeft' : 'pctUsed', { n: Math.round(shown) })}${reset ? ', ' + reset : ''}`);
 		}
 		$(`${prefix}-reset`).textContent = reset;
 		$(`${prefix}-meta`).hidden = !reset;
@@ -121,7 +128,7 @@
 		}
 		const delta = trend.sessionDelta24h;
 		$('history-delta').textContent = delta === null ? ''
-			: `session ${delta >= 0 ? '+' : ''}${delta.toFixed(1)}pt / 24h`;
+			: tr('sessionDelta', { delta: `${delta >= 0 ? '+' : ''}${delta.toFixed(1)}` });
 		$('export-csv').disabled = trend.points === 0;
 		$('export-json').disabled = trend.points === 0;
 		$('clear-history').disabled = trend.points === 0;
@@ -177,7 +184,8 @@
 		const low = (bindingAll && 100 - bindingAll.pct <= 20)
 			|| verdict === 'Burning too fast' || verdict === 'Limit reached';
 		$('hero-sub').textContent = binding
-			? tr('switchModel', { label: binding.label, window: binding.window })
+			? tr('switchModel', { label: binding.label, window: windowName(binding.window) })
+			: !range ? shared.t('usualLength', locale)
 			: low ? shared.t('shorterOrWait', locale)
 			: shared.t('usualLength', locale);
 		$('hero-sub').hidden = !range && !binding;
@@ -201,16 +209,23 @@
 		const bindingKey = shared.bindingBucket ? shared.bindingBucket(usage)?.key : null;
 		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
 			if (!b || typeof b.pct !== 'number' || b.key === bindingKey) continue;
-			bits.push(`${b.label || b.key || 'Limit'} weekly: ${Math.round(Math.max(0, 100 - b.pct))}% left${b.resets_at ? ` · ${shared.resetLabel(b)}` : ''}`);
+			bits.push(`${tr('bucketWeekly', { label: b.label || b.key || tr('limitGeneric'), left: pctLeftText(b.pct) })}${b.resets_at ? ` · ${resetText(b)}` : ''}`);
 		}
 		if (usage?.credits) {
 			const c = usage.credits;
 			const burn = shared.creditsBurn ? shared.creditsBurn(history, c) : null;
-			bits.push(`Credits: ${c.balance !== undefined ? `balance ${shared.formatMoney(c.balance, c.currency)}` : ''}${c.spent !== undefined ? ` spent ${shared.formatMoney(c.spent, c.currency)}${c.limit ? ` / ${shared.formatMoney(c.limit, c.currency)}` : ''}` : ''}${burn?.perDay ? ` · ~${shared.formatMoney(burn.perDay, c.currency)}/day${burn.daysLeft ? `, ~${Math.floor(burn.daysLeft)}d left` : ''}` : ''}${burn?.breachProjected ? ' · projected to breach limit this month' : ''}`);
+			const money = (n) => shared.formatMoney(n, c.currency);
+			bits.push(tr('creditsLine', { details: [
+				c.balance !== undefined ? tr('creditsBalance', { amount: money(c.balance) }) : '',
+				c.spent !== undefined ? tr('creditsSpent', { amount: `${money(c.spent)}${c.limit ? ` / ${money(c.limit)}` : ''}` }) : '',
+				burn?.perDay ? tr('creditsBurn', { amount: money(burn.perDay) }) : '',
+				burn?.perDay && burn.daysLeft ? tr('creditsDaysLeft', { n: Math.floor(burn.daysLeft) }) : '',
+				burn?.breachProjected ? tr('creditsBreach') : ''
+			].filter(Boolean).join(' · ') }));
 		}
-		if (usage?.routines) bits.push(`Routines: ${usage.routines.used ?? '—'}${usage.routines.limit ? ` / ${usage.routines.limit}` : ''} runs`);
-		if (usage?.plan) bits.push(`Plan: ${usage.plan}`);
-		if (usage?.org?.name) bits.push(`Org: ${usage.org.name}`);
+		if (usage?.routines) bits.push(tr('routinesLine', { count: `${usage.routines.used ?? '—'}${usage.routines.limit ? ` / ${usage.routines.limit}` : ''}` }));
+		if (usage?.plan) bits.push(tr('planLine', { plan: usage.plan }));
+		if (usage?.org?.name) bits.push(tr('orgLine', { name: usage.org.name }));
 		bucketsEl.hidden = !bits.length;
 		bucketsEl.replaceChildren(...bits.map((t) => { const d = document.createElement('div'); d.className = 'row'; d.textContent = t; return d; }));
 
@@ -219,9 +234,14 @@
 		const wf = shared.weeklyForecast ? shared.weeklyForecast(history, usage) : null;
 		const fEl = $('forecast');
 		const fBits = [];
-		if (sf?.label) fBits.push(`Session ${sf.label}${sf.willHitLimit ? ' · will hit limit' : ''}`);
+		if (sf?.label) fBits.push(`${tr('forecastSession', { now: Math.round(sf.pct), projected: Math.round(sf.projectedFinishPct) })}${sf.willHitLimit ? ` · ${tr('forecastHitsLimit')}` : ''}`);
 		if (wf && wf.projectedFinishPct !== null && wf.projectedFinishPct !== undefined) {
-			fBits.push(`Weekly → ~${Math.round(wf.projectedFinishPct)}% (${wf.method})${wf.requiredPerDay ? ` · ${wf.requiredPerDay.toFixed(1)}pt/day to use it all` : ''}${wf.resumeAtMs ? ` · pause until ${new Date(wf.resumeAtMs).toLocaleString([], { weekday: 'short', hour: 'numeric' })} to finish under cap` : ''}`);
+			fBits.push(tr('forecastWeekly', {
+				n: Math.round(wf.projectedFinishPct),
+				method: tr(wf.method === 'activity-shaped' ? 'methodActivity' : 'methodStraight')
+			}));
+			if (wf.requiredPerDay) fBits.push(tr('forecastPerDay', { n: wf.requiredPerDay.toFixed(1) }));
+			if (wf.resumeAtMs) fBits.push(tr('forecastPause', { when: new Date(wf.resumeAtMs).toLocaleString(locale, { weekday: 'short', hour: 'numeric' }) }));
 		}
 		fEl.hidden = !fBits.length || !settings.showPace;
 		fEl.textContent = fBits.join(' · ');
@@ -242,20 +262,25 @@
 		ctxEl.hidden = !contextFresh;
 		if (contextFresh) {
 			const colors = { history: 'var(--accent)', tools: 'var(--accent-soft)', files: 'var(--muted)', project: 'var(--fg)' };
+			const partKeys = { history: 'partHistory', tools: 'partTools', files: 'partFiles', project: 'partProject' };
+			const partName = (key) => (partKeys[key] ? tr(partKeys[key]) : key);
 			const stack = $('composition');
+			// Segment titles are mouse-only; the image label says it all.
+			stack.setAttribute('aria-label', `${tr('compositionAria')}: ${context.composition.parts
+				.map((part) => `${partName(part.key)} ${Math.round(part.pctOfUsed)}%`).join(', ')}`);
 			stack.replaceChildren(...context.composition.parts.map((part) => {
 				const d = document.createElement('div');
 				d.style.width = `${part.pctOfWindow}%`;
 				d.style.background = colors[part.key] || 'var(--muted)';
-				d.title = `${part.key}: ${part.tokens.toLocaleString()} (${Math.round(part.pctOfUsed)}% of used)`;
+				d.title = tr('partDetail', { name: partName(part.key), tokens: part.tokens.toLocaleString(locale), pct: Math.round(part.pctOfUsed) });
 				return d;
 			}));
 			const cost = shared.apiEquivalentCost ? shared.apiEquivalentCost({ inputTokens: context.planningTokens || 0, model: context.model }) : null;
 			$('context-detail').textContent = [
-				context.calibrated?.label || '',
-				`${Math.round(context.composition.pct)}% of ${(context.contextLimit || 200000).toLocaleString()} context`,
-				context.turnsToFull ? `~${context.turnsToFull.turnsP90}–${context.turnsToFull.turnsP50} turns to full` : '',
-				context.compaction?.compacted ? 'compaction summary detected' : '',
+				shared.tokensLabel ? shared.tokensLabel(context.calibrated, locale) : '',
+				tr('contextOf', { pct: Math.round(context.composition.pct), limit: (context.contextLimit || 200000).toLocaleString(locale) }),
+				context.turnsToFull ? tr('turnsToFull', { low: context.turnsToFull.turnsP90, high: context.turnsToFull.turnsP50 }) : '',
+				context.compaction?.compacted ? tr('compactionDetected') : '',
 				context.cache?.penaltyUsd >= 0.05 ? context.cache.label : '',
 				cost ? cost.label : ''
 			].filter(Boolean).join(' · ');
@@ -275,11 +300,13 @@
 		$('heatmap-section').hidden = !(wantHeatmap && heatmapHasData);
 		if (hm?.hasData) {
 			const grid = $('heatmap');
+			// 2023-01-01 was a Sunday, matching the grid's day 0.
+			const dayNames = Array.from({ length: 7 }, (_, i) => new Date(2023, 0, 1 + i).toLocaleDateString(locale, { weekday: 'short' }));
 			grid.replaceChildren(...hm.grid.flatMap((row, day) => row.map((v, hour) => {
 				const d = document.createElement('div');
 				d.style.opacity = v ? String(0.15 + 0.85 * (v / hm.max)) : '1';
 				if (v) d.style.background = 'var(--accent)';
-				d.title = `${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][day]} ${hour}:00 — ${v.toFixed(1)}pt`;
+				d.title = `${dayNames[day]} ${hour}:00 — ${v.toFixed(1)}pt`;
 				return d;
 			})));
 		}
@@ -290,7 +317,7 @@
 		preEl.hidden = !pre;
 		if (pre) {
 			const acc = shared.forecastAccuracy ? shared.forecastAccuracy(observations) : null;
-			preEl.textContent = `Draft: ${pre.label}${acc?.samples ? ` · ${acc.label}` : ''}`;
+			preEl.textContent = tr('draftLine', { label: `${pre.label}${acc?.samples ? ` · ${acc.label}` : ''}` });
 		}
 		const split = shared.burnRateSplit ? shared.burnRateSplit(history, { model: context?.model }) : null;
 		const splitEl = $('burn-split');
@@ -312,7 +339,7 @@
 			? shared.workingPace(usage.seven_day, Date.now(), settings) : null;
 		const workEl = $('working-pace');
 		workEl.hidden = !work;
-		if (work) workEl.textContent = `Weekly, counting working hours only: ${work.label}`;
+		if (work) workEl.textContent = tr('workingPaceLine', { label: work.label });
 		const provEl = $('provenance');
 		const provRows = shared.provenanceRows ? shared.provenanceRows(usage, context) : [];
 		provEl.hidden = !provRows.length;
@@ -320,8 +347,8 @@
 		// Enterprise / API spend when a payload carried it
 		if (usage?.enterprise || usage?.apiSpend) {
 			const bits2 = [];
-			if (usage.enterprise) bits2.push(`Enterprise: ${shared.formatMoney(usage.enterprise.spent, usage.enterprise.currency)}${usage.enterprise.limit ? ` / ${shared.formatMoney(usage.enterprise.limit, usage.enterprise.currency)}` : ''}`);
-			if (usage.apiSpend) bits2.push(`API spend: ${shared.formatMoney(usage.apiSpend.spent, usage.apiSpend.currency)}${usage.apiSpend.keys?.length ? ` · top keys: ${usage.apiSpend.keys.slice(0, 3).map((k) => k.name).join(', ')}` : ''}`);
+			if (usage.enterprise) bits2.push(tr('enterpriseLine', { amount: `${shared.formatMoney(usage.enterprise.spent, usage.enterprise.currency)}${usage.enterprise.limit ? ` / ${shared.formatMoney(usage.enterprise.limit, usage.enterprise.currency)}` : ''}` }));
+			if (usage.apiSpend) bits2.push(`${tr('apiSpendLine', { amount: shared.formatMoney(usage.apiSpend.spent, usage.apiSpend.currency) })}${usage.apiSpend.keys?.length ? ` · ${tr('topKeys', { names: usage.apiSpend.keys.slice(0, 3).map((k) => k.name).join(', ') })}` : ''}`);
 			const extra = document.createElement('div');
 			extra.className = 'row';
 			extra.textContent = bits2.join(' · ');
@@ -336,7 +363,11 @@
 			$('profiles').replaceChildren(...profileRows.map((r) => {
 				const d = document.createElement('div');
 				d.className = 'row';
-				d.textContent = `${r.label}${r.plan ? ` (${r.plan})` : ''}: ${r.sessionPct === null ? 'no 5h limit' : `session ${Math.round(100 - r.sessionPct)}% left`} · weekly ${r.weeklyPct === null ? '—' : `${Math.round(100 - r.weeklyPct)}% left`} · updated ${r.updatedAt ? shared.formatAge(r.updatedAt) : 'never'}`;
+				d.textContent = `${r.label}${r.plan ? ` (${r.plan})` : ''}: ${[
+					r.sessionPct === null ? tr('profileNoSession') : `${tr('sessionShort')} ${pctLeftText(r.sessionPct)}`,
+					`${tr('weeklyShort')} ${r.weeklyPct === null ? '—' : pctLeftText(r.weeklyPct)}`,
+					tr('updated', { age: shared.formatAge(r.updatedAt, Date.now(), locale) })
+				].join(' · ')}`;
 				return d;
 			}));
 		}
@@ -357,7 +388,7 @@
 		const cmp = shared.periodComparison ? shared.periodComparison(history) : null;
 			$('period-compare').textContent = cmp ? cmp.windows
 				.filter((w) => w.current > 0 || w.hasPrevious)
-				.map((w) => `${w.days}d: ${w.current.toFixed(1)}pt${w.hasPrevious ? ` (${w.changePct >= 0 ? '+' : ''}${w.changePct.toFixed(0)}% vs prior)` : ''}`)
+				.map((w) => `${w.days}d: ${w.current.toFixed(1)}pt${w.hasPrevious ? ` ${tr('periodChange', { pct: `${w.changePct >= 0 ? '+' : ''}${w.changePct.toFixed(0)}` })}` : ''}`)
 				.join(' · ') : '';
 		}
 
@@ -443,11 +474,16 @@
 		renderClear();
 	}
 
+	let lastAlertLevel = null;
 	function render() {
 		const usage = snapshot?.usage || null;
-		// Locale first: every label below uses it.
-		if (shared.resolveLocale) locale = shared.resolveLocale(globalThis.navigator?.language, settings.language);
+		// Locale first: everything below renders text with it.
+		locale = shared.resolveLocale ? shared.resolveLocale(globalThis.navigator?.language, settings.language) : locale;
 		applyLocale();
+		// The legend dash is typography, not part of the string.
+		for (const [line, key] of [['session', 'sessionShort'], ['weekly', 'weeklyShort']]) {
+			for (const el of document.querySelectorAll(`.legend-${line}`)) el.textContent = `${line === 'weekly' ? '--' : '—'} ${tr(key)}`;
+		}
 		// Theme: auto follows the system (no attribute), light/dark pin it.
 		if (document.documentElement) {
 			if (settings.theme === 'light' || settings.theme === 'dark') {
@@ -475,13 +511,12 @@
 		}
 		$('binding-block').hidden = !binding;
 		if (binding) {
-			const label = `${binding.label} ${binding.window} · ${shared.t('runsOutFirst', locale)}`;
+			const label = `${binding.label} ${windowName(binding.window)} · ${shared.t('runsOutFirst', locale)}`;
 			$('binding-label').textContent = label;
 			renderWindow('binding',
 				{ utilization: binding.pct, resets_at: binding.resets_at }, label,
 				tightest?.prefix === 'binding');
 		}
-		locale = shared.resolveLocale ? shared.resolveLocale(globalThis.navigator?.language, settings.language) : locale; applyLocale();
 		renderClear();
 		const evts = demo?.events || (shared.detectEvents && snapshot?.previousUsage ? shared.detectEvents(snapshot.previousUsage, usage, Date.now(), { currAt: snapshot.updatedAt || null, prevAt: snapshot.previousUsageAt || null }) : []);
 		$('events-section').hidden = !evts.length;
@@ -494,6 +529,15 @@
 		renderWindow('session', usage?.five_hour, null, tightest?.prefix === 'session');
 		renderWindow('weekly', usage?.seven_day, null, tightest?.prefix === 'weekly');
 		renderFreshness();
+		// Announce only when the tightest limit gets worse (low, then
+		// reached) while the popup is open, never on every re-render.
+		const alertLevel = !tightest ? 0 : tightest.pct >= 100 ? 2 : 100 - tightest.pct < 10 ? 1 : 0;
+		if (lastAlertLevel !== null && alertLevel > lastAlertLevel) {
+			const name = tightest.prefix === 'binding' ? `${binding.label} ${windowName(binding.window)}`
+				: tr(tightest.prefix === 'session' ? 'sessionShort' : 'weeklyShort');
+			announce(`${name}: ${alertLevel === 2 ? tr('limitReached') : pctLeftText(tightest.pct)}`);
+		}
+		lastAlertLevel = alertLevel;
 		$('empty').hidden = !!usage || snapshot?.state === 'no-limits';
 		$('open-claude').hidden = $('empty').hidden;
 		const noLimits = $('no-limits');
@@ -563,7 +607,9 @@
 			ccHistoryClearedAt: Date.now()
 		}, { replace: true });
 		render();
-		setStatus('history-status', shared.t('historyCleared', locale));
+		setStatus('history-status', tr('historyCleared'));
+		announce(tr('historyCleared'));
+		$('history-title').focus?.();
 	});
 	const NOTIFY_KEYS = ['alerts', 'queueReminder', 'resetAlerts', 'weeklyDigest'];
 	/** Ask for the optional notifications permission. Never throws:
@@ -630,18 +676,21 @@
 		refreshTimer = null;
 		const btn = $('refresh');
 		btn.classList.remove('spinning');
-		btn.disabled = false;
-		if (hint) setFreshness(hint, { stale: true, link: true });
+		btn.setAttribute('aria-disabled', 'false');
+		if (hint) { setFreshness(hint, { stale: true, link: true }); announce(hint); }
 	}
 	$('refresh').addEventListener('click', async () => {
 		const btn = $('refresh');
-		if (btn.disabled) return;
-		btn.disabled = true;
+		// aria-disabled, not disabled: disabling would drop focus.
+		if (refreshTimer) return;
+		btn.setAttribute('aria-disabled', 'true');
 		btn.classList.add('spinning');
 		setFreshness(shared.t('refreshing', locale));
+		announce(shared.t('refreshing', locale));
 		if (demo) { refreshTimer = setTimeout(() => { stopRefreshing(); renderFreshness(); }, 600); return; }
-		await ext.storage.local.set({ ccRefreshRequest: Date.now() });
+		// Timer first: it is also the re-entry guard across the await.
 		refreshTimer = setTimeout(() => stopRefreshing(shared.t('openClaudeRefresh', locale)), 5000);
+		await ext.storage.local.set({ ccRefreshRequest: Date.now() });
 	});
 
 	$('import-history').addEventListener('change', async (e) => {
@@ -744,7 +793,7 @@
 	});
 
 	// Copy summary / redacted diagnostics / one-file backup.
-	const detailsStatus = (text) => setStatus('details-status', text);
+	const detailsStatus = (text) => { setStatus('details-status', text); announce(text); };
 	async function copyText(text, doneLabel) {
 		try {
 			await globalThis.navigator.clipboard.writeText(text);
@@ -759,23 +808,23 @@
 				ta.select();
 				const ok = document.execCommand('copy');
 				ta.remove();
-				detailsStatus(ok ? doneLabel : 'Copy failed — select and copy manually.');
-			} catch { detailsStatus('Copy failed — select and copy manually.'); }
+				detailsStatus(ok ? doneLabel : tr('copyFailed'));
+			} catch { detailsStatus(tr('copyFailed')); }
 		}
 	}
 	$('copy-summary').addEventListener('click', () => {
-		if (shared.summaryText) copyText(shared.summaryText({ snapshot, settings }), 'Summary copied.');
+		if (shared.summaryText) copyText(shared.summaryText({ snapshot, settings }), tr('summaryCopied'));
 	});
 	$('copy-diagnostics').addEventListener('click', () => {
 		if (!shared.diagnosticsText) return;
 		const version = demo ? 'demo' : ext.runtime.getManifest().version;
-		copyText(shared.diagnosticsText({ version, snapshot, settings, history, profiles }), 'Diagnostics copied (redacted).');
+		copyText(shared.diagnosticsText({ version, snapshot, settings, history, profiles }), tr('diagnosticsCopied'));
 	});
 	$('export-backup').addEventListener('click', () => {
 		if (!shared.buildBackup) return;
 		const backup = shared.buildBackup({ settings, history, profiles });
 		download('claude-counter-backup.json', JSON.stringify(backup, null, 2) + '\n', 'application/json');
-		detailsStatus('Backup exported (settings, history, accounts).');
+		detailsStatus(tr('backupExported'));
 	});
 	$('import-backup').addEventListener('change', async (e) => {
 		const file = e.target.files?.[0];
@@ -838,7 +887,7 @@
 		if (area !== 'local') return;
 		if (!['ccSnapshot', 'ccSettings', 'ccHistory', 'ccContext', 'ccProfiles', 'ccDraft', 'ccForecastLog']
 			.some((k) => changes[k])) return;
-		if (changes.ccSnapshot) { snapshot = changes.ccSnapshot.newValue || null; if (refreshTimer) stopRefreshing(); }
+		if (changes.ccSnapshot) { snapshot = changes.ccSnapshot.newValue || null; if (refreshTimer) { stopRefreshing(); announce(tr('updated', { age: shared.formatAge(snapshot?.updatedAt, Date.now(), locale) })); } }
 		if (changes.ccSettings) settings = shared.normalizeSettings(changes.ccSettings.newValue);
 		if (changes.ccHistory) history = shared.normalizeHistory(changes.ccHistory.newValue);
 		if (changes.ccContext) context = changes.ccContext.newValue || null;

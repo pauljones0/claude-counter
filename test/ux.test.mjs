@@ -184,7 +184,7 @@ test('import pickers stay keyboard reachable', () => {
 	const inputs = read('src/popup/popup.html').match(/<input[^>]*type="file"[^>]*>/g);
 	assert.equal(inputs.length, 2);
 	for (const tag of inputs) {
-		assert.match(tag, /visually-hidden/);
+		assert.match(tag, /(?:visually-hidden|sr-only)/);
 		assert.doesNotMatch(tag, /\shidden/);
 	}
 	assert.match(read('src/popup/popup.css'), /\.import-label:focus-within/);
@@ -205,7 +205,7 @@ test('welcome: ticks live, counts no-limits plans, shows the real shortcut', asy
 		navigator: { language: 'en-US' },
 		document: {
 			documentElement: {}, querySelectorAll: () => [], getElementById: () => line,
-			querySelector: (sel) => steps[sel.match(/"(\w+)"/)[1]]
+			querySelector: (sel) => { const m = sel.match(/"(\w+)"/); return m ? steps[m[1]] : null; }
 		},
 		chrome: {
 			commands: { getAll: async () => [{ name: '_execute_action', shortcut: 'Ctrl+Shift+9' }] },

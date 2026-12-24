@@ -30,10 +30,10 @@
 				'border:1px solid #ddd6c4;border-radius:999px;padding:7px 14px;font-variant-numeric:tabular-nums;',
 				'box-shadow:0 6px 20px rgba(0,0,0,.14);cursor:pointer;white-space:nowrap}',
 				'.pill:hover{border-color:#a34a2c}',
-				'.pill:focus-visible{outline:2px solid #a34a2c;outline-offset:2px}',
+				'.pill:focus-visible{outline:2.5px solid #a34a2c;outline-offset:2px}',
 				':host([data-theme="dark"]) .pill{background:#262521;color:#f3f0e8;border-color:#5a564a;box-shadow:0 6px 20px rgba(0,0,0,.4)}',
 				':host([data-theme="dark"]) .pill:hover{border-color:#e08a6d}',
-				':host([data-theme="dark"]) .pill:focus-visible{outline-color:#e08a6d}'
+				':host([data-theme="dark"]) .pill:focus-visible{outline-color:#faf9f5;box-shadow:0 0 0 5px #141413}'
 			].join('');
 			textEl = document.createElement('button');
 			textEl.type = 'button';
@@ -47,7 +47,7 @@
 		return {
 			show(text, title = 'Claude Counter') {
 				ensureHost();
-				textEl.title = title;
+				if (title) textEl.title = title;
 				if (text) textEl.textContent = text;
 				host.style.display = '';
 				if (onRetry && !retryTimer) {

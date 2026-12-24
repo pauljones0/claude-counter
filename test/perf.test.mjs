@@ -201,7 +201,7 @@ function uiHarness() {
 	const document = { documentElement: root, body: new El(), createElement: () => new El(),
 		createTextNode: (t) => { const e = new El(); e._text = t; return e; },
 		querySelector: () => null, contains: () => true };
-	const CC = load(makeContext({ document }), 'constants.js', 'ui.js');
+	const CC = load(makeContext({ document }), '../shared/core.js', '../shared/usage.js', '../shared/i18n.js', 'constants.js', 'ui.js');
 	const watched = [];
 	CC.domWatch = { observe: (target) => {
 		const w = { target, live: true }; watched.push(w); return () => { w.live = false; };

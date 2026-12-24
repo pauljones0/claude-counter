@@ -7,6 +7,32 @@
 	const ext = globalThis.browser || globalThis.chrome;
 	let shortcut = '';
 
+	const applyExample = (locale) => {
+		const all = (sel) => [...document.querySelectorAll(sel)];
+		const set = (sel, ...texts) => all(sel).forEach((el, i) => { el.textContent = texts[i] ?? texts[0]; });
+		const t = (key) => shared.t(key, locale);
+		const clock = (h, m) => new Date(2023, 0, 1, h, m)
+			.toLocaleTimeString(locale === 'en' ? 'en-US' : locale, { hour: 'numeric', minute: '2-digit' })
+			.replace(/\u202f/g, ' ');
+		const day = new Date(2023, 0, 1).toLocaleDateString(locale, { weekday: 'short' });
+		const resets = [
+			shared.tf('resetsIn', locale, { duration: '1h 04m', clock: clock(2, 33) }),
+			shared.tf('resetsDay', locale, { day, days: 3, clock: clock(3, 29) })
+		];
+		set('.mock-count', `${t('about')} 5`);
+		set('.mock-messages-label', t('messagesLeftSession'));
+		set('.mock-sub', t('usualLength'));
+		set('.mock-label', t('session'), t('weekly'));
+		set('.mock-unit', t('left'));
+		set('.mock-meta', ...resets);
+		set('.mock-disclosure strong', t('details'), t('settings'));
+		const pct = (n) => shared.tf('pctLeft', locale, { n });
+		document.querySelector('.preview')?.setAttribute('aria-label',
+			`${t('welcomeExample')}: ${t('about')} 5 ${t('messagesLeftSession')} ${t('usualLength')} `
+			+ `${t('session')}: ${pct(27)}, ${resets[0]}. ${t('weekly')}: ${pct(59)}, ${resets[1]}.`);
+		set('.step-done', t('stepDone'));
+	};
+
 	function applyLanguage(language) {
 		const locale = shared?.resolveLocale
 			? shared.resolveLocale(navigator.language, language) : (navigator.language || 'en').slice(0, 2);
@@ -15,6 +41,11 @@
 		for (const el of document.querySelectorAll('[data-i18n]')) {
 			el.textContent = shared.t(el.dataset.i18n, locale);
 		}
+		for (const el of document.querySelectorAll('[data-i18n-aria]')) {
+			el.setAttribute('aria-label', shared.t(el.dataset.i18nAria, locale));
+		}
+		document.title = `Claude Counter — ${shared.t('guide', locale)}`;
+		applyExample(locale);
 		const line = document.getElementById('shortcut');
 		line.hidden = !shortcut;
 		line.textContent = shortcut ? shared.tf('welcomeShortcut', locale, { keys: shortcut }) : '';
@@ -27,6 +58,18 @@
 		li.classList.toggle('done', done);
 		badge.dataset.n ||= badge.textContent;
 		badge.textContent = done ? '✓' : badge.dataset.n;
+		if (done) {
+			badge.setAttribute('aria-hidden', 'true');
+			if (!li.querySelector('.step-done')) {
+				const span = document.createElement('span');
+				span.className = 'sr-only step-done';
+				span.textContent = shared?.t ? shared.t('stepDone', document.documentElement.lang) : 'Done';
+				li.appendChild(span);
+			}
+		} else {
+			badge.removeAttribute('aria-hidden');
+			li.querySelector('.step-done')?.remove();
+		}
 	}
 
 	async function refresh() {
@@ -37,7 +80,6 @@
 		setStep('open', !!stored?.ccSnapshot?.usage || stored?.ccSnapshot?.state === 'no-limits');
 		setStep('alerts', !!(s.alerts || s.resetAlerts || s.queueReminder || s.weeklyDigest));
 	}
-
 	// Pin state is only observable where action.getUserSettings
 	// exists (Chrome); elsewhere the step simply stays unticked.
 	async function refreshPin() {

@@ -538,3 +538,38 @@ test('visual craft: in-page bars keep a width, chart colours match legends, them
 		assert.equal(welcomeLight[k], light[k], `welcome --${k} drifted from popup`);
 	}
 });
+
+test('popup: details localize, refresh keeps focus, live region stays quiet', async () => {
+	const demo = {
+		snapshot: {
+			usage: {
+				five_hour: { utilization: 73, resets_at: new Date(now + 3600000).toISOString(), window_hours: 5 },
+				seven_day: { utilization: 41, resets_at: new Date(now + 3 * 86400000).toISOString(), window_hours: 168 },
+				buckets: [{ key: 'seven_day_opus', label: 'Opus', pct: 90 }, { key: 'seven_day_sonnet', label: 'Sonnet', pct: 20 }],
+				credits: { balance: 5, spent: 2, limit: 10, currency: 'USD' }, routines: { used: 1, limit: 5 },
+				enterprise: { spent: 1, limit: 2, currency: 'USD' }, apiSpend: { spent: 1, currency: 'USD', keys: [{ name: 'k1' }] }
+			},
+			state: 'ok', updatedAt: now, fetchedAt: now, source: 'usage', orgId: 'org-a'
+		},
+		settings: { language: 'ja' }, history,
+		context: { updatedAt: now, planningTokens: 1000, composition: { pct: 25, parts: [{ key: 'history', tokens: 10, pctOfUsed: 100, pctOfWindow: 25 }] } },
+		profiles: null, draft: null, observations: []
+	};
+	const doc = runPopup(demo);
+	const get = (id) => doc.byId.get(id);
+	for (const id of ['binding-label', 'hero-sub', 'buckets', 'forecast', 'history-delta', 'freshness', 'session-reset', 'alerts-label']) {
+		const text = get(id).textContent;
+		assert.ok(text, `${id} rendered`);
+		assert.deepEqual(text.replace(/Opus|Sonnet|Enterprise|API|USD/g, '').match(/[A-Za-z]{3,}/g), null, `${id}: ${text}`);
+	}
+	assert.match(get('composition').getAttribute('aria-label'), /履歴 100%/);
+	assert.equal(get('session-bar').getAttribute('aria-label'), 'セッション, 残り%');
+	assert.equal(get('live').textContent, ''); // nothing spoken on open
+	const refresh = get('refresh');
+	refresh.listeners.click[0]();
+	assert.equal(refresh.disabled, false);
+	assert.equal(refresh.getAttribute('aria-disabled'), 'true');
+	assert.equal(get('live').textContent, '更新中…');
+	await new Promise((r) => setTimeout(r, 700));
+	assert.equal(refresh.getAttribute('aria-disabled'), 'false');
+});

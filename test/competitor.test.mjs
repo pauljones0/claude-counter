@@ -489,7 +489,7 @@ test('in-page: draft preview is quiet, small drafts silent, misfit warns', () =>
 	assert.equal(ui.preSendSpan.title, 'FULL');
 	assert.ok(!hidden() && !risk());
 	ui.setPreSend(draft(50, false));
-	assert.equal(ui.preSendSpan.textContent, 'FULL');
+	assert.match(ui.preSendSpan.textContent, /may not fit your session limit/);
 	assert.ok(!hidden() && risk());
 	ui.applySettings({ showPreSendForecast: false });
 	assert.ok(hidden());
