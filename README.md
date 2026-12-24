@@ -25,8 +25,16 @@ Independent tool, not affiliated with Anthropic.
 
 ## Install
 
+> **Published versions are older than this page.** This README describes the
+> current source. As of 2026-12-24 the latest GitHub release is 0.4.3 and
+> Firefox Add-ons has 0.4.2. Those have only the token count, cache timer,
+> and usage bars on claude.ai: no popup, badge, alerts, history, or
+> settings. For everything described here,
+> [build from source](#building-from-source).
+
 **Firefox:** install from
 [Firefox Add-ons](https://addons.mozilla.org/en-CA/firefox/addon/claude-counter/).
+Needs Firefox 142 or newer.
 
 **Chrome / Edge / Chromium:** install from a store listing when one is
 published. Until then, install manually. Edge uses the same Chrome
@@ -58,8 +66,12 @@ pick the file. It is removed when Firefox restarts.
   and can include model names, chat and account IDs, and project names.
   Clear it in Details, or turn it off in Settings → Advanced.
 - Notifications are an optional permission, requested only if you turn
-  on an alert toggle.
-- The code is open source and unminified. See [PRIVACY.md](./PRIVACY.md).
+  on an alert or import a backup that has alerts on.
+- The code is open source. Our own code ships unminified; the one minified
+  file is the third-party tokenizer
+  ([source and checksum](./THIRD_PARTY_NOTICES.md)).
+
+Full policy: [PRIVACY.md](./PRIVACY.md).
 
 ## How the estimate works, and its limits
 
@@ -75,7 +87,11 @@ pick the file. It is removed when Firefox restarts.
   can use less. With little local history, the estimate is wider or
   absent rather than guessed.
 - **Token count** is approximate. It uses a general-purpose tokenizer,
-  not Anthropic's, and is labelled with ≈ where it is scaled.
+  not Anthropic's, scaled up and shown as a range such as
+  "≈12,000–15,000 tokens". If Claude's response includes its own count,
+  that is used instead, without the ≈. Draft sizes are marked with ~.
+  Until the tokenizer has loaded, or if it cannot load, counts assume
+  about 3.5 characters per token and are rougher.
 - **Cache timer** counts down how long the conversation is expected to
   stay cached. Replying while it is warm usually costs less than
   returning after it expires, but the exact accounting is Anthropic's
@@ -105,13 +121,12 @@ pick the file. It is removed when Firefox restarts.
 - **Details:** usage history trend (local only, capped at 90 days),
   forecasts, breakdowns, and copy/export tools, including redacted
   diagnostics for bug reports and a one-file settings/history backup.
-- **Settings:** eight common controls up front (what to show, and
-  alerts), with Forecast and Advanced collapsed below. Popup theme
-  (auto/light/dark) and language are in Advanced.
+- **Settings:** what to show, popup theme (auto/light/dark), language,
+  and alerts up front, with Forecast and Advanced collapsed below.
 - **Languages:** English, German, French, Spanish, Portuguese, and
   Japanese. Some longer estimate sentences in Details are still English
   only.
-- **No ads or sponsored content:** Claude Counter shows no ads or sponsored content.
+- **No ads or sponsored content.**
 - **Companions:** `companion/` has a local MCP server and a statusline
   command that read a snapshot you export from the popup. The
   statusline also works live in Claude Code, with no export. See
@@ -164,13 +179,17 @@ npm run lint      # eslint
 ./build.sh chrome # or: ./build.sh firefox
 ```
 
+To run it, unzip the Chrome package from `dist/` and load it as in
+[Install](#install). In Firefox, load the repo's `manifest.json` as a
+temporary add-on.
+
 ## Permissions
 
 | Permission | Why |
 |---|---|
 | `storage` | Your settings, last usage snapshot, and local history, for the popup/badge |
 | Content script on `https://claude.ai/*` | Draw the counter and bars; read usage data, the open chat, and your draft to count tokens |
-| `notifications` (optional) | Only requested if you turn on a notification toggle in the popup |
+| `notifications` (optional) | Limit and reset alerts. Only requested if you turn on an alert, or import a backup that has alerts on |
 
 The userscript in [`userscript/`](./userscript/claude-counter.user.js)
 is a frozen legacy fork kept for reference; it does not receive fixes.

@@ -8,13 +8,15 @@ state cannot be reached honestly, skip the shot.
 
 ## What this fixes
 
-| Problem today | Fixed by |
+The old store images were deleted. These are the faults not to repeat:
+
+| Fault in the old images | Fixed by |
 |---|---|
-| Store shots 1 and 4 show the same popup (3 and 5 also repeat) | Five different views, below |
-| Shot 4 says "Settings stay local" with Settings closed | Shot 4: Settings open |
-| The in-page image is a mock (store shot 2; formerly README too) | Shot 1: real claude.ai |
-| Reset clocks differ between in-page and popup images | Shots 1, 2, and 5: one session, clocks compared |
-| Promo tiles show only icon and name | Part C: tiles built from shots 1 and 2 |
+| Store shots 1 and 4 showed the same popup (3 and 5 also repeated) | Five different views, below |
+| Shot 4 said "Settings stay local" with Settings closed | Shot 4: Settings open |
+| The in-page image was a mock (store shot 2; formerly README too) | Shot 1: real claude.ai |
+| Reset clocks differed between in-page and popup images | Shots 1, 2, and 5: one session, clocks compared |
+| Promo tiles showed only icon and name | Part C: tiles built from shots 1 and 2 |
 
 ## Setup
 
@@ -32,13 +34,56 @@ state cannot be reached honestly, skip the shot.
 4. Start a scratch chat with harmless text, such as "Explain how tides
    work". Do not put it in a project.
 5. Leave the extension settings at their defaults unless a shot says
-   otherwise. Do not touch the sponsored slot; it stays disabled.
+   otherwise.
 
-**Capture method.** Size the whole browser window to 1280x800 and use the
-operating system's window capture. The popup closes when it loses focus,
-so use a timed capture (about 5 seconds) and open the popup during the
-countdown. DevTools page capture cannot include the popup. On a HiDPI
-screen the file will be 2560x1600: scale it down to 1280x800 exactly.
+### Capture method
+
+Capture the **whole screen on a timer, then crop to the browser window**.
+Do not use window capture: it can leave out the popup, which is a separate
+window, and on macOS it adds a shadow and transparent edges. DevTools page
+capture cannot include the popup either.
+
+1. Use a HiDPI (2x) screen if you have one. Set the desktop background to a
+   plain light colour, since it can show at rounded window corners.
+2. Size the browser window, toolbar included, to 1280x800 points. That is
+   2560x1600 pixels at 2x.
+3. Start a 5-second timed full-screen capture, then open the popup before
+   it fires. The popup closes if you click anywhere else.
+
+   | System | Timed full-screen capture |
+   |---|---|
+   | macOS | `screencapture -T 5 full.png` in Terminal |
+   | Windows 11 | Snipping Tool: delay 5 seconds, mode Full screen |
+   | Linux (GNOME) | `gnome-screenshot -d 5 -f full.png` |
+   | Linux (KDE) | Spectacle: Full Screen, delay 5 seconds |
+
+4. Crop to the window (ImageMagick; `X` and `Y` are its top-left corner in
+   pixels). **Keep this file.** The promo tiles are cut from it, and tiles
+   cut from a 1280x800 copy look soft.
+
+   ```bash
+   mkdir -p dist/captures
+   magick full.png -crop 2560x1600+X+Y +repage dist/captures/shot-1@2x.png
+   ```
+
+   On a 1x screen, crop 1280x800 instead and skip the resize below.
+5. Make the store copy: exactly 1280x800, no transparency.
+
+   ```bash
+   mkdir -p store/chrome/assets
+   magick dist/captures/shot-1@2x.png -resize 1280x800 -alpha off \
+     PNG24:store/chrome/assets/screenshot-1-1280x800.png
+   ```
+
+`dist/` is git-ignored, so back up the 2x files somewhere else too.
+
+### Captions
+
+Captions below are never drawn onto a screenshot. Paste them into AMO's
+caption field, and use them as alt text wherever the image is embedded.
+The Chrome and Edge forms have no caption field; leave them out there.
+
+### Privacy
 
 **Hide before saving.** Chat titles in the sidebar (collapse it), your
 name, email, and avatar, project names, and other tabs. Crop or collapse
@@ -46,7 +91,8 @@ to hide things. If something private still shows, retake the shot.
 
 ## Part A: store screenshots
 
-Save as 1280x800 PNG, no transparency, in `store/chrome/assets/`.
+Save as 1280x800 PNG, no transparency, in `store/chrome/assets/`, and keep
+each 2x original.
 
 ### Shot 1: usage bars on claude.ai (light)
 
@@ -85,9 +131,8 @@ Save as 1280x800 PNG, no transparency, in `store/chrome/assets/`.
 - **File:** `screenshot-4-1280x800.png`
 - **State:** Settings open, Details closed, scrolled so the Settings
   heading is near the top. Alerts off (the default).
-- **Must show:** the Settings heading with its Show and Alerts groups.
-  Theme, language, and badge controls are one level down in Advanced; leave
-  that closed.
+- **Must show:** the Show group, with Theme and Language, and as much of the
+  Alerts group as fits. Leave Forecast and Advanced closed.
 - **Reject if:** Settings is closed, or the view could pass for shot 2.
 - **Caption:** Choose what to show. Settings stay in your browser.
 
@@ -95,7 +140,8 @@ Save as 1280x800 PNG, no transparency, in `store/chrome/assets/`.
 
 - **File:** `screenshot-5-1280x800.png`
 - **State:** straight after shot 2: claude.ai set to dark, popup theme set
-  to Dark (Settings → Advanced → Theme; it does not follow claude.ai).
+  to Dark (Settings → Show → Theme; it does not follow claude.ai). Close
+  Settings again.
   Popup open over the chat without covering the bars.
 - **Must show:** the in-page bars and the popup in one frame, both dark.
 - **Reject if:** the two disagree on a percentage or reset time.
@@ -112,7 +158,8 @@ Save as 1280x800 PNG, no transparency, in `store/chrome/assets/`.
 
 ## Part C: promo tiles
 
-Build these only from pixels in accepted shots 1 and 2. Layout, cropping,
+Build these only from the 2x originals of accepted shots 1 and 2, and never
+scale a crop above its captured size. Layout, cropping,
 and even scaling are fine; retyped numbers and redrawn bars are not. No
 Anthropic logo and no "official" wording.
 
@@ -148,4 +195,6 @@ through your limit to force one.
 - [ ] No private names, emails, IDs, or chat titles at full zoom
 - [ ] No sponsored line anywhere
 - [ ] `file store/chrome/assets/*.png` reports the size in each file name
-- [ ] The "not ready" table in `store/chrome/LISTING.md` is removed
+- [ ] `magick identify -format '%f %A\n' store/chrome/assets/*.png` reports
+      no alpha channel (`Undefined` or `False`)
+- [ ] The Images section in `store/chrome/LISTING.md` says the set is ready

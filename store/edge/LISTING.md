@@ -12,7 +12,8 @@ same file). Everything not listed here matches
 - Logo: 1:1, at least 128x128, 300x300 recommended. `icons/icon256.png`
   qualifies; `icons/icon.svg` can be exported at 300x300.
 - Screenshots: up to 6, 1280x800 or 640x480. Tiles: 440x280 and 1400x560.
-  The Chrome assets fit.
+  The Chrome set fits, once captured
+  ([shot list](../../docs/SCREENSHOT_SHOTLIST.md)).
 - Certification notes: use the Chrome "Reviewer notes".
 
 ## Search terms

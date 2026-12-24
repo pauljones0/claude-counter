@@ -69,9 +69,14 @@ downloads its token-counting library from `unpkg.com`.
 ## Files you choose to make
 
 Exports, backups, and copied summaries are created only when you click.
-They go to your own device or clipboard. The optional MCP/statusline companions read only a snapshot file you export or JSON piped locally by Claude Code; they make no network requests. That snapshot leaves out account and chat IDs, project and organization names, and your settings. Backups contain usage history
-and Claude account IDs, and can include chat IDs and project names, so
-check a file before you share it.
+They go to your own device or clipboard. Backups contain usage history and
+Claude account IDs, and can include chat IDs and project names, so check a
+file before you share it.
+
+The optional companion scripts (an MCP server and a statusline) read only a
+numbers file you export, or data that Claude Code passes to them on your
+computer. They make no network requests. The numbers file leaves out
+account and chat IDs, project and organization names, and your settings.
 
 ## No ads or sponsored content
 
@@ -84,7 +89,8 @@ that version ships.
 - **Storage:** to save the items above on your device.
 - **Access to claude.ai:** to read usage and show the counter there. No
   other site.
-- **Notifications (optional):** asked for only if you turn on an alert.
+- **Notifications (optional):** asked for only if you turn on an alert, or
+  import a backup that has alerts on.
 
 ## Changes and contact
 
