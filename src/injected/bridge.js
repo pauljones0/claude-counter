@@ -70,7 +70,7 @@
 	};
 
 	function post(type, payload) {
-		window.postMessage({ cc: CC_MARKER, type, payload }, '*');
+		window.postMessage({ cc: CC_MARKER, type, payload }, window.location.origin);
 	}
 
 	function postResponse(requestId, ok, payload, error) {
@@ -83,7 +83,7 @@
 				payload,
 				error
 			},
-			'*'
+			window.location.origin
 		);
 	}
 
@@ -128,7 +128,7 @@
 				dataLines = [];
 				if (raw) handleSseData(raw);
 			};
-			const handleSseData = (raw) => {
+			function handleSseData(raw) {
 					try {
 						const json = JSON.parse(raw);
 						// Tolerate compressed frames ({t:'ml',ml:{...}},
@@ -148,12 +148,13 @@
 					} catch {
 						// ignore
 					}
-			};
+			}
 			while (true) {
 				const { done, value } = await reader.read();
 				if (done) break;
 				buffer += decoder.decode(value, { stream: true });
 				if (buffer.length > 1048576) buffer = buffer.slice(-1048576); // cap runaway line
+				if (dataLines.length > 4096) dataLines = dataLines.slice(-4096); // cap runaway event
 				const lines = buffer.split(/\r\n|\r|\n/);
 				buffer = lines.pop() || '';
 				for (const line of lines) {
@@ -161,6 +162,7 @@
 					if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
 				}
 			}
+			buffer += decoder.decode(); // flush decoder at EOF
 			if (buffer.startsWith('data:')) dataLines.push(buffer.slice(5).trim());
 			flushEvent();
 		} catch {
@@ -193,15 +195,37 @@
 		return data;
 	}
 
-	/** fetch with a hard 10s timeout (AbortController). */
-	async function fetchWithTimeout(url, opts = {}, timeoutMs = 10000) {
+	/** fetch + JSON body under one hard timeout (headers alone
+	 * resolving used to let a hung body outlive the client timeout). */
+	async function fetchJsonWithTimeout(url, opts = {}, timeoutMs = 10000) {
 		const controller = new AbortController();
 		const timer = setTimeout(() => controller.abort(), timeoutMs);
 		try {
-			return await originalFetch(url, { ...opts, signal: controller.signal });
+			const res = await originalFetch(url, { ...opts, signal: controller.signal });
+			const json = await res.json().catch(() => null);
+			return { res, json };
 		} finally {
 			clearTimeout(timer);
 		}
+	}
+
+	// Trust boundary: any page script can post cc:request. The bridge
+	// only ever fetches two fixed claude.ai endpoints with validated
+	// IDs (no arbitrary URL/credentials exfiltration), but replayed or
+	// flooded requests could hammer those endpoints with the user's
+	// cookies — dedupe requestIds and rate-limit per kind.
+	const seenRequestIds = new Map(); // requestId -> expiry ms
+	const lastRequestAt = { usage: 0, conversation: 0, hash: 0 };
+	const MIN_INTERVAL_MS = { usage: 1500, conversation: 750, hash: 100 };
+	function admitRequest(data) {
+		const now = Date.now();
+		for (const [id, exp] of seenRequestIds) if (exp < now) seenRequestIds.delete(id);
+		if (seenRequestIds.has(data.requestId)) return false;
+		if (now - (lastRequestAt[data.kind] || 0) < MIN_INTERVAL_MS[data.kind]) return false;
+		seenRequestIds.set(data.requestId, now + 60000);
+		if (seenRequestIds.size > 256) seenRequestIds.delete(seenRequestIds.keys().next().value);
+		lastRequestAt[data.kind] = now;
+		return true;
 	}
 
 	window.addEventListener('message', async (event) => {
@@ -209,6 +233,10 @@
 		if (event.origin && event.origin !== window.location.origin) return;
 		const data = validateRequest(event.data);
 		if (!data) return;
+		if (!admitRequest(data)) {
+			postResponse(data.requestId, false, null, 'Rate limited or replayed bridge request');
+			return;
+		}
 
 		const { requestId, kind, payload } = data;
 		try {
@@ -228,11 +256,10 @@
 			if (kind === 'usage') {
 				const orgId = payload?.orgId;
 				if (!orgId) throw new Error('Missing orgId');
-				const res = await fetchWithTimeout(`https://claude.ai/api/organizations/${orgId}/usage`, {
+				const { res, json } = await fetchJsonWithTimeout(`https://claude.ai/api/organizations/${orgId}/usage`, {
 					method: 'GET',
 					credentials: 'include'
 				});
-				const json = await res.json().catch(() => null);
 				const retryAfter = Number(res.headers.get('retry-after')) || null;
 				postResponse(requestId, true, { status: res.status, body: json, retryAfterSec: retryAfter }, null);
 				return;
@@ -244,12 +271,12 @@
 				if (!orgId || !conversationId) throw new Error('Missing orgId/conversationId');
 
 				const url = `https://claude.ai/api/organizations/${orgId}/chat_conversations/${conversationId}?tree=true&rendering_mode=messages&render_all_tools=true`;
-				const res = await fetchWithTimeout(url, {
+				const { res, json } = await fetchJsonWithTimeout(url, {
 					method: 'GET',
 					credentials: 'include'
 				}, 20000);
 				if (!res.ok) throw new Error(`Conversation fetch ${res.status}`);
-				const json = await res.json();
+				if (!json) throw new Error('Conversation fetch: bad JSON');
 				post('cc:conversation', { orgId, conversationId, data: json });
 				postResponse(requestId, true, json, null);
 				return;

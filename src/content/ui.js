@@ -448,7 +448,12 @@
 			// changes with usage or the minute. Skip recompute+DOM
 			// writes when neither moved.
 			const paceKey = this.lastUsage
-				? `${Math.floor(Date.now() / 60000)}|${this.lastUsage.five_hour?.utilization}|${this.lastUsage.seven_day?.utilization}|${this.settings?.showPace}`
+				? [Math.floor(Date.now() / 60000), this.lastUsage.five_hour?.utilization,
+					this.lastUsage.seven_day?.utilization, this.lastUsage.five_hour?.resets_at,
+					this.lastUsage.seven_day?.resets_at, this.settings?.showPace,
+					this.settings?.peakMode, this.settings?.peakStartHour, this.settings?.peakEndHour,
+					this.settings?.workStartHour, this.settings?.workEndHour,
+					(this.lastUsage.buckets || []).map((b) => `${b.key}:${b.pct}`).join(',')].join('|')
 				: 'none';
 			if (paceKey === this._paceKey) return;
 			this._paceKey = paceKey;
@@ -457,7 +462,7 @@
 			const pace = CC.shared.paceForecast(this.lastUsage);
 			// Show the binding window's pace: whichever is closer to cap.
 			const binding = CC.shared.bindingUsage(this.lastUsage);
-			const chosen = binding ? pace[binding.key] : null;
+			const chosen = binding ? (pace[binding.key] || pace.seven_day || pace.five_hour) : null;
 			const text = chosen ? CC.shared.paceText(chosen) : '';
 			const bits = text ? [`pace: ${text}`] : [];
 			// Working-hours pace (weekends/off-hours excluded) and the

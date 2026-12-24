@@ -103,3 +103,16 @@ test('build inventory: every manifest-referenced file is packaged by build.sh', 
 		}
 	}
 });
+
+test('guard: background scripts load shared modules before background.js in every manifest', () => {
+	for (const name of ['manifest.json', 'manifest_chrome.json', 'manifest_firefox.json']) {
+		const m = JSON.parse(read(name));
+		const scripts = m.background?.scripts || [];
+		if (!scripts.length) continue; // chrome service worker imports instead
+		const bg = scripts.indexOf('src/background.js');
+		assert.ok(bg >= 0, `${name}: background.js missing`);
+		for (const shared of scripts.filter((f) => f.startsWith('src/shared/'))) {
+			assert.ok(scripts.indexOf(shared) < bg, `${name}: ${shared} must load before background.js`);
+		}
+	}
+});

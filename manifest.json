@@ -32,10 +32,10 @@
     "scripts": [
       "src/shared/usage.js",
       "src/shared/analytics.js",
-      "src/background.js",
       "src/shared/advanced.js",
       "src/shared/reliability.js",
-      "src/shared/events.js"
+      "src/shared/events.js",
+      "src/background.js"
     ]
   },
   "action": {

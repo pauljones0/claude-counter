@@ -143,8 +143,10 @@
 
 		// Context composition + advisor + API-equivalent
 		const ctxEl = $('context');
-		ctxEl.hidden = !context?.composition;
-		if (context?.composition) {
+		const contextFresh = context?.composition && Array.isArray(context.composition.parts)
+			&& Date.now() - (context.updatedAt || 0) < 24 * 3600000;
+		ctxEl.hidden = !contextFresh;
+		if (contextFresh) {
 			const colors = { history: 'var(--fill)', tools: 'var(--fill-weekly)', files: 'var(--ok)', project: 'var(--warn)' };
 			const stack = $('composition');
 			stack.replaceChildren(...context.composition.parts.map((part) => {
@@ -187,7 +189,7 @@
 
 		// Pre-send forecast + burn split + provenance (estimated/modelled)
 		const preEl = $('pre-send');
-		const pre = settings.showPreSendForecast && draft?.forecast ? draft.forecast : null;
+		const pre = settings.showPreSendForecast && draft?.forecast && Date.now() - (draft.updatedAt || 0) < 30 * 60000 ? draft.forecast : null;
 		preEl.hidden = !pre;
 		if (pre) {
 			const acc = shared.forecastAccuracy ? shared.forecastAccuracy(observations) : null;
@@ -197,6 +199,14 @@
 		const splitEl = $('burn-split');
 		splitEl.hidden = !split;
 		if (split) splitEl.textContent = split.label + (split.routineAdvisor ? ` · ${split.routineAdvisor}` : '');
+		const budget = shared.dailyBudget ? shared.dailyBudget(usage) : null;
+		const budgetEl = $('daily-budget');
+		budgetEl.hidden = !budget;
+		if (budget) budgetEl.textContent = budget.label;
+		const replyCost = shared.replyCostStats ? shared.replyCostStats(observations, usage, context?.conversationId || null) : null;
+		const replyEl = $('reply-cost');
+		replyEl.hidden = !replyCost;
+		if (replyCost) replyEl.textContent = replyCost.label + (replyCost.expensiveChat ? ` · ${replyCost.expensiveChat.label}` : '');
 		const peak = shared.pacificPeakInfo ? shared.pacificPeakInfo(Date.now(), settings, usage) : null;
 		const peakEl = $('peak-info');
 		peakEl.hidden = !peak;
@@ -273,7 +283,7 @@
 	function render() {
 		const usage = snapshot?.usage || null;
 		locale = shared.resolveLocale ? shared.resolveLocale(globalThis.navigator?.language, settings.language) : locale; applyLocale();
-		const evts = demo?.events || (shared.detectEvents && snapshot?.previousUsage ? shared.detectEvents(snapshot.previousUsage, usage) : []);
+		const evts = demo?.events || (shared.detectEvents && snapshot?.previousUsage ? shared.detectEvents(snapshot.previousUsage, usage, Date.now(), { currAt: snapshot.updatedAt || null, prevAt: snapshot.previousUsageAt || null }) : []);
 		$('events-section').hidden = !evts.length;
 		if (evts.length) $('events').replaceChildren(...evts.map((e) => { const d = document.createElement('p'); d.textContent = e.text; if (e.severity === 'warn') d.className = 'warn-text'; return d; }));
 		const pace = shared.paceForecast(usage);
@@ -348,7 +358,9 @@
 	});
 	$('clear-history').addEventListener('click', async () => {
 		history = [];
-		if (!demo) await ext.storage.local.set({ ccHistory: [] });
+		observations = [];
+		if (profiles) for (const p of Object.values(profiles)) if (p) p.history = [];
+		if (!demo) await ext.storage.local.set({ ccHistory: [], ccForecastLog: [], ccProfiles: profiles || {} });
 		render();
 	});
 	$('welcome-dismiss').addEventListener('click', async () => {
@@ -486,4 +498,6 @@
 		if (changes.ccForecastLog) observations = changes.ccForecastLog.newValue || [];
 		queueRender();
 	});
+	// Countdowns/freshness/peak must not freeze while popup is open.
+	setInterval(queueRender, 30000);
 })();

@@ -85,6 +85,7 @@
 	let usageResetMs = { five_hour: null, seven_day: null }; // cached parsed timestamps
 	let lastUsageSseMs = 0;
 	let usageFetchInFlight = false;
+	let usageFetchSeq = 0;
 	let usageFailures = 0;
 	let lastUsageFetchMs = 0;
 	let lastContextMeta = {};
@@ -141,16 +142,96 @@
 			}
 		}).catch(() => {});
 		ext.storage.onChanged.addListener((changes, area) => {
-			if (area === 'local' && changes.ccSettings) {
+			if (area !== 'local') return;
+			if (changes.ccSettings) {
 				currentSettings = CC.shared.normalizeSettings(changes.ccSettings.newValue);
 				ui.applySettings(currentSettings);
 			}
+			// Adopt other tabs' newer state instead of clobbering it on
+			// our next write. Own-write echoes are no-ops by timestamp.
+			const snap = changes.ccSnapshot?.newValue;
+			if (snap?.usage && (snap.updatedAt || 0) > lastUsageUpdateMs
+				&& (!snap.orgId || !currentOrgId || snap.orgId === currentOrgId)) {
+				usageState = snap.usage;
+				lastUsageUpdateMs = snap.updatedAt || 0;
+				ui.setUsage(usageState, lastUsageUpdateMs);
+			}
+			const hist = changes.ccHistory?.newValue;
+			if (Array.isArray(hist) && hist.length === 0 && historyState.length) {
+				historyState = []; // popup clear-history: don't resurrect
+				observationsState = [];
+			} else if (Array.isArray(hist) && hist.length
+				&& (hist[hist.length - 1]?.t || 0) > (historyState[historyState.length - 1]?.t || 0)
+				&& CC.shared?.mergeHistory) {
+				let union = CC.shared.mergeHistory(historyState, hist);
+				if (currentOrgId) union = union.filter((pt) => !pt.accountId || pt.accountId === currentOrgId);
+				historyState = union;
+			}
+			const profs = changes.ccProfiles?.newValue;
+			if (profs && CC.shared?.mergeProfiles) profilesState = CC.shared.mergeProfiles(profilesState, profs);
+			const ctx = changes.ccContext?.newValue;
+			if (ctx && (ctx.updatedAt || 0) > (contextState?.updatedAt || 0)) contextState = ctx;
+			if (changes.ccQueueReminder) queueArmed = changes.ccQueueReminder.newValue || null;
 		});
 		ui.onSponsoredDismiss = () => {
 			currentSettings = { ...currentSettings, sponsoredDismissed: true };
 			ui.applySettings(currentSettings);
-			ext.storage.local.set({ ccSettings: currentSettings }).catch(() => {});
+			persistWrite({ ccSettings: currentSettings });
 		};
+	}
+
+
+	// Multi-tab safe persistence: every tab holds whole-object state
+	// (snapshot/history/profiles) and used to last-writer-wins clobber
+	// the others. Writes now re-read + merge inside a Web Lock (when
+	// available; same-origin tabs share it) so concurrent tabs union
+	// history/profiles and never overwrite a newer snapshot/context.
+	function persistWrite(write) {
+		if (!ext?.storage?.local) return Promise.resolve();
+		const doWrite = async () => {
+			try {
+				const stored = await ext.storage.local.get(Object.keys(write));
+				const merged = { ...write };
+				if (write.ccHistory && stored.ccHistory && CC.shared?.mergeHistory) {
+					let union = CC.shared.mergeHistory(stored.ccHistory, write.ccHistory);
+					if (currentOrgId) union = union.filter((pt) => !pt.accountId || pt.accountId === currentOrgId);
+					merged.ccHistory = union;
+					historyState = union;
+				}
+				if (write.ccProfiles && stored.ccProfiles && CC.shared?.mergeProfiles) {
+					merged.ccProfiles = CC.shared.mergeProfiles(stored.ccProfiles, write.ccProfiles);
+					profilesState = merged.ccProfiles;
+				}
+				if (write.ccSnapshot && stored.ccSnapshot
+					&& (stored.ccSnapshot.updatedAt || 0) > (write.ccSnapshot.updatedAt || 0)) {
+					delete merged.ccSnapshot; // a newer tab already wrote
+				}
+				if (write.ccContext && stored.ccContext
+					&& (stored.ccContext.updatedAt || 0) > (write.ccContext.updatedAt || 0)) {
+					delete merged.ccContext;
+				}
+				if (write.ccDraft && stored.ccDraft
+					&& (stored.ccDraft.updatedAt || 0) > (write.ccDraft.updatedAt || 0)) {
+					delete merged.ccDraft;
+				}
+				if (write.ccForecastLog && stored.ccForecastLog) {
+					const byKey = new Map();
+					for (const o of [...stored.ccForecastLog, ...write.ccForecastLog]) {
+						if (o && typeof o.t === 'number') byKey.set(`${o.t}|${o.window || ''}`, o);
+					}
+					merged.ccForecastLog = [...byKey.values()].sort((a, b) => a.t - b.t).slice(-200);
+					observationsState = merged.ccForecastLog;
+				}
+				if (write.ccSettings && stored.ccSettings?.sponsoredDismissed) {
+					merged.ccSettings = { ...write.ccSettings, sponsoredDismissed: true };
+				}
+				if (Object.keys(merged).length) await ext.storage.local.set(merged);
+			} catch { /* storage is best-effort */ }
+		};
+		try {
+			if (navigator.locks?.request) return navigator.locks.request('claude-counter-storage', doWrite);
+		} catch { /* fall through */ }
+		return doWrite();
 	}
 
 	// Bridge must be ready before we can make requests
@@ -164,7 +245,7 @@
 				const snap = CC.shared.makeSnapshot
 					? CC.shared.makeSnapshot({ usage: null, state: 'no-limits', source, orgId: currentOrgId })
 					: { usage: null, state: 'no-limits', updatedAt: Date.now(), fetchedAt: Date.now(), source, orgId: currentOrgId };
-				ext.storage.local.set({ ccSnapshot: snap }).catch(() => {});
+				persistWrite({ ccSnapshot: snap });
 			}
 			// Failed/empty refresh: keep the last good reading, mark stale.
 			if (usageState) ui.setUsage(usageState, lastUsageUpdateMs);
@@ -182,17 +263,17 @@
 			if (actualSession > 0.01 && actualSession < 50) {
 				observationsState = CC.shared.recordForecastObservation(observationsState, {
 					t: now, window: 'session', weightedTokens: f.weightedTokens,
-					predictedPct: f.session?.pct ?? null, actualPct: actualSession, model: lastContextMeta.model
+					predictedPct: f.session?.pct ?? null, actualPct: actualSession, model: lastContextMeta.model, conversationId: currentConversationId
 				});
 			}
 			if (actualWeekly > 0.01 && actualWeekly < 50) {
 				observationsState = CC.shared.recordForecastObservation(observationsState, {
 					t: now, window: 'weekly', weightedTokens: f.weightedTokens,
-					predictedPct: f.weekly?.pct ?? null, actualPct: actualWeekly, model: lastContextMeta.model
+					predictedPct: f.weekly?.pct ?? null, actualPct: actualWeekly, model: lastContextMeta.model, conversationId: currentConversationId
 				});
 			}
 			pendingForecast = null;
-			if (ext?.storage?.local) ext.storage.local.set({ ccForecastLog: observationsState }).catch(() => {});
+			if (ext?.storage?.local) persistWrite({ ccForecastLog: observationsState });
 		}
 		// Free/no-5h plans: stored reading is a floor until reset —
 		// a dropping partial payload must not erase usage.
@@ -201,9 +282,11 @@
 			normalized = CC.shared.applyUsageFloor(usageState, normalized, { apply: freeish, nowMs: now });
 		}
 		const previousUsage = usageState;
-		if (previousUsage) {
-			// Partial payloads (SSE frames often carry one window, no
-			// buckets/credits/plan) must not erase known fields.
+		const previousUsageAt = lastUsageUpdateMs || null;
+		if (previousUsage && source === 'sse') {
+			// Partial SSE frames (one window, no buckets/credits/plan)
+			// must not erase known fields. Endpoint payloads replace
+			// wholesale, so removed buckets / plan changes take effect.
 			normalized = {
 				...previousUsage, ...normalized,
 				five_hour: normalized.five_hour || previousUsage.five_hour || null,
@@ -213,6 +296,20 @@
 				plan: normalized.plan || previousUsage.plan,
 				orgId: normalized.orgId || previousUsage.orgId
 			};
+		} else if (previousUsage) {
+			// Endpoint: keep buckets/credits only when the payload
+			// carries no bucket/credit-shaped keys at all.
+			const raw = rawForClassify && typeof rawForClassify === 'object' ? rawForClassify : {};
+			const hasBucketKeys = 'limits' in raw || Object.keys(raw).some((k) => /^(seven_day|weekly|five_hour|session)[_-]/i.test(k));
+			const hasCreditKeys = ['credits', 'prepaid_credits', 'extra_usage', 'overage'].some((k) => k in raw);
+			normalized = {
+				...normalized,
+				buckets: normalized.buckets?.length ? normalized.buckets
+					: hasBucketKeys ? normalized.buckets : previousUsage.buckets,
+				credits: normalized.credits || (hasCreditKeys ? null : previousUsage.credits)
+			};
+			if (!normalized.buckets?.length) delete normalized.buckets;
+			if (!normalized.credits) delete normalized.credits;
 		}
 		usageState = normalized;
 		lastUsageUpdateMs = now;
@@ -226,6 +323,7 @@
 				? CC.shared.makeSnapshot({ usage: normalized, state: 'ok', source, orgId: currentOrgId, nowMs: now })
 				: { usage: normalized, state: 'ok', updatedAt: now, fetchedAt: now, source, orgId: currentOrgId };
 			snap.previousUsage = previousUsage || null;
+			snap.previousUsageAt = previousUsage ? previousUsageAt : null;
 			const write = { ccSnapshot: snap };
 			if (!currentSettings || currentSettings.recordHistory !== false) {
 				const meta = {
@@ -260,7 +358,7 @@
 					lastProfileWriteMs = now;
 				}
 			}
-			ext.storage.local.set(write).catch(() => {});
+			persistWrite(write);
 		}
 		checkQueueReminder();
 		if (typeof scheduleTick === 'function') scheduleTick();
@@ -276,7 +374,7 @@
 			&& JSON.stringify(result.armed) !== JSON.stringify(queueArmed);
 		if (!result.shouldNotify) queueArmed = result.armed;
 		if (changed && ext?.storage?.local) {
-			ext.storage.local.set({ ccQueueReminder: queueArmed }).catch(() => {});
+			persistWrite({ ccQueueReminder: queueArmed });
 		}
 		if (result.shouldNotify && ext?.runtime?.sendMessage) {
 			ext.runtime.sendMessage({ type: 'cc:queue-reset' }).catch(() => {});
@@ -343,11 +441,17 @@
 		if (Date.now() < nextUsageRetryMs) return false;
 		if (!force && CC.shared && !CC.shared.shouldPoll('usage', lastUsageFetchMs, Date.now(), usageFailures)) return false;
 		usageFetchInFlight = true;
+		const seq = ++usageFetchSeq;
+		const fetchOrgId = orgId;
+		const sseAtStart = lastUsageSseMs;
 		lastUsageFetchMs = Date.now();
 		let raw;
 		try {
 			raw = await CC.bridge.requestUsage(orgId);
-		} catch {
+		} catch (e) {
+			// Bridge rate-limit/replay guard is not an upstream failure:
+			// don't count it toward 429 backoff.
+			if (/Rate limited or replayed/.test(e?.message || '')) return false;
 			usageFailures++;
 			nextUsageRetryMs = Date.now() + (CC.shared?.retryDelayMs
 				? CC.shared.retryDelayMs(usageFailures, { status: 503 }) : 30000);
@@ -356,6 +460,9 @@
 		} finally {
 			usageFetchInFlight = false;
 		}
+		// A slow fetch must not overwrite a newer SSE update, and an
+		// org switch mid-fetch must not mislabel old-org data.
+		if (seq !== usageFetchSeq || fetchOrgId !== currentOrgId || lastUsageSseMs > sseAtStart) return false;
 		// Bridge returns {status, body} so 429s can back off (older shape tolerated).
 		if (raw && typeof raw === 'object' && 'status' in raw && 'body' in raw) {
 			if (raw.status >= 400) {
@@ -431,10 +538,10 @@
 				planningTokens: metrics.planningTokens, calibrated: metrics.calibrated,
 				composition: metrics.composition, turnsToFull: metrics.turnsToFull,
 				compaction: metrics.compaction, cache: metrics.cache, model: metrics.model,
-				contextLimit: metrics.contextLimit, updatedAt: Date.now()
+				contextLimit: metrics.contextLimit, conversationId: currentConversationId, orgId: currentOrgId, updatedAt: Date.now()
 			};
 		if (ext?.storage?.local) {
-			ext.storage.local.set({ ccContext: contextState }).catch(() => {});
+			persistWrite({ ccContext: contextState });
 		}
 	}
 
@@ -449,7 +556,7 @@
 				? { ...CC.shared.makeSnapshot({ usage: usageState, state: 'limit-refused', source: 'sse', orgId: currentOrgId }),
 					updatedAt: lastUsageUpdateMs || Date.now(), resetsAtMs }
 				: { usage: usageState, state: 'limit-refused', updatedAt: lastUsageUpdateMs, resetsAtMs };
-			ext.storage.local.set({ ccSnapshot: snap }).catch(() => {});
+			persistWrite({ ccSnapshot: snap });
 		}
 		if (usageState) ui.setUsage(usageState, lastUsageUpdateMs);
 	}
@@ -483,7 +590,7 @@
 		const tokens = CC.shared.measuredInputTokensFinal?.(usage);
 		if (tokens && contextState) {
 			contextState = { ...contextState, measuredTokens: tokens };
-			if (ext?.storage?.local) ext.storage.local.set({ ccContext: contextState }).catch(() => {});
+			if (ext?.storage?.local) persistWrite({ ccContext: contextState });
 		}
 	});
 
@@ -613,7 +720,7 @@
 				lastDraftForecast = null;
 				lastDraftLabel = '';
 				ui.setPreSend(null);
-				if (ext?.storage?.local) ext.storage.local.set({ ccDraft: null }).catch(() => {});
+				if (ext?.storage?.local) persistWrite({ ccDraft: null });
 			}
 			return;
 		}
@@ -630,7 +737,7 @@
 		if (forecast && forecast.label !== lastDraftLabel) {
 			lastDraftLabel = forecast.label;
 			if (ext?.storage?.local) {
-				ext.storage.local.set({ ccDraft: { forecast, updatedAt: Date.now() } }).catch(() => {});
+				persistWrite({ ccDraft: { forecast, updatedAt: Date.now() } });
 			}
 		}
 	}

@@ -225,6 +225,7 @@
 				new Promise((resolve) => setTimeout(resolve, 3000))
 			]);
 		}
+		const shared = CC.shared || {};
 		let trunk = buildTrunk(conversation);
 		// Compaction: context restarts from the summary — pre-summary
 		// history no longer occupies the window.
@@ -234,7 +235,6 @@
 		}
 		const trunkIds = trunk.map((m) => m.uuid).filter(Boolean);
 		tokenCache.pruneToMessageIds(trunkIds);
-		const shared = CC.shared || {};
 		const model = conversation?.model || conversation?.settings?.model ||
 			[...trunk].reverse().map((m) => m?.model).find(Boolean) || null;
 
@@ -263,7 +263,7 @@
 			if (m) { measured = m; tokensAfterMeasured = 0; }
 			const { parts: cats, attachmentTokens } = categorizeMessage(msg, model);
 			const tokenizerLoaded = !!(CC.tokenizer?.isLoaded());
-			const fp = msg?.uuid ? hashTexts([...cats.history, ...cats.tools, ...cats.files]) : null;
+			const fp = msg?.uuid ? hashTexts([...cats.history, ...cats.tools, ...cats.files, `att:${attachmentTokens}|model:${model || ''}`]) : null;
 			let cached = fp ? tokenCache.get(msg.uuid, fp, tokenizerLoaded) : null;
 			if (!cached) {
 				const counts = {};

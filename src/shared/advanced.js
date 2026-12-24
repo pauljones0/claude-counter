@@ -51,6 +51,13 @@
 	function limitKind(entry) {
 		const raw = String(entry?.type ?? entry?.kind ?? entry?.name ?? entry?.id ?? entry?.key ?? '').toLowerCase();
 		const model = String(entry?.model ?? entry?.model_family ?? '').toLowerCase();
+		// Model check first: five_hour_opus is a model bucket, not the
+		// session window.
+		const earlyModel = model || (raw.match(/(opus|sonnet|haiku|fable|design)/) || [])[1] || '';
+		if (earlyModel && !/^(five_hour|seven_day|weekly|session|5h|7d)$/.test(raw)) {
+			const label = earlyModel.charAt(0).toUpperCase() + earlyModel.slice(1);
+			return { slot: 'bucket', key: `seven_day_${earlyModel}`, label };
+		}
 		if (/five|5h|session/.test(raw)) return { slot: 'five_hour', key: 'five_hour', label: 'session' };
 		if (/seven|7d|weekly/.test(raw) && !model && !/(opus|sonnet|haiku|fable|design)/.test(raw)) {
 			return { slot: 'seven_day', key: 'seven_day', label: 'weekly' };
@@ -62,17 +69,17 @@
 		}
 		if (/routine/.test(raw)) return { slot: 'routines', key: 'routines', label: 'Routines' };
 		if (/credit|overage|extra/.test(raw)) return { slot: 'credits', key: 'credits', label: 'Credits' };
-		const label = raw.replace(/[_-]+/g, ' ').trim();
-		return { slot: 'bucket', key: raw || 'limit', label: label || 'Limit' };
+		const label = raw.replace(/[_-]+/g, ' ').trim().slice(0, 60);
+		return { slot: 'bucket', key: (raw || 'limit').slice(0, 80), label: label || 'Limit' };
 	}
 	function limitWindowHours(entry, slot) {
 		const direct = num(entry?.window_hours) ?? num(entry?.windowHours);
-		if (direct > 0) return direct;
+		if (direct > 0) return Math.min(direct, 24 * 31);
 		const seconds = num(entry?.window_seconds) ?? num(entry?.duration_seconds);
-		if (seconds > 0) return seconds / 3600;
+		if (seconds > 0) return Math.min(seconds / 3600, 24 * 31);
 		const text = String(entry?.window ?? entry?.duration ?? entry?.period ?? '').toLowerCase();
 		const m = text.match(/(\d+(?:\.\d+)?)\s*(h|hour|d|day)/);
-		if (m) return parseFloat(m[1]) * (m[2].startsWith('d') ? 24 : 1);
+		if (m) return Math.min(parseFloat(m[1]) * (m[2].startsWith('d') ? 24 : 1), 24 * 31);
 		return slot === 'five_hour' ? 5 : 168;
 	}
 	/**
@@ -89,7 +96,7 @@
 			: Array.isArray(raw?.windows?.limits) ? raw.windows.limits : null;
 		if (!list || !list.length) return null;
 		const out = { five_hour: null, seven_day: null, buckets: [], limits: [] };
-		for (const entry of list) {
+		for (const entry of list.slice(0, 64)) {
 			if (!entry || typeof entry !== 'object') continue;
 			let pct = num(entry.utilization) ?? num(entry.pct) ?? num(entry.percent) ?? num(entry.percentage);
 			if (pct !== null) pct *= scale;
@@ -259,7 +266,8 @@
 				t: o.t, window: o.window === 'weekly' ? 'weekly' : 'session',
 				weightedTokens: o.weightedTokens,
 				predictedPct: num(o.predictedPct), actualPct: o.actualPct,
-				model: typeof o.model === 'string' ? o.model.slice(0, 80) : null
+				model: typeof o.model === 'string' ? o.model.slice(0, 80) : null,
+				conversationId: typeof o.conversationId === 'string' ? o.conversationId.slice(0, 80) : null
 			})).slice(-200);
 	}
 	function observationsFromHistory(history) {
@@ -276,7 +284,13 @@
 		return out;
 	}
 	function learnedLimitSizes(observations, history = []) {
-		const all = [...normalizeObservations(observations), ...observationsFromHistory(history)];
+		// Same send is recorded in both the forecast log and history
+		// (weightedTokens stamp); dedupe by window+actual+tokens so
+		// samples/confidence aren't double-counted.
+		const seen = new Set();
+		const all = [...normalizeObservations(observations), ...observationsFromHistory(history)]
+			.filter((o) => { const k = `${o.t}|${o.window}|${o.actualPct.toFixed(3)}|${Math.round(o.weightedTokens)}`;
+				if (seen.has(k)) return false; seen.add(k); return true; });
 		const forWindow = (window) => {
 			const implied = all.filter((o) => o.window === window)
 				.map((o) => o.weightedTokens / (o.actualPct / 100))
@@ -316,8 +330,63 @@
 			weightedTokens: observation.weightedTokens,
 			predictedPct: num(observation.predictedPct),
 			actualPct: observation.actualPct,
-			model: typeof observation.model === 'string' ? observation.model.slice(0, 80) : null
+			model: typeof observation.model === 'string' ? observation.model.slice(0, 80) : null,
+			conversationId: typeof observation.conversationId === 'string' ? observation.conversationId.slice(0, 80) : null
 		}].slice(-200);
+	}
+
+
+	/** Today's weekly budget: remaining weekly % spread over the
+	 * fractional days left until reset. Null without a weekly window. */
+	function dailyBudget(usage, nowMs = Date.now()) {
+		const pct = num(usage?.seven_day?.utilization);
+		const resetMs = base.parseResetMs ? base.parseResetMs(usage?.seven_day?.resets_at) : null;
+		if (pct === null || !resetMs || resetMs <= nowMs) return null;
+		const daysLeft = (resetMs - nowMs) / 86400000;
+		const remaining = Math.max(0, 100 - pct);
+		const perDay = remaining / daysLeft;
+		return {
+			remainingPct: remaining, daysLeft, perDayPct: perDay,
+			label: `weekly budget ≈${perDay.toFixed(1)}%/day for ${daysLeft.toFixed(1)} days to finish at cap (modelled)`
+		};
+	}
+	/**
+	 * Measured per-reply cost from forecast observations (actual %
+	 * jump after a send). Replies-left as a p25-p75 range, and an
+	 * expensive-chat flag when this chat's median reply costs >1.8x
+	 * the median elsewhere (>=3 samples each). Labelled measured
+	 * local history; overlapping sends/other devices can inflate a
+	 * delta, so this is attribution, not billing.
+	 */
+	function replyCostStats(observations, usage = null, conversationId = null) {
+		const obs = normalizeObservations(observations).filter((o) => o.window === 'session');
+		if (obs.length < 3) return null;
+		const deltas = obs.map((o) => o.actualPct);
+		const med = median(deltas);
+		const pct = num(usage?.five_hour?.utilization);
+		const remaining = pct === null ? null : Math.max(0, 100 - pct);
+		const repliesLeft = remaining === null ? null : {
+			low: Math.floor(remaining / Math.max(quantile(deltas, 0.75), 0.01)),
+			high: Math.floor(remaining / Math.max(quantile(deltas, 0.25), 0.01)),
+			median: Math.floor(remaining / Math.max(med, 0.01))
+		};
+		let expensiveChat = null;
+		if (conversationId) {
+			const here = obs.filter((o) => o.conversationId === conversationId).map((o) => o.actualPct);
+			const elsewhere = obs.filter((o) => o.conversationId && o.conversationId !== conversationId).map((o) => o.actualPct);
+			if (here.length >= 3 && elsewhere.length >= 3) {
+				const hereMed = median(here), elseMed = median(elsewhere);
+				if (elseMed > 0 && hereMed > 1.8 * elseMed) {
+					expensiveChat = { hereMedianPct: hereMed, elsewhereMedianPct: elseMed, ratio: hereMed / elseMed,
+						label: `this chat's replies cost ~${hereMed.toFixed(1)}% vs ~${elseMed.toFixed(1)}% elsewhere (${(hereMed / elseMed).toFixed(1)}x, measured) — a fresh chat may stretch quota` };
+				}
+			}
+		}
+		return {
+			samples: obs.length, medianPct: med, lastPct: deltas[deltas.length - 1],
+			repliesLeft, expensiveChat, provenance: 'measured',
+			label: `last reply +${deltas[deltas.length - 1].toFixed(1)}% session · median +${med.toFixed(1)}% over ${obs.length} replies${repliesLeft ? ` · ~${repliesLeft.low}-${repliesLeft.high} replies left` : ''} (measured, local)`
+		};
 	}
 
 	// ---------- 2. Pre-send forecast: will this message fit? ----------
@@ -438,11 +507,41 @@
 		const prev = profiles[accountId] || {};
 		profiles[accountId] = {
 			...prev, ...patch, accountId,
+			...(Array.isArray(patch.history) ? { history: patch.history.slice(-600) } : {}),
 			label: patch.label || prev.label || patch.usage?.org?.name || prev.usage?.org?.name || null,
 			updatedAt: nowMs
 		};
 		// Cap stored profiles so storage stays bounded.
 		const entries = Object.entries(profiles).sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0));
+		return Object.fromEntries(entries.slice(0, 10));
+	}
+	/** Merge two profile maps (multi-tab): per account, newer updatedAt
+	 * wins for usage/context, histories union-merge so neither tab's
+	 * points are lost. Dangerous keys dropped. */
+	function mergeProfiles(a, b) {
+		const clean = (raw) => {
+			const out = {};
+			if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+			for (const [k, v] of Object.entries(raw)) {
+				if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+				if (v && typeof v === 'object') out[k] = v;
+			}
+			return out;
+		};
+		const left = clean(a), right = clean(b);
+		const out = { ...left };
+		for (const [k, v] of Object.entries(right)) {
+			const prev = out[k];
+			if (!prev) { out[k] = v; continue; }
+			const newer = (v.updatedAt || 0) >= (prev.updatedAt || 0) ? v : prev;
+			const older = newer === v ? prev : v;
+			out[k] = {
+				...older, ...newer, accountId: k,
+				history: base.mergeHistory ? base.mergeHistory(older.history, newer.history) : newer.history,
+				updatedAt: Math.max(prev.updatedAt || 0, v.updatedAt || 0)
+			};
+		}
+		const entries = Object.entries(out).sort((x, y) => (y[1].updatedAt || 0) - (x[1].updatedAt || 0));
 		return Object.fromEntries(entries.slice(0, 10));
 	}
 	function listProfiles(rawProfiles) {
@@ -661,9 +760,12 @@
 		if (weekly) parts.push(weekly);
 		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
 			if (!b || typeof b.pct !== 'number') continue;
-			parts.push(`${b.label || b.key || 'Limit'} ${Math.round(b.pct)}%`);
+			parts.push(`${String(b.label || b.key || 'Limit').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 60)} ${Math.round(clamp100(b.pct))}%`);
 		}
-		return parts.length ? `Claude ${parts.join(' · ')}` : 'Claude usage unknown';
+		const exportedMs = Date.parse(snapshot?.exported_at || '');
+		const age = Number.isFinite(exportedMs) && Date.now() - exportedMs > 3600000
+			? ` (export ${Math.round((Date.now() - exportedMs) / 3600000)}h old)` : '';
+		return parts.length ? `Claude ${parts.join(' · ')}${age}` : 'Claude usage unknown';
 	}
 
 	Object.assign(base, {
@@ -672,9 +774,9 @@
 		EFFORT_WEIGHTS, effortWeight, peakHourInfo,
 		weighImage, weighAttachment, weighAttachments, pdfPageCountFromText,
 		normalizeObservations, observationsFromHistory, learnedLimitSizes,
-		forecastAccuracy, recordForecastObservation,
+		forecastAccuracy, recordForecastObservation, dailyBudget, replyCostStats,
 		preSendForecast, burnRateSplit,
-		profileLabel, upsertProfile, listProfiles, parseSpendBuckets, displayPct,
+		profileLabel, upsertProfile, mergeProfiles, listProfiles, parseSpendBuckets, displayPct,
 		attributionBreakdown, periodComparison,
 		weekKey, shouldSendWeeklyDigest, weeklyDigest,
 		isFinalMeasuredUsage, measuredInputTokensFinal, dedupeMeasuredUsage,

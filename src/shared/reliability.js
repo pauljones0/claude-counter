@@ -203,12 +203,19 @@
 
 	// ---------- Pacific peak-hours model ----------
 	const PEAK_TZ = 'America/Los_Angeles';
+	const zonedFormatters = new Map();
 	/** Wall-clock parts in a timezone via Intl (no tz database of our own). */
 	function zonedParts(nowMs, timeZone) {
 		try {
-			const parts = new Intl.DateTimeFormat('en-US', {
-				timeZone, weekday: 'short', hour: 'numeric', minute: 'numeric', hourCycle: 'h23'
-			}).formatToParts(new Date(nowMs));
+			let fmt = zonedFormatters.get(timeZone);
+			if (!fmt) {
+				if (zonedFormatters.size >= 8) zonedFormatters.clear();
+				fmt = new Intl.DateTimeFormat('en-US', {
+					timeZone, weekday: 'short', hour: 'numeric', minute: 'numeric', hourCycle: 'h23'
+				});
+				zonedFormatters.set(timeZone, fmt);
+			}
+			const parts = fmt.formatToParts(new Date(nowMs));
 			const get = (t) => parts.find((p) => p.type === t)?.value;
 			const weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(get('weekday'));
 			return { weekday, hour: parseInt(get('hour'), 10) % 24, minute: parseInt(get('minute'), 10) };
@@ -255,7 +262,7 @@
 		const changesInMs = isPeak ? Math.round((end - hourFloat) * 3600000)
 			: warnBeforePeak ? Math.round((start - hourFloat) * 3600000) : null;
 		const zoneLabel = pacific ? 'Pacific' : 'local';
-		const fmtH = (h) => `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
+		const fmtH = (h) => { const mins = Math.round(h * 60) % (24 * 60); return `${Math.floor(mins / 60)}:${String(mins % 60).padStart(2, '0')}`; };
 		return {
 			isPeak, warnBeforePeak,
 			multiplier: isPeak ? multiplier : 1, peakMultiplier: multiplier,
@@ -289,7 +296,7 @@
 		const pct = num(w?.utilization);
 		const resetMs = base.parseResetMs ? base.parseResetMs(w?.resets_at) : null;
 		if (pct === null || !resetMs) return null;
-		const totalMs = (num(w.window_hours) > 0 ? w.window_hours : 168) * 3600000;
+		const totalMs = Math.min(num(w.window_hours) > 0 ? w.window_hours : 168, 24 * 31) * 3600000;
 		const startMs = resetMs - totalMs;
 		const workStart = num(s.workStartHour) ?? 9;
 		const workEnd = num(s.workEndHour) ?? 17;
@@ -348,6 +355,12 @@
 			.filter((ms) => ms && ms > nowMs);
 		const nextResetMs = resets.length ? Math.min(...resets) : null;
 		const prevArmed = armed && num(armed.resetMs) ? armed : null;
+		// Expire stale arms: re-enabling weeks later must not fire for
+		// a long-past reset.
+		if (prevArmed && nowMs > prevArmed.resetMs + 3600000) {
+			return { nextResetMs, shouldNotify: false,
+				armed: nextResetMs ? { resetMs: nextResetMs, notifiedForMs: prevArmed.resetMs } : null };
+		}
 		if (prevArmed && nowMs >= prevArmed.resetMs && prevArmed.notifiedForMs !== prevArmed.resetMs) {
 			return {
 				nextResetMs, shouldNotify: true,

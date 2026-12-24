@@ -3,7 +3,7 @@
  * Reads a Claude Counter snapshot export (popup: "Export snapshot JSON").
  * No network. Original implementation.
  */
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -14,10 +14,15 @@ export function defaultSnapshotPath(env = process.env) {
 export function loadSnapshot(path = defaultSnapshotPath()) {
 	if (!existsSync(path)) return null;
 	try {
+		if (statSync(path).size > 5 * 1024 * 1024) return null; // cap: snapshot exports are small
 		return JSON.parse(readFileSync(path, 'utf8'));
 	} catch {
 		return null;
 	}
+}
+/** Strip terminal control/ANSI sequences from snapshot-derived text. */
+export function sanitizeText(value, max = 60) {
+	return String(value ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, max);
 }
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -34,10 +39,13 @@ export function statuslineText(snapshot) {
 	if (session) parts.push(session);
 	if (weekly) parts.push(weekly);
 	for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
-		if (num(b.pct) !== null) parts.push(`${b.label} ${Math.round(b.pct)}%`);
+		if (num(b.pct) !== null) parts.push(`${sanitizeText(b.label || b.key || 'Limit')} ${Math.round(Math.max(0, Math.min(100, b.pct)))}%`);
 	}
 	if (usage?.credits?.pct != null) parts.push(`credits ${Math.round(usage.credits.pct)}%`);
-	return parts.length ? `Claude ${parts.join(' · ')}` : 'Claude usage unknown';
+	const exportedMs = Date.parse(snapshot?.exported_at || '');
+	const age = Number.isFinite(exportedMs) && Date.now() - exportedMs > 3600000
+		? ` (export ${Math.round((Date.now() - exportedMs) / 3600000)}h old)` : '';
+	return parts.length ? `Claude ${parts.join(' · ')}${age}` : 'Claude usage unknown';
 }
 
 /** Structured get_usage result for MCP clients. Percentages official. */
@@ -58,7 +66,7 @@ export function usageSummary(snapshot) {
 		session_5h: windowSummary(usage.five_hour),
 		weekly_7d: windowSummary(usage.seven_day),
 		buckets: (Array.isArray(usage.buckets) ? usage.buckets : []).map((b) => ({
-			label: b.label, pct: b.pct, resets_at: b.resets_at || null, provenance: 'official'
+			label: sanitizeText(b.label || b.key || 'Limit'), pct: num(b.pct), resets_at: b.resets_at || null, provenance: 'official'
 		})),
 		credits: usage.credits || null,
 		plan: usage.plan || null,

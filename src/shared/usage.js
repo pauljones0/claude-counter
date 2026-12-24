@@ -102,7 +102,7 @@
 		consider('five_hour', windowPct(usage?.five_hour), 'session');
 		consider('seven_day', windowPct(usage?.seven_day), 'weekly');
 		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
-			if (b && typeof b.pct === 'number') consider(b.key, Math.max(0, Math.min(100, b.pct)), b.label);
+			if (b && typeof b.pct === 'number' && Number.isFinite(b.pct)) consider(b.key, Math.max(0, Math.min(100, b.pct)), b.label);
 		}
 		return best;
 	}
@@ -122,7 +122,7 @@
 				{ key: 'five_hour', pct: windowPct(usage?.five_hour) },
 				{ key: 'seven_day', pct: windowPct(usage?.seven_day) },
 				...(Array.isArray(usage?.buckets) ? usage.buckets.filter((b) => b?.key).map((b) => ({ key: b.key, pct: b.pct, label: b.label })) : [])
-			].filter((o) => typeof o.pct === 'number' && Number.isFinite(o.pct));
+			].filter((o) => typeof o.pct === 'number' && Number.isFinite(o.pct)).map((o) => ({ ...o, pct: Math.max(0, Math.min(100, o.pct)) }));
 			if (!options.length) return '';
 			binding = options[Math.floor(nowMs / 60000) % options.length];
 		}
@@ -215,18 +215,23 @@
 		return remHours ? `${sign}${days}d ${remHours}h` : `${sign}${days}d`;
 	}
 
+	const MAX_DATE_MS = 8.64e15; // largest representable Date
 	function parseResetMs(value) {
+		let ms = null;
 		if (typeof value === 'number' && Number.isFinite(value)) {
 			// Seconds vs milliseconds vs microseconds, by magnitude.
-			if (value > 1e15) return value / 1000;
-			if (value > 1e12) return value;
-			return value * 1000;
+			if (value > 1e15) ms = value / 1000;
+			else if (value > 1e12) ms = value;
+			else ms = value * 1000;
+		} else if (typeof value === 'string') {
+			ms = Date.parse(value);
 		}
-		if (typeof value === 'string') {
-			const ms = Date.parse(value);
-			return Number.isFinite(ms) ? ms : null;
-		}
-		return null;
+		// Finite-but-huge values used to throw RangeError in
+		// toISOString() downstream; reject anything unrepresentable
+		// or absurdly far out (reset horizons are days, not millennia).
+		if (!Number.isFinite(ms) || ms <= 0 || ms > MAX_DATE_MS) return null;
+		if (ms > Date.now() + 366 * 86400000) return null;
+		return ms;
 	}
 
 	function normalizeWindow(w, hours, scale) {
@@ -240,7 +245,7 @@
 		return {
 			utilization,
 			resets_at: resetMs ? new Date(resetMs).toISOString() : null,
-			window_hours: typeof w.window_hours === 'number' && w.window_hours > 0 ? w.window_hours : hours
+			window_hours: typeof w.window_hours === 'number' && Number.isFinite(w.window_hours) && w.window_hours > 0 ? Math.min(w.window_hours, 24 * 31) : hours
 		};
 	}
 
@@ -257,7 +262,7 @@
 		const fromLimits = shared?.parseLimitsArray?.(raw, 1) || null;
 		const five = fromLimits?.five_hour || normalizeWindow(raw.five_hour ?? raw['5h'] ?? raw.session, 5, 1);
 		const seven = fromLimits?.seven_day || normalizeWindow(raw.seven_day ?? raw['7d'] ?? raw.weekly, 24 * 7, 1);
-		const extraEarly = shared?.parseUsageBuckets?.(raw);
+		const extraEarly = shared?.parseUsageBuckets?.(raw, 1);
 		if (!five && !seven && !(fromLimits?.buckets?.length) && !(extraEarly?.buckets?.length)) return null;
 		const out = { five_hour: five, seven_day: seven };
 		if (fromLimits) {
@@ -291,7 +296,7 @@
 			? normalizeWindow(windows['5h'] ?? windows.five_hour ?? windows.session, 5, 100) : null);
 		const seven = fromLimits?.seven_day || (windows && typeof windows === 'object'
 			? normalizeWindow(windows['7d'] ?? windows.seven_day ?? windows.weekly, 24 * 7, 100) : null);
-		const extraEarly = shared?.parseUsageBuckets?.(raw);
+		const extraEarly = shared?.parseUsageBuckets?.(raw, 100);
 		if (!five && !seven && !(fromLimits?.buckets?.length) && !(extraEarly?.buckets?.length)) return null;
 		const out = { five_hour: five, seven_day: seven };
 		if (fromLimits) {
@@ -299,8 +304,8 @@
 			if (fromLimits.buckets) out.buckets = fromLimits.buckets;
 			out.hasFiveHour = !!five;
 		}
-		const extra = shared?.parseUsageBuckets?.(raw) ||
-			(windows ? shared?.parseUsageBuckets?.(windows) : null);
+		const extra = shared?.parseUsageBuckets?.(raw, 100) ||
+			(windows ? shared?.parseUsageBuckets?.(windows, 100) : null);
 		if (extra) {
 			const mergedBuckets = [...(out.buckets || [])];
 			for (const b of extra.buckets || []) {
@@ -396,11 +401,11 @@
 	function normalizeHistory(raw) {
 		if (!Array.isArray(raw)) return [];
 		const hit = normalizeCache.get(raw);
-		if (hit && hit.length === raw.length && hit.first === raw[0] && hit.last === raw[raw.length - 1]) {
+		if (hit && hit.length === raw.length && hit.first === raw[0] && hit.last === raw[raw.length - 1] && hit.mid === raw[Math.floor(raw.length / 2)]) {
 			return hit.out;
 		}
 		const out = raw
-			.filter((pt) => pt && typeof pt.t === 'number' && Number.isFinite(pt.t))
+			.filter((pt) => pt && typeof pt.t === 'number' && Number.isFinite(pt.t) && pt.t > 0 && pt.t < 8.64e15)
 			.map((pt) => ({
 				t: pt.t,
 				session: typeof pt.session === 'number' && Number.isFinite(pt.session) ? Math.min(100, Math.max(0, pt.session)) : null,
@@ -418,10 +423,10 @@
 			}))
 			.filter((pt) => pt.session !== null || pt.weekly !== null)
 			.sort((a, b) => a.t - b.t);
-		normalizeCache.set(raw, { length: raw.length, first: raw[0], last: raw[raw.length - 1], out });
+		normalizeCache.set(raw, { length: raw.length, first: raw[0], last: raw[raw.length - 1], mid: raw[Math.floor(raw.length / 2)], out });
 		// Already-normalized arrays are a fixed point: seed their entry
 		// so appendHistory's compact(normalized) path stays O(1) here.
-		normalizeCache.set(out, { length: out.length, first: out[0], last: out[out.length - 1], out });
+		normalizeCache.set(out, { length: out.length, first: out[0], last: out[out.length - 1], mid: out[Math.floor(out.length / 2)], out });
 		return out;
 	}
 
@@ -472,7 +477,7 @@
 			if (drop) out = out.slice(drop);
 			historyBytes.set(out, total);
 		}
-		normalizeCache.set(out, { length: out.length, first: out[0], last: out[out.length - 1], out });
+		normalizeCache.set(out, { length: out.length, first: out[0], last: out[out.length - 1], mid: out[Math.floor(out.length / 2)], out });
 		return out;
 	}
 
@@ -527,7 +532,7 @@
 			for (let i = 0; i < start; i++) bytes -= JSON.stringify(history[i]).length + 1;
 			if (bytes <= HISTORY_BYTE_CAP) {
 				historyBytes.set(out, bytes);
-				normalizeCache.set(out, { length: out.length, first: out[0], last: out[out.length - 1], out });
+				normalizeCache.set(out, { length: out.length, first: out[0], last: out[out.length - 1], mid: out[Math.floor(out.length / 2)], out });
 				return out;
 			}
 		}
@@ -564,7 +569,8 @@
 		const delta = (key) => {
 			const pts = series(key);
 			if (pts.length < 2) return null;
-			const dayAgo = pts.filter((pt) => pt.t <= nowMs - 24 * 3600 * 1000).pop() || pts[0];
+			const dayAgo = pts.filter((pt) => pt.t <= nowMs - 20 * 3600 * 1000).pop();
+			if (!dayAgo) return null; // not enough history for a 24h delta
 			return pts[pts.length - 1].pct - dayAgo.pct;
 		};
 		return {

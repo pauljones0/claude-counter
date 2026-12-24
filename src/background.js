@@ -19,28 +19,40 @@ const ext = globalThis.browser || globalThis.chrome;
 
 let badgeSeq = 0;
 let lastBadge = '';
-async function refreshBadge() {
+let badgeChain = Promise.resolve();
+function refreshBadge() {
+	// Serialize: interleaved awaited setBadgeText/setTitle from two
+	// refreshes could leave the older sig on screen.
+	badgeChain = badgeChain.then(() => refreshBadgeNow()).catch(() => {});
+	return badgeChain;
+}
+async function refreshBadgeNow() {
 	const seq = ++badgeSeq;
 	const stored = await ext.storage.local.get(['ccSnapshot', 'ccSettings']);
 	if (seq !== badgeSeq) return; // newer refresh in flight wins
 	const usage = stored.ccSnapshot?.usage || null;
 	const text = shared.badgeText(usage, stored.ccSettings);
 	const binding = shared.bindingUsage(usage);
+	// Stale readings grey out instead of looking live.
+	const stale = shared.snapshotStaleInfo ? shared.snapshotStaleInfo(stored.ccSnapshot)?.stale : false;
 	const title = binding
-		? `Claude Counter — ${binding.label || binding.key} ${Math.round(binding.pct)}%`
+		? `Claude Counter — ${binding.label || binding.key} ${Math.round(binding.pct)}%${stale ? ` (stale, updated ${shared.formatAge(stored.ccSnapshot.updatedAt)})` : ''}`
 		: 'Claude Counter';
-	const sig = `${text}|${title}`;
+	const sig = `${text}|${title}|${stale ? 'stale' : 'fresh'}`;
 	if (sig === lastBadge) return;
-	lastBadge = sig;
 	await ext.action.setBadgeText({ text });
 	if (text) {
-		await ext.action.setBadgeBackgroundColor({ color: shared.badgeColor(usage) });
+		await ext.action.setBadgeBackgroundColor({ color: stale ? '#6b7280' : shared.badgeColor(usage) });
 	}
 	await ext.action.setTitle({ title });
+	lastBadge = sig; // only after writes succeed, so failures retry
 }
 
 async function maybeAlert(prevSnapshot, nextSnapshot) {
 	if (!nextSnapshot?.usage) return;
+	// Org switch: prev is another account's reading; crossings/resets
+	// computed across accounts are false alerts.
+	if (prevSnapshot?.orgId && nextSnapshot.orgId && prevSnapshot.orgId !== nextSnapshot.orgId) return;
 	const stored = await ext.storage.local.get(['ccSettings']);
 	const settings = shared.normalizeSettings(stored.ccSettings);
 	if (!settings.alerts) return;
@@ -65,7 +77,13 @@ async function maybeAlert(prevSnapshot, nextSnapshot) {
 	}
 }
 
+let digestInFlight = false;
 async function maybeWeeklyDigest() {
+	if (digestInFlight) return;
+	digestInFlight = true;
+	try { await maybeWeeklyDigestNow(); } finally { digestInFlight = false; }
+}
+async function maybeWeeklyDigestNow() {
 	if (!shared.shouldSendWeeklyDigest || !shared.weeklyDigest) return;
 	const gate = await ext.storage.local.get(['ccSettings', 'ccDigestLastWeek']);
 	const settings = shared.normalizeSettings(gate.ccSettings);
@@ -91,22 +109,33 @@ async function maybeWeeklyDigest() {
 async function maybeQueueResetNotify() {
 	const stored = await ext.storage.local.get(['ccSettings', 'ccSnapshot', 'ccQueueReminder']);
 	const settings = shared.normalizeSettings(stored.ccSettings);
-	if (!settings.queueReminder || !shared.queueReminderState) return;
+	if (!shared.queueReminderState) return;
+	if (!settings.queueReminder) {
+		// Clear armed state on disable so re-enabling later doesn't
+		// fire for a long-past reset.
+		if (stored.ccQueueReminder) await ext.storage.local.set({ ccQueueReminder: null });
+		return;
+	}
 	const result = shared.queueReminderState(stored.ccSnapshot?.usage || null, settings, stored.ccQueueReminder || null);
 	if (result.shouldNotify
 		&& (!ext.notifications || !(await ext.permissions.contains({ permissions: ['notifications'] })))) {
 		return; // don't consume the reminder without permission
 	}
-	if (JSON.stringify(result.armed) !== JSON.stringify(stored.ccQueueReminder || null)) {
-		await ext.storage.local.set({ ccQueueReminder: result.armed });
+	if (!result.shouldNotify) {
+		if (JSON.stringify(result.armed) !== JSON.stringify(stored.ccQueueReminder || null)) {
+			await ext.storage.local.set({ ccQueueReminder: result.armed });
+		}
+		return;
 	}
-	if (!result.shouldNotify) return;
+	// Notify first (idempotent ID), then persist consumed state: a
+	// failed create must not eat the reminder.
 	await ext.notifications.create(`cc-queue-reset-${result.armed?.notifiedForMs || 'x'}`, {
 		type: 'basic',
 		iconUrl: ext.runtime.getURL('icons/icon128.png'),
 		title: 'Claude limit reset',
 		message: 'Your queued work can go now — Claude Counter never sends it for you.'
 	});
+	await ext.storage.local.set({ ccQueueReminder: result.armed });
 }
 ext.runtime.onMessage?.addListener((message, sender) => {
 	// Only our own content script (same extension id) may trigger this.

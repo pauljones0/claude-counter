@@ -162,7 +162,7 @@ test('10. snapshot export + MCP/statusline companion', () => {
 	const usage = { five_hour: { utilization: 73 }, seven_day: { utilization: 41 }, buckets: [{ label: 'Opus', pct: 95 }] };
 	const snap = s.snapshotExport({ usage, history: [{ t: now, session: 73, weekly: 41 }], updatedAt: now });
 	assert.equal(snap.binding.label, 'Opus');
-	assert.equal(s.statuslineText(snap), 'Claude session 73% · weekly 41% · Opus 95%');
+	assert.match(s.statuslineText(snap), /^Claude session 73% · weekly 41% · Opus 95%( \(export \d+h old\))?$/);
 	assert.equal(statuslineText(snap), s.statuslineText(snap)); // companion agrees
 	assert.equal(usageSummary(snap).session_5h.provenance, 'official');
 	assert.equal(usageSummary(null).available, false);

@@ -99,6 +99,8 @@
 		if (existing) return Promise.resolve(existing);
 		return new Promise((resolve) => {
 			let done = false;
+			let unobserve = () => {};
+			let timeoutId = null;
 			const finish = (el) => {
 				if (done) return;
 				done = true;
@@ -106,11 +108,11 @@
 				clearTimeout(timeoutId);
 				resolve(el);
 			};
-			const unobserve = observe(document.body, { childList: true, subtree: true }, () => {
+			unobserve = observe(document.body, { childList: true, subtree: true }, () => {
 				const el = CC.queryFirst ? CC.queryFirst(selectors) : null;
 				if (el) finish(el);
 			}, { anchorSearch: true });
-			const timeoutId = timeoutMs ? setTimeout(() => finish(null), timeoutMs) : null;
+			timeoutId = timeoutMs ? setTimeout(() => finish(null), timeoutMs) : null;
 		});
 	}
 

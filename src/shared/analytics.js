@@ -35,7 +35,7 @@
 		return {
 			key, label: labelForKey(key), pct: clamp100(raw * scale),
 			resets_at: resetMs ? new Date(resetMs).toISOString() : null,
-			window_hours: num(w.window_hours) > 0 ? w.window_hours : (key.includes('five') || key.includes('session') ? 5 : 168)
+			window_hours: num(w.window_hours) > 0 ? Math.min(w.window_hours, 24 * 31) : (key.includes('five') || key.includes('session') ? 5 : 168)
 		};
 	}
 	/**
@@ -46,13 +46,19 @@
 	 * prepaid_credits/credits {balance,...}, routines/routine_runs
 	 * {used,limit}, plan/tier strings, organization/org {name,uuid}.
 	 */
-	function parseUsageBuckets(raw) {
+	function parseUsageBuckets(raw, scaleHint = null) {
 		if (!raw || typeof raw !== 'object') return null;
 		const out = {};
 		const buckets = [];
-		const scale = raw.windows ? 100 : 1; // SSE fractions vs endpoint %
-		const source = raw.windows && typeof raw.windows === 'object' ? raw.windows : raw;
-		for (const [key, value] of Object.entries(source)) {
+		// Scale is explicit from the caller (endpoint % = 1, SSE
+		// fraction = 100); guessing from a `windows` key mis-scaled
+		// SSE buckets without windows and dropped endpoint buckets
+		// when an empty windows object was present.
+		const scale = scaleHint === 100 || scaleHint === 1 ? scaleHint : (raw.windows ? 100 : 1);
+		// Buckets may sit at top level, inside windows{}, or both.
+		const sources = [raw];
+		if (raw.windows && typeof raw.windows === 'object') sources.push(raw.windows);
+		for (const source of sources) for (const [key, value] of Object.entries(source)) {
 			if (['five_hour', 'seven_day', '5h', '7d', 'session', 'weekly'].includes(key)) continue;
 			if (/^(seven_day|weekly|five_hour|session)[_-]/i.test(key) ||
 				Object.keys(MODEL_LABELS).some((m) => key.toLowerCase() === m || key.toLowerCase().endsWith('_' + m))) {
@@ -60,7 +66,7 @@
 				if (b) buckets.push(b);
 			}
 		}
-		if (buckets.length) out.buckets = buckets;
+		if (buckets.length) out.buckets = [...new Map(buckets.map((b) => [b.key, b])).values()].slice(0, 32);
 		const money = (o) => {
 			if (!o || typeof o !== 'object') return null;
 			const spent = num(o.spent) ?? num(o.used_amount) ?? num(o.amount_used) ?? num(o.current_spend);
@@ -159,9 +165,9 @@
 	// ---------- 3. Context composition / turns-to-full / compaction ----------
 	function contextComposition(parts, limitTokens = 200000) {
 		const entries = Object.entries(parts || {}).filter(([, v]) => num(v) > 0)
-			.map(([key, tokens]) => ({ key, tokens }));
+			.map(([key, tokens]) => ({ key, tokens: Math.min(tokens, 1e9) }));
 		const used = entries.reduce((a, e) => a + e.tokens, 0);
-		const limit = limitTokens > 0 ? limitTokens : 200000;
+		const limit = num(limitTokens) > 0 ? Math.min(limitTokens, 1e9) : 200000;
 		return {
 			parts: entries.map((e) => ({ ...e, pctOfWindow: (e.tokens / limit) * 100, pctOfUsed: used ? (e.tokens / used) * 100 : 0 })),
 			used, free: Math.max(0, limit - used), limit,
@@ -204,6 +210,10 @@
 		default: { input: 3, output: 15 }
 	});
 	function apiEquivalentCost({ inputTokens = 0, outputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0, model = null } = {}) {
+		inputTokens = Math.max(0, num(inputTokens) || 0);
+		outputTokens = Math.max(0, num(outputTokens) || 0);
+		cacheReadTokens = Math.max(0, num(cacheReadTokens) || 0);
+		cacheWriteTokens = Math.max(0, num(cacheWriteTokens) || 0);
 		const p = PRICING[modelFamily(model)];
 		const longTier = inputTokens + cacheReadTokens + cacheWriteTokens > 200000 ? 2 : 1; // >200k tier approx
 		const usd = ((inputTokens * p.input + cacheWriteTokens * p.input * 1.25 + cacheReadTokens * p.input * 0.1) * longTier +
@@ -300,8 +310,8 @@
 		if (useActivity && pct > 0 && pct < 100) {
 			// Spend remaining quota along learned weekday/hour shape.
 			const ratePerWeightedHour = pct / Math.max(1, elapsedMs / 3600000); // approx base
-			let remaining = 100 - pct, t = nowMs;
-			while (remaining > 0 && t < resetMs) {
+			let remaining = 100 - pct, t = nowMs, guard = 0;
+			while (remaining > 0 && t < resetMs && guard++ < 24 * 31) {
 				const d = new Date(t);
 				const w = (weights.weekday[d.getDay()] + weights.hour[d.getHours()]) / 2;
 				remaining -= ratePerWeightedHour * Math.max(0.05, w);
@@ -371,10 +381,17 @@
 		return model ? jumps.filter((j) => !j.model || modelFamily(j.model) === modelFamily(model)) : jumps;
 	}
 	function messagesLeftV2(history, usage, { model = null, contextTokens = null } = {}) {
-		const pct = num(usage?.five_hour?.utilization) ?? num(usage?.seven_day?.utilization);
+		const useWeekly = num(usage?.five_hour?.utilization) === null;
+		const pct = useWeekly ? num(usage?.seven_day?.utilization) : num(usage?.five_hour?.utilization);
 		if (pct === null) return null;
 		if (pct >= 100) return { fresh: 0, thisChat: 0 };
-		const jumps = sessionJumps(history, model);
+		// No-5h plans: weekly jumps, not session jumps at weekly scale.
+		const jumps = useWeekly
+			? (() => { const pts = historyPoints(history, 'weekly'); const out = [];
+				for (let i = 1; i < pts.length; i++) { const j = pts[i].weekly - pts[i - 1].weekly;
+					if (j > 0.01 && j < 50 && pts[i].t - pts[i - 1].t < 6 * 3600000) out.push({ jump: j, model: pts[i].model || null, contextTokens: pts[i].contextTokens || null }); }
+				return model ? out.filter((j) => !j.model || modelFamily(j.model) === modelFamily(model)) : out; })()
+			: sessionJumps(history, model);
 		if (jumps.length < 3) return null;
 		const values = jumps.map((j) => j.jump);
 		const p50 = median(values), p90 = quantile(values, 0.9);
@@ -516,14 +533,32 @@
 		return base.normalizeHistory ? base.normalizeHistory(points) : points;
 	}
 	function mergeHistory(existing, imported) {
-		const byT = new Map();
-		for (const p of [...(base.normalizeHistory ? base.normalizeHistory(existing) : []), ...(Array.isArray(imported) ? imported : [])]) if (p && num(p.t) > 0) byT.set(p.t, p);
-		return [...byT.values()].sort((a, b) => a.t - b.t).slice(-2000);
+		// Union by full point identity, not timestamp alone: two tabs /
+		// two accounts can record different points in the same ms, and
+		// keying by t silently dropped one. Both sides normalized so
+		// imported junk cannot bypass clamping/field allowlists.
+		const norm = base.normalizeHistory ? base.normalizeHistory : (x) => (Array.isArray(x) ? x : []);
+		const byKey = new Map();
+		for (const p of [...norm(existing), ...norm(imported)]) {
+			if (!p || !(num(p.t) > 0)) continue;
+			const key = [p.t, p.accountId || '', p.session, p.weekly, p.conversationId || ''].join('|');
+			byKey.set(key, p);
+		}
+		const merged = [...byKey.values()].sort((a, b) => a.t - b.t);
+		return base.compactHistory ? base.compactHistory(merged) : merged.slice(-2000);
 	}
+	const moneyFormatters = new Map();
 	function formatMoney(amount, currency = 'USD') {
 		if (num(amount) === null) return '';
-		try { return new Intl.NumberFormat('en', { style: 'currency', currency }).format(amount); }
-		catch { return `${currency} ${amount.toFixed(2)}`; }
+		try {
+			let fmt = moneyFormatters.get(currency);
+			if (!fmt) {
+				if (moneyFormatters.size >= 16) moneyFormatters.clear();
+				fmt = new Intl.NumberFormat('en', { style: 'currency', currency });
+				moneyFormatters.set(currency, fmt);
+			}
+			return fmt.format(amount);
+		} catch { return `${currency} ${amount.toFixed(2)}`; }
 	}
 
 	Object.assign(base, {

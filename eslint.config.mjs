@@ -31,6 +31,7 @@ export default [
 			'no-new-func': 'error',
 			'no-script-url': 'error',
 			'no-undef': 'error',
+			'no-use-before-define': ['error', { functions: false, classes: true, variables: true }],
 			'no-unused-vars': ['error', { args: 'none', caughtErrors: 'none' }],
 			'no-dupe-keys': 'error',
 			'no-unreachable': 'error',

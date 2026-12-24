@@ -21,7 +21,16 @@
 	}
 
 	function makeRequestId() {
-		return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+		// Unguessable: the page world can postMessage anything, so a
+		// predictable ID would let page scripts forge cc:response
+		// messages for in-flight requests. 128-bit random when available.
+		try {
+			const bytes = new Uint8Array(16);
+			crypto.getRandomValues(bytes);
+			return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+		} catch {
+			return `${Date.now()}-${Math.random().toString(16).slice(2)}${Math.random().toString(16).slice(2)}`;
+		}
 	}
 
 	class BridgeClient {
@@ -60,7 +69,9 @@
 			const listeners = this._listeners.get(type);
 			if (!listeners) return;
 			for (const fn of listeners) {
-				fn(payload);
+				// One throwing listener must not break the others or
+				// escape into the page's message dispatch.
+				try { fn(payload); } catch { /* listener isolation */ }
 			}
 		}
 
@@ -71,6 +82,7 @@
 		}
 
 		request(kind, payload, { timeoutMs = 10000 } = {}) {
+			if (this._pending.size >= 32) return Promise.reject(new Error('Bridge request queue full'));
 			const requestId = makeRequestId();
 			return new Promise((resolve, reject) => {
 				const timeoutId = setTimeout(() => {
@@ -87,7 +99,7 @@
 						kind,
 						payload
 					},
-					'*'
+					window.location.origin
 				);
 			});
 		}
@@ -113,16 +125,18 @@
 		const runtime = getRuntime();
 		if (!runtime) return Promise.resolve(false);
 
-		if (document.getElementById(CC.DOM.BRIDGE_SCRIPT_ID)) {
+		const existing = document.getElementById(CC.DOM.BRIDGE_SCRIPT_ID);
+		if (existing && existing.src === runtime.getURL('src/injected/bridge.js')) {
 			return Promise.resolve(true);
 		}
+		if (existing) existing.remove(); // page-planted element, not ours
 
 		bridgeReadyPromise = new Promise((resolve) => {
 			const script = document.createElement('script');
 			script.id = CC.DOM.BRIDGE_SCRIPT_ID;
 			script.src = runtime.getURL('src/injected/bridge.js');
 			script.onload = () => resolve(true);
-			script.onerror = () => resolve(false);
+			script.onerror = () => { bridgeReadyPromise = null; script.remove(); resolve(false); };
 			(document.head || document.documentElement).appendChild(script);
 		});
 

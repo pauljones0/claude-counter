@@ -163,3 +163,24 @@ test('popup inventory: every id popup.js looks up exists in popup.html', () => {
 		assert.ok(existsSync(new URL(`../src/popup/${src}`, import.meta.url)), `missing script ${src}`);
 	}
 });
+
+test('tokens smoke: computeConversationMetrics runs (TDZ regression)', async () => {
+	const context = vm.createContext({ console, setTimeout, clearTimeout, Date, Math, JSON, Intl, URL });
+	context.window = context;
+	context.globalThis = context;
+	for (const file of ['usage.js', 'analytics.js', 'advanced.js', 'reliability.js', 'events.js']) {
+		vm.runInContext(readFileSync(new URL(`../src/shared/${file}`, import.meta.url), 'utf8'), context);
+	}
+	vm.runInContext(readFileSync(new URL('../src/content/constants.js', import.meta.url), 'utf8'), context);
+	vm.runInContext(readFileSync(new URL('../src/content/tokens.js', import.meta.url), 'utf8'), context);
+	const metrics = await context.ClaudeCounter.tokens.computeConversationMetrics({
+		model: 'claude-sonnet-4',
+		current_leaf_message_uuid: 'b',
+		chat_messages: [
+			{ uuid: 'a', sender: 'human', parent_message_uuid: null, content: [{ type: 'text', text: 'hello there, count my tokens please' }] },
+			{ uuid: 'b', sender: 'assistant', parent_message_uuid: 'a', content: [{ type: 'text', text: 'sure, here is a reply with some words' }] }
+		]
+	});
+	assert.ok(metrics && metrics.totalTokens > 0, 'metrics computed');
+	assert.ok(metrics.composition && Array.isArray(metrics.composition.parts));
+});

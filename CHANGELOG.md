@@ -6,6 +6,49 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed (round 2 audit)
+- Token counter was dead: `computeConversationMetrics` threw a TDZ
+  ReferenceError on every call. Fixed, with a smoke test and
+  `no-use-before-define` lint so it can't recur silently.
+- Hostile/malformed payloads can no longer hang or crash the popup:
+  reset times and window lengths are clamped at parse time (a year-9999
+  reset or `window_hours: 1e9` previously looped for billions of
+  steps), invalid history timestamps are dropped, NaN buckets can't
+  become the binding window, model buckets (`five_hour_opus`) are no
+  longer misread as the session window, bucket scale is explicit
+  (SSE fraction vs endpoint %), limits/buckets arrays are capped.
+- Endpoint payloads replace wholesale (removed buckets/plan changes
+  take effect; only partial SSE frames merge-fallback). Slow usage
+  fetches can't overwrite newer SSE data or mislabel another org.
+  Clear-history also clears profile histories + forecast log and open
+  tabs no longer resurrect it. Alerts skip org switches; queue
+  reminder expires instead of firing weeks later and clears on
+  disable; badge writes serialize; root manifest background order
+  fixed (+ guard test). Companion statusline strips ANSI/control
+  chars and shows export age. Popup re-renders every 30s; stale
+  draft/context rows hide.
+- Multi-tab: storage writes re-read + merge inside a Web Lock and tabs
+  adopt each other's newer snapshot/history/profiles/context, so tabs
+  no longer last-writer-wins clobber each other. History merge keys by
+  full point identity (same-ms points from different accounts kept).
+- Bridge trust boundary: 128-bit random request IDs, exact-origin
+  postMessage (no `*`), pending-request cap, listener isolation, and
+  page-side replay dedupe + per-kind rate limiting so page scripts
+  can't forge responses or hammer the usage endpoint.
+- Event inbox suppresses stale transitions (snapshot older than
+  30 min or readings >6h apart); badge greys out when stale.
+
+### Performance (round 2)
+- Cached Intl formatters: percent 22.1→0.7us/call, money 26.4→0.8,
+  Pacific peak check 76.1→6.4 (measured, 20k calls).
+
+### Added (round 2)
+- Daily weekly budget (%/day to finish at cap), measured per-reply
+  cost with replies-left range and expensive-chat detector (>1.8x
+  median elsewhere), in the popup. Seeded fuzz/property tests over
+  parsers/settings/history/events/bridge validation plus audit
+  regressions (78 tests).
+
 ### Fixed
 - Previous account's usage/history no longer restored as the current
   account's after an org switch; partial SSE payloads no longer erase
