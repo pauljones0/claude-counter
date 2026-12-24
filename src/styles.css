@@ -81,9 +81,18 @@
 
 
 
-.cc-bar__fill.cc-warn {
-	background: var(--cc-fill-warn);
+.cc-bar__fill.cc-warn { background: var(--cc-fill-warn); }
+/* Severity encoding: same states as the popup bars. */
+.cc-bar__fill.sev-ok { background: var(--cc-sev-ok, var(--cc-fill)); }
+.cc-bar__fill.sev-watch { background: var(--cc-sev-watch, var(--cc-fill)); }
+.cc-bar__fill.sev-risk, .cc-bar__fill.sev-limit { background: var(--cc-sev-risk, var(--cc-fill-warn)); }
+.cc-binding { font-weight: 700; }
+.cc-refresh {
+	font: inherit; cursor: pointer; background: transparent; border: 0;
+	border-radius: 999px; padding: 1px 5px; opacity: .65; line-height: 1;
 }
+.cc-refresh:hover, .cc-refresh:focus-visible { opacity: 1; }
+.cc-refresh.cc-refreshing { opacity: .35; cursor: default; }
 
 .cc-bar__marker {
 	position: absolute;
@@ -136,15 +145,16 @@
 	display: none !important;
 }
 
-.cc-stale { color: #b3261e; }
+.cc-stale { color: var(--cc-risk-text, #b3261e); }
 .cc-sponsored { display: inline-flex; align-items: center; gap: 4px; }
 .cc-sponsoredDismiss {
 	border: 0; background: transparent; color: inherit;
 	cursor: pointer; font: inherit; padding: 0 2px;
 }
 
-.cc-pace--over { color: #b3261e; font-weight: 600; }
-.cc-pace--under { color: #4c7a57; }
+.cc-pace--over { color: var(--cc-risk-text, #b3261e); font-weight: 650; }
+.cc-pace--under { color: var(--cc-ok-text, #38603f); font-weight: 600; }
+.cc-pace--on { font-weight: 600; }
 .cc-exportButton { font: inherit; cursor: pointer; background: transparent; border: 0; border-radius: 999px; padding: 1px 7px; opacity: .55; }
 .cc-exportButton:hover, .cc-exportButton:focus-visible { opacity: 1; }
 .cc-presend { font-style: italic; }

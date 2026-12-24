@@ -22,24 +22,30 @@ Approximate token count for your current conversation, with a mini progress bar 
 Live countdown showing how long your conversation stays cached. This matters because **cache reads are free on subscription plans** — if you send a message while cached (within 5 minutes of the last response), your entire conversation history costs zero credits. The timer tells you the optimal window to keep chatting.
 
 ### Usage Bars
-Session (5-hour) and weekly (7-day) usage bars with percentage and reset countdowns. These are **more accurate than Claude's own /usage page** because they use the unrounded utilization fractions from Claude's live SSE stream rather than the rounded percentages.
+Session (5-hour) and weekly (7-day) usage bars leading with **% left**
+(used secondary), absolute + relative reset times, and the binding
+limit named. These are **more accurate than Claude's own /usage page** because they use the unrounded utilization fractions from Claude's live SSE stream rather than the rounded percentages.
 
-- Bars turn red at 90% utilization as a warning
-- A vertical marker shows your current position in the time window
-- Click to manually refresh usage data
+- Bar colour encodes severity: green ok, amber watch (≥70% used or over
+  pace), red risk (≥90%)
+- A tick marks even pace; the verdict is plain — ● Ahead, ◆ On pace,
+  ▲ At risk (precise gap in the tooltip)
+- Refresh button in the popup and composer row
 - Stale data is labelled with its age instead of silently showing old numbers
 
 ### Toolbar Badge, Popup, and Settings
-The toolbar icon shows the binding limit at a glance (`73`, or `W95` when
-the weekly cap is the binding one) and turns orange at 80%, red at 95%.
+The toolbar badge shows % left on the binding limit at a glance (`27`,
+or `W5` when the weekly cap binds), coloured by the same severity
+states as the bars.
 Click it for a popup with both windows, reset countdowns, and settings:
 toggle the token counter, cache timer, usage bars, and badge, or opt in
 to notifications when you cross 80% / 95% of a limit.
 
 ### Pace Forecast, History, and Export
-- **Pace:** each bar's marker is even pace. The popup and composer say
-  e.g. "1d 5h over pace" and, at your current burn rate, when you would
-  hit the limit. "~N typical messages left" is estimated from your own
+- **Pace:** each bar's tick is even pace (legend is a one-time,
+  dismissible hint; after that it's tooltip-only). The verdict is
+  Ahead / On pace / At risk, with the precise gap and limit ETA in
+  the tooltip. "~N typical messages left" is estimated from your own
   recorded usage jumps, never from a server.
 - **Local history:** usage points are recorded in your browser only
   (throttled, capped at 90 days), shown as a trend sparkline in the
@@ -57,7 +63,7 @@ to notifications when you cross 80% / 95% of a limit.
   routine runs, plan, and org are parsed defensively from the usage/SSE
   payloads already received and shown only when present (never as fake
   zeros). No undocumented endpoints are fetched for them. The badge and
-  headline follow the binding cap (e.g. `O95` for Opus). Polling backs
+  headline follow the binding cap (e.g. `O5` = Opus, 5% left). Polling backs
   off exponentially after 429/5xx; switching org/account clears cached
   snapshot and history.
 - **Token tiers**: measured server `input_tokens` when present, otherwise
@@ -109,7 +115,7 @@ to notifications when you cross 80% / 95% of a limit.
 - **Multi-account profiles**: switching org/account keeps each
   account's snapshot/history (bounded, local only) and the popup lists
   them side by side; Enterprise/API spend is shown only if a payload
-  carries it. Percentages can show used or remaining.
+  carries it. Percentages lead with % left by default; Settings can flip the lead to % used.
 - **Attribution + period comparison**: local-history burn by
   model/conversation/project/day, 7/30/90-day comparisons, and a
   Monday weekly digest (popup download + optional notification).

@@ -6,6 +6,26 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (UX round 3)
+- % left leads everywhere (popup, composer row, toolbar badge, floating
+  pill); % used is secondary. Settings can flip the lead back to used.
+- Plain pace verdict with shape — ● Ahead, ◆ On pace, ▲ At risk —
+  precise gap in the tooltip. Bar colour encodes severity (green ok,
+  amber watch, red risk), in the popup, composer and badge alike.
+- Resets show absolute + precise relative ("Resets 4:32 PM · in 1h 04m");
+  the binding limit is named on its window (or in a note when a
+  per-model bucket binds). Tick legend is a dismissible one-time hint.
+- Details/Settings compress to one line each with a circled-chevron
+  affordance; secondary text is larger and higher-contrast; visible
+  refresh buttons in the popup (storage-flag request to an open
+  claude.ai tab, no new permission) and composer row.
+- Dark icon fix: brighter tile (#d97757, 5.4:1 on dark toolbars) with a
+  defined edge and 50% tracks; in-page dark detection falls back to
+  class/OS preference when `data-mode` is absent.
+- Welcome cut by a third (275 → ~170 words, no repetition): pin-first
+  CTA, toolbar badge shown, mock labels match the popup/composer
+  exactly, plain composer row.
+
 ### Changed (UX clarity pass)
 - Percentages always name their direction ("73.4% used" / "left"), in
   the popup and the in-page row. "~N messages left" now sits inside the

@@ -6,10 +6,10 @@
  *   1. Header row (next to chat menu): shows "~N tokens" with a mini
  *      context-length bar, plus a "cached for M:SS" countdown timer.
  *
- *   2. Usage row (below the composer toolbar): shows session (5h) and
- *      weekly (7d) usage bars with percentage + reset countdown text.
- *      Bars turn red at 90% and solid at 100%. A vertical marker line
- *      shows your current position within the time window.
+ *   2. Usage row (below the composer toolbar): plain "% left" for the
+ *      session (5h) and weekly (7d) windows, severity-coloured bars,
+ *      binding window bold, plain pace verdict, refresh button.
+ *      Precise used/reset numbers live in the tooltips.
  *
  * The class is theme-aware — it watches <html data-mode="dark|light">
  * and updates bar colors accordingly. All elements use claude.ai's own
@@ -32,30 +32,6 @@
 		const minutes = Math.floor(totalSeconds / 60);
 		const seconds = totalSeconds % 60;
 		return `${minutes}:${String(seconds).padStart(2, '0')}`;
-	}
-
-	function formatResetCountdown(timestampMs) {
-		// <= 0: reset time reached
-		const diffMs = timestampMs - Date.now();
-		if (diffMs <= 0) return '0s';
-
-		// < 1 min: show seconds
-		const totalSeconds = Math.floor(diffMs / 1000);
-		if (totalSeconds < 60) return `${totalSeconds}s`;
-
-		// < 1 hour: show minutes
-		const totalMinutes = Math.round(totalSeconds / 60);
-		if (totalMinutes < 60) return `${totalMinutes}m`;
-
-		// < 1 day: show hours
-		const hours = Math.floor(totalMinutes / 60);
-		const minutes = totalMinutes % 60;
-		if (hours < 24) return `${hours}h ${minutes}m`;
-
-		// >= 1 day: show days
-		const days = Math.floor(hours / 24);
-		const remHours = hours % 24;
-		return `${days}d ${remHours}h`;
 	}
 
 	function setupTooltip(element, tooltip, { topOffset = 10 } = {}) {
@@ -168,20 +144,27 @@
 
 		getProgressChrome() {
 			const root = document.documentElement;
-			const modeDark = root.dataset?.mode === 'dark';
-			const modeLight = root.dataset?.mode === 'light';
-			const isDark = modeDark && !modeLight;
+			const mode = root.dataset?.mode;
+			const isDark = mode === 'dark' ? true
+				: mode === 'light' ? false
+				: root.classList?.contains('dark')
+					|| !!globalThis.matchMedia?.('(prefers-color-scheme: dark)')?.matches;
 
 			return {
+				isDark,
 				strokeColor: isDark ? CC.COLORS.PROGRESS_OUTLINE_DARK : CC.COLORS.PROGRESS_OUTLINE_LIGHT,
 				fillColor: isDark ? CC.COLORS.PROGRESS_FILL_DARK : CC.COLORS.PROGRESS_FILL_LIGHT,
 				markerColor: isDark ? CC.COLORS.PROGRESS_MARKER_DARK : CC.COLORS.PROGRESS_MARKER_LIGHT,
-				boldColor: isDark ? CC.COLORS.BOLD_DARK : CC.COLORS.BOLD_LIGHT
+				boldColor: isDark ? CC.COLORS.BOLD_DARK : CC.COLORS.BOLD_LIGHT,
+				sevOk: isDark ? CC.COLORS.SEV_OK_DARK : CC.COLORS.SEV_OK_LIGHT,
+				sevWatch: isDark ? CC.COLORS.SEV_WATCH_DARK : CC.COLORS.SEV_WATCH_LIGHT,
+				sevRisk: isDark ? CC.COLORS.SEV_RISK_DARK : CC.COLORS.SEV_RISK_LIGHT
 			};
 		}
 
 		refreshProgressChrome() {
-			const { strokeColor, fillColor, markerColor } = this.getProgressChrome();
+			const chrome = this.getProgressChrome();
+			const { strokeColor, fillColor, markerColor } = chrome;
 
 			const applyBarChrome = (bar, { fillWarn } = {}) => {
 				if (!bar) return;
@@ -189,7 +172,14 @@
 				bar.style.setProperty('--cc-fill', fillColor);
 				bar.style.setProperty('--cc-fill-warn', fillWarn ?? fillColor);
 				bar.style.setProperty('--cc-marker', markerColor);
+				bar.style.setProperty('--cc-sev-ok', chrome.sevOk);
+				bar.style.setProperty('--cc-sev-watch', chrome.sevWatch);
+				bar.style.setProperty('--cc-sev-risk', chrome.sevRisk);
 			};
+			if (this.usageLine) {
+				this.usageLine.style.setProperty('--cc-ok-text', chrome.isDark ? '#9cc7a6' : '#38603f');
+				this.usageLine.style.setProperty('--cc-risk-text', chrome.isDark ? '#f08a80' : '#b3261e');
+			}
 
 			applyBarChrome(this.lengthBar, { fillWarn: fillColor });
 			applyBarChrome(this.sessionBar, { fillWarn: CC.COLORS.RED_WARNING });
@@ -243,7 +233,7 @@
 		_observeDom() {
 			if (!CC.domWatch) return;
 			CC.domWatch.observe(document.documentElement,
-				{ attributes: true, attributeFilter: ['data-mode'] },
+				{ attributes: true, attributeFilter: ['data-mode', 'class'] },
 				() => this.refreshProgressChrome());
 			this._scopeDomWatch();
 		}
@@ -287,15 +277,15 @@
 			const bits = [];
 			const session = this.lastUsage?.five_hour?.utilization;
 			const weekly = this.lastUsage?.seven_day?.utilization;
-			if (typeof session === 'number') bits.push(`Session ${Math.round(session)}%`);
-			if (typeof weekly === 'number') bits.push(`Weekly ${Math.round(weekly)}%`);
+			if (typeof session === 'number') bits.push(`Session ${Math.round(100 - session)}% left`);
+			if (typeof weekly === 'number') bits.push(`Weekly ${Math.round(100 - weekly)}% left`);
 			return bits.length ? `Claude · ${bits.join(' · ')}` : 'Claude Counter';
 		}
 
 		_initUsageLine() {
 			this.usageLine = document.createElement('div');
 			this.usageLine.className =
-				'text-text-400 text-[11px] cc-usageRow cc-hidden flex flex-row items-center gap-3 w-full';
+				'text-text-400 text-[12px] cc-usageRow cc-hidden flex flex-row items-center gap-3 w-full';
 			this.usageLine.setAttribute('data-cc', 'usage');
 
 			this.sessionUsageSpan = document.createElement('span');
@@ -347,6 +337,24 @@
 			this.sponsoredLine = document.createElement('span');
 			this.sponsoredLine.className = 'cc-usageText cc-sponsored cc-hidden';
 
+			// Visible refresh affordance (the whole row also refreshes).
+			this.refreshButton = document.createElement('button');
+			this.refreshButton.type = 'button';
+			this.refreshButton.className = 'cc-refresh';
+			this.refreshButton.textContent = '\u21bb';
+			this.refreshButton.title = 'Refresh usage';
+			this.refreshButton.setAttribute('aria-label', 'Refresh usage');
+			this.refreshButton.addEventListener('click', async (e) => {
+				e.stopPropagation();
+				if (!this.onUsageRefresh || this.refreshingUsage) return;
+				this.refreshingUsage = true;
+				this.refreshButton.classList.add('cc-refreshing');
+				try { await this.onUsageRefresh(); } finally {
+					this.refreshButton.classList.remove('cc-refreshing');
+					this.refreshingUsage = false;
+				}
+			});
+
 			this.usageLine.appendChild(this.sessionGroup);
 			this.usageLine.appendChild(this.weeklyGroup);
 			this.usageLine.appendChild(this.bucketSpan);
@@ -354,6 +362,7 @@
 			this.usageLine.appendChild(this.preSendSpan);
 			this.usageLine.appendChild(this.staleSpan);
 			this.usageLine.appendChild(this.sponsoredLine);
+			this.usageLine.appendChild(this.refreshButton);
 
 			this.refreshProgressChrome();
 
@@ -386,17 +395,10 @@
 				{ topOffset: 8 }
 			);
 
-			setupTooltip(
-				this.sessionGroup,
-				makeTooltip("Session (5h). Line = even pace."),
-				{ topOffset: 8 }
-			);
-
-			setupTooltip(
-				this.weeklyGroup,
-				makeTooltip("Weekly (7d). Line = even pace."),
-				{ topOffset: 8 }
-			);
+			this.sessionTooltip = makeTooltip("Session · 5h. Tick = even pace.");
+			setupTooltip(this.sessionGroup, this.sessionTooltip, { topOffset: 8 });
+			this.weeklyTooltip = makeTooltip("Weekly · 7d. Tick = even pace.");
+			setupTooltip(this.weeklyGroup, this.weeklyTooltip, { topOffset: 8 });
 		}
 
 		applySettings(settings) {
@@ -464,17 +466,20 @@
 			// Show the binding window's pace: whichever is closer to cap.
 			const binding = CC.shared.bindingUsage(this.lastUsage);
 			const chosen = binding ? (pace[binding.key] || pace.seven_day || pace.five_hour) : null;
-			const text = chosen ? CC.shared.paceText(chosen) : '';
-			const bits = text ? [text] : [];
+			// Plain verdict + shape; precise gap in the tooltip.
+			const verdict = chosen && CC.shared.paceVerdict ? CC.shared.paceVerdict(chosen) : null;
+			const bits = verdict ? [`${verdict.shape} ${verdict.label}`] : [];
 			// Working-hours / peak heuristics live in popup Details;
 			// in-page they only ride along as the pace tooltip.
 			const peak = CC.shared.pacificPeakInfo
 				? CC.shared.pacificPeakInfo(Date.now(), this.settings || {}, this.lastUsage) : null;
 			this.paceSpan.textContent = bits.join(' · ');
-			this.paceSpan.title = peak?.deferAdvice || '';
+			this.paceSpan.title = [chosen ? CC.shared.paceText(chosen) : '', 'Tick = even pace', peak?.deferAdvice || '']
+				.filter(Boolean).join(' · ');
 			this.paceSpan.classList.toggle('cc-hidden', !bits.length);
 			this.paceSpan.classList.toggle('cc-pace--over', chosen?.status === 'over');
 			this.paceSpan.classList.toggle('cc-pace--under', chosen?.status === 'under');
+			this.paceSpan.classList.toggle('cc-pace--on', chosen?.status === 'on');
 		}
 
 		_renderStale() {
@@ -689,22 +694,36 @@
 				!!(usage?.buckets?.length);
 			this.usageLine?.classList.toggle('cc-hidden', !hasAnyUsage || (this.settings && !this.settings.showUsageBars));
 
+			const binding = CC.shared?.bindingUsage ? CC.shared.bindingUsage(usage) : null;
+			const paceAll = CC.shared?.paceForecast ? CC.shared.paceForecast(usage) : {};
+			const leadLeft = !this.settings || this.settings.usageDisplay !== 'used';
+			const plainPct = (raw) => leadLeft
+				? `${Math.round(100 - raw)}% left` : `${Math.round(raw)}% used`;
+			const applyWindow = (span, fill, tip, label, win, pace, isBinding) => {
+				const rawPct = win.utilization;
+				span.textContent = `${label} ${plainPct(rawPct)}`;
+				span.classList.toggle('cc-binding', !!isBinding);
+				span.title = isBinding ? 'Binding limit' : '';
+				const width = Math.max(0, Math.min(100, rawPct));
+				fill.style.width = `${width}%`;
+				const severity = CC.shared?.severityFor ? CC.shared.severityFor(rawPct, pace) : null;
+				fill.className = `cc-bar__fill${severity ? ` sev-${severity}` : ''}`;
+				if (tip) {
+					tip.textContent = `${label} · ${Math.round((100 - rawPct) * 10) / 10}% left · ${Math.round(rawPct * 10) / 10}% used`
+						+ `${isBinding ? ' · binding limit' : ''}`
+						+ `${CC.shared?.resetLabel ? `\n${CC.shared.resetLabel(win)}` : ''}\nTick = even pace.`;
+				}
+			};
+
 			if (session && typeof session.utilization === 'number') {
-				const rawPct = session.utilization;
-				const pct = Math.round(rawPct * 10) / 10;
 				this.sessionResetMs = session.resets_at ? Date.parse(session.resets_at) : null;
 				this.sessionWindowStartMs = this.sessionResetMs ? this.sessionResetMs - 5 * 60 * 60 * 1000 : null;
-				const resetText = this.sessionResetMs ? ` · resets in ${formatResetCountdown(this.sessionResetMs)}` : '';
-				this.sessionUsageSpan.textContent = `Session: ${pct}% used${resetText}`;
-
-				const width = Math.max(0, Math.min(100, rawPct));
-				this.sessionBarFill.style.width = `${width}%`;
-				this.sessionBarFill.classList.toggle('cc-warn', width >= 90);
-				this.sessionBarFill.classList.toggle('cc-full', width >= 99.5);
+				applyWindow(this.sessionUsageSpan, this.sessionBarFill, this.sessionTooltip,
+					'Session', session, paceAll.five_hour, binding?.key === 'five_hour');
 			} else {
 				this.sessionUsageSpan.textContent = '';
 				this.sessionBarFill.style.width = '0%';
-				this.sessionBarFill.classList.remove('cc-warn', 'cc-full');
+				this.sessionBarFill.className = 'cc-bar__fill';
 				this.sessionResetMs = null;
 				this.sessionWindowStartMs = null;
 			}
@@ -719,24 +738,16 @@
 			if (hasWeekly) {
 				this.weeklyUsageSpan.classList.remove('cc-hidden');
 				this.weeklyBar.classList.remove('cc-hidden');
-
-				const rawPct = weekly.utilization;
-				const pct = Math.round(rawPct * 10) / 10;
 				this.weeklyResetMs = weekly.resets_at ? Date.parse(weekly.resets_at) : null;
 				this.weeklyWindowStartMs = this.weeklyResetMs ? this.weeklyResetMs - 7 * 24 * 60 * 60 * 1000 : null;
-				const resetText = this.weeklyResetMs ? ` · resets in ${formatResetCountdown(this.weeklyResetMs)}` : '';
-				this.weeklyUsageSpan.textContent = `Weekly: ${pct}% used${resetText}`;
-
-				const width = Math.max(0, Math.min(100, rawPct));
-				this.weeklyBarFill.style.width = `${width}%`;
-				this.weeklyBarFill.classList.toggle('cc-warn', width >= 90);
-				this.weeklyBarFill.classList.toggle('cc-full', width >= 99.5);
+				applyWindow(this.weeklyUsageSpan, this.weeklyBarFill, this.weeklyTooltip,
+					'Weekly', weekly, paceAll.seven_day, binding?.key === 'seven_day');
 			} else {
 				this.weeklyUsageSpan.classList.add('cc-hidden');
 				this.weeklyBar.classList.add('cc-hidden');
 				this.weeklyResetMs = null;
 				this.weeklyWindowStartMs = null;
-				this.weeklyBarFill.classList.remove('cc-warn', 'cc-full');
+				this.weeklyBarFill.className = 'cc-bar__fill';
 			}
 
 			// Per-model/extra buckets + credits/routines, only when present.
@@ -744,9 +755,9 @@
 				const bits = [];
 				// Less is more: in-page only a bucket near its cap earns
 				// pixels; the full list lives in the popup's Details.
-				for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) { if (b && typeof b.pct === 'number' && b.pct >= 80) bits.push(`${b.label || b.key || 'Limit'} ${Math.round(b.pct)}%`); }
+				for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) { if (b && typeof b.pct === 'number' && b.pct >= 80) bits.push(`${b.label || b.key || 'Limit'} ${Math.round(100 - b.pct)}% left`); }
 				for (const [label, v] of [['credits', usage?.credits?.pct], ['routines', usage?.routines?.pct], ['enterprise', usage?.enterprise?.pct], ['API', usage?.apiSpend?.pct]]) {
-					if (typeof v === 'number' && v >= 80) bits.push(`${label} ${Math.round(v)}%`);
+					if (typeof v === 'number' && v >= 80) bits.push(`${label} ${Math.round(100 - v)}% left`);
 				}
 				this.bucketSpan.textContent = bits.join(' · ');
 				this.bucketSpan.classList.toggle('cc-hidden', !bits.length);
@@ -800,23 +811,7 @@
 				this._renderHeader();
 			}
 
-			// Reset countdown text + time markers
-			if (this.sessionResetMs && this.sessionUsageSpan?.textContent) {
-				const idx = this.sessionUsageSpan.textContent.indexOf('· resets in');
-				if (idx !== -1) {
-					const prefix = this.sessionUsageSpan.textContent.slice(0, idx + '· resets in '.length);
-					this.sessionUsageSpan.textContent = `${prefix}${formatResetCountdown(this.sessionResetMs)}`;
-				}
-			}
-
-			if (this.weeklyResetMs && this.weeklyUsageSpan?.textContent) {
-				const idx = this.weeklyUsageSpan.textContent.indexOf('· resets in');
-				if (idx !== -1) {
-					const prefix = this.weeklyUsageSpan.textContent.slice(0, idx + '· resets in '.length);
-					this.weeklyUsageSpan.textContent = `${prefix}${formatResetCountdown(this.weeklyResetMs)}`;
-				}
-			}
-
+			// Time markers + pace verdict (reset lives in the tooltip).
 			this._updateMarkers();
 			this._renderPace();
 			this._renderStale();

@@ -29,46 +29,60 @@
 	applyLocale();
 
 	function resetText(w) {
-		const ms = shared.parseResetMs(w?.resets_at);
-		if (!ms) return '';
-		const diff = ms - Date.now();
-		if (diff <= 0) return 'reset due — refresh on claude.ai';
-		return `resets in ${shared.formatDurationMs(diff)}`;
+		return shared.resetLabel ? shared.resetLabel(w) : '';
 	}
 
-	function renderWindow(prefix, w, pace) {
+	const fmtPct = (v) => `${Math.round(v * 10) / 10}%`;
+
+	function renderWindow(prefix, w, pace, isBinding) {
 		const pct = w && typeof w.utilization === 'number' ? w.utilization : null;
-		const shown = pct === null ? null : (shared.displayPct ? shared.displayPct(pct, settings) : pct);
-		// Always name the direction: a bare "73%" reads as either used
-		// or remaining. The unit rides smaller than the number.
+		// Lead with % left (used secondary), unless the user flipped the
+		// setting. Both numbers always show; direction is never ambiguous.
+		const leadLeft = settings.usageDisplay !== 'used';
 		const pctEl = $(`${prefix}-pct`);
-		if (shown === null) {
+		const usedEl = $(`${prefix}-used`);
+		if (pct === null) {
 			pctEl.textContent = '—';
+			usedEl.textContent = '';
 		} else {
-			pctEl.textContent = `${Math.round(shown * 10) / 10}%`;
+			const left = Math.max(0, 100 - pct);
+			pctEl.textContent = fmtPct(leadLeft ? left : pct);
 			const unit = document.createElement('span');
 			unit.className = 'pct-unit';
-			unit.textContent = settings.usageDisplay === 'remaining' ? ' left' : ' used';
+			unit.textContent = leadLeft ? ' left' : ' used';
 			pctEl.appendChild(unit);
+			usedEl.textContent = leadLeft ? `${fmtPct(pct)} used` : `${fmtPct(left)} left`;
 		}
+		$(`${prefix}-binding`).hidden = !isBinding || pct === null;
 		const fill = $(`${prefix}-fill`);
 		fill.style.width = `${pct === null ? 0 : Math.max(0, Math.min(100, pct))}%`;
-		fill.classList.toggle('warn', pct !== null && pct >= 90);
+		// Bar colour encodes severity state, not which window it is.
+		const severity = shared.severityFor ? shared.severityFor(pct, pace) : null;
+		fill.className = `fill${severity ? ` sev-${severity}` : ''}`;
 		const bar = $(`${prefix}-bar`);
 		if (pct === null) bar.removeAttribute('aria-valuenow');
-		else { bar.setAttribute('aria-valuenow', String(Math.round(pct))); bar.setAttribute('aria-valuetext', `${prefix}: ${shared.formatPct ? shared.formatPct(pct, locale) : Math.round(pct)+'%'} used${resetText(w) ? ', ' + resetText(w) : ''}`); }
+		else {
+			bar.setAttribute('aria-valuenow', String(Math.round(pct)));
+			bar.setAttribute('aria-valuetext',
+				`${prefix}: ${fmtPct(Math.max(0, 100 - pct))} left, ${fmtPct(pct)} used${isBinding ? ', binding limit' : ''}${resetText(w) ? ', ' + resetText(w) : ''}`);
+		}
 		$(`${prefix}-reset`).textContent = resetText(w);
 		const paceEl = $(`${prefix}-pace`);
 		const marker = $(`${prefix}-marker`);
-		if (settings.showPace && pace && pace.expectedPct !== null) {
-			paceEl.textContent = shared.paceText(pace);
-			paceEl.className = pace.status === 'over' ? 'pace-over' : pace.status === 'under' ? 'pace-under' : '';
+		const verdict = settings.showPace && shared.paceVerdict ? shared.paceVerdict(pace) : null;
+		if (verdict) {
+			// Plain verdict + shape; the precise gap lives in the tooltip.
+			paceEl.textContent = `${verdict.shape} ${verdict.label}`;
+			paceEl.className = `verdict verdict-${verdict.key}`;
+			paceEl.title = `${shared.paceText(pace)} · tick = even pace`;
+			paceEl.hidden = false;
 			marker.hidden = false;
 			marker.style.left = `${Math.max(0, Math.min(100, pace.expectedPct))}%`;
-			marker.title = 'Even-pace tick';
+			marker.title = 'Tick = even pace';
 		} else {
 			paceEl.textContent = '';
-			paceEl.className = '';
+			paceEl.className = 'verdict';
+			paceEl.hidden = true;
 			marker.hidden = true;
 		}
 	}
@@ -117,7 +131,7 @@
 		const bits = [];
 		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
 			if (!b || typeof b.pct !== 'number') continue;
-			bits.push(`${b.label || b.key || 'Limit'} weekly: ${Math.round(b.pct * 10) / 10}% used${b.resets_at ? ` · resets in ${shared.formatDurationMs(Date.parse(b.resets_at) - Date.now())}` : ''}`);
+			bits.push(`${b.label || b.key || 'Limit'} weekly: ${fmtPct(Math.max(0, 100 - b.pct))} left · ${fmtPct(b.pct)} used${b.resets_at ? ` · ${shared.resetLabel(b)}` : ''}`);
 		}
 		if (usage?.credits) {
 			const c = usage.credits;
@@ -249,7 +263,7 @@
 			$('profiles').replaceChildren(...profileRows.map((r) => {
 				const d = document.createElement('div');
 				d.className = 'row';
-				d.textContent = `${r.label}${r.plan ? ` (${r.plan})` : ''}: ${r.sessionPct === null ? 'no 5h limit' : `session ${Math.round(r.sessionPct)}% used`} · weekly ${r.weeklyPct === null ? '—' : `${Math.round(r.weeklyPct)}% used`} · updated ${r.updatedAt ? shared.formatAge(r.updatedAt) : 'never'}`;
+				d.textContent = `${r.label}${r.plan ? ` (${r.plan})` : ''}: ${r.sessionPct === null ? 'no 5h limit' : `session ${Math.round(100 - r.sessionPct)}% left`} · weekly ${r.weeklyPct === null ? '—' : `${Math.round(100 - r.weeklyPct)}% left`} · updated ${r.updatedAt ? shared.formatAge(r.updatedAt) : 'never'}`;
 				return d;
 			}));
 		}
@@ -322,10 +336,21 @@
 		$('events-section').hidden = !evts.length;
 		if (evts.length) $('events').replaceChildren(...evts.map((e) => { const d = document.createElement('p'); d.textContent = e.text; if (e.severity === 'warn') d.className = 'warn-text'; return d; }));
 		const pace = shared.paceForecast(usage);
+		const binding = shared.bindingUsage ? shared.bindingUsage(usage) : null;
 		$('session-block').hidden = !!(usage && !usage.five_hour && usage.seven_day);
-		renderWindow('session', usage?.five_hour, pace.five_hour);
-		renderWindow('weekly', usage?.seven_day, pace.seven_day);
-		$('pace-legend').hidden = $('session-marker').hidden && $('weekly-marker').hidden;
+		renderWindow('session', usage?.five_hour, pace.five_hour, binding?.key === 'five_hour');
+		renderWindow('weekly', usage?.seven_day, pace.seven_day, binding?.key === 'seven_day');
+		// A per-model bucket can bind instead of either headline window;
+		// name it rather than leaving the chip missing.
+		const bindingNote = $('binding-note');
+		const bucketBinds = binding && binding.key !== 'five_hour' && binding.key !== 'seven_day';
+		bindingNote.hidden = !bucketBinds;
+		if (bucketBinds) {
+			bindingNote.textContent = `Binding limit: ${binding.label || binding.key} · ${fmtPct(Math.max(0, 100 - binding.pct))} left (${fmtPct(binding.pct)} used)`;
+		}
+		// Tick legend is a one-time hint: dismissible, then tooltip only.
+		$('pace-legend').hidden = settings.paceLegendDismissed
+			|| ($('session-marker').hidden && $('weekly-marker').hidden);
 		renderStatus();
 		$('empty').hidden = !!usage || snapshot?.state === 'no-limits';
 		const noLimits = $('no-limits');
@@ -427,6 +452,36 @@
 		render();
 	});
 
+	$('pace-legend-dismiss').addEventListener('click', async () => {
+		settings = { ...settings, paceLegendDismissed: true };
+		await saveSettings();
+		render();
+	});
+
+	// Refresh affordance: ask any open claude.ai tab (via a storage flag
+	// the content script watches — no new permission) to re-fetch usage.
+	// The spinner clears when a newer snapshot lands, or after a timeout
+	// with a plain hint if no tab answered.
+	let refreshTimer = null;
+	function stopRefreshing(hint) {
+		clearTimeout(refreshTimer);
+		refreshTimer = null;
+		const btn = $('refresh');
+		btn.classList.remove('spinning');
+		btn.disabled = false;
+		if (hint) $('status-text').textContent = hint;
+	}
+	$('refresh').addEventListener('click', async () => {
+		const btn = $('refresh');
+		if (btn.disabled) return;
+		btn.disabled = true;
+		btn.classList.add('spinning');
+		$('status-text').textContent = 'Refreshing…';
+		if (demo) { refreshTimer = setTimeout(() => { stopRefreshing(); renderStatus(); }, 600); return; }
+		await ext.storage.local.set({ ccRefreshRequest: Date.now() });
+		refreshTimer = setTimeout(() => stopRefreshing('Open claude.ai to refresh'), 5000);
+	});
+
 	$('import-history').addEventListener('change', async (e) => {
 		const file = e.target.files?.[0];
 		e.target.value = ''; // allow re-importing the same file
@@ -519,7 +574,7 @@
 		if (area !== 'local') return;
 		if (!['ccSnapshot', 'ccSettings', 'ccHistory', 'ccContext', 'ccProfiles', 'ccDraft', 'ccForecastLog']
 			.some((k) => changes[k])) return;
-		if (changes.ccSnapshot) snapshot = changes.ccSnapshot.newValue || null;
+		if (changes.ccSnapshot) { snapshot = changes.ccSnapshot.newValue || null; if (refreshTimer) stopRefreshing(); }
 		if (changes.ccSettings) settings = shared.normalizeSettings(changes.ccSettings.newValue);
 		if (changes.ccHistory) history = shared.normalizeHistory(changes.ccHistory.newValue);
 		if (changes.ccContext) context = changes.ccContext.newValue || null;

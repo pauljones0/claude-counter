@@ -9,14 +9,19 @@
 	--bg: #faf9f5;
 	--surface: #ffffff;
 	--fg: #201f1c;
-	--muted: #5d5a4f;
-	--faint: #6b675b;
+	--muted: #4f4c42;
+	--faint: #57544a;
 	--track: #e0dacb;
 	--accent: #c15f3c;
 	--accent-soft: #c96a4a;
 	--accent-text: #a34a2c;
 	--warn: #b3261e;
-	--ok: #3e6b4a;
+	--ok: #38603f;
+	--watch: #8a5a00;
+	/* Severity fills: state, not brand. */
+	--sev-ok: #4c7a57;
+	--sev-watch: #b7791f;
+	--sev-risk: #b3261e;
 	--line: #ddd7c8;
 	--focus: #a34a2c;
 }
@@ -25,24 +30,30 @@
 		--bg: #1e1d1a;
 		--surface: #262521;
 		--fg: #f3f0e8;
-		--muted: #bcb7aa;
-		--faint: #a39d8f;
+		--muted: #c9c4b6;
+		--faint: #b3ad9e;
 		/* Track must read as a track on near-black, not vanish into it. */
 		--track: #4d4a40;
 		--accent: #d97757;
 		--accent-soft: #e08a6d;
 		--accent-text: #e08a6d;
 		--warn: #f08a80;
-		--ok: #93c39d;
+		--ok: #9cc7a6;
+		--watch: #e0a458;
+		--sev-ok: #8fbc9a;
+		--sev-watch: #e0a458;
+		--sev-risk: #f08a80;
 		--line: #45423a;
 		--focus: #e08a6d;
 	}
 }
 :root[data-theme="dark"] {
-	--bg: #1e1d1a; --surface: #262521; --fg: #f3f0e8; --muted: #bcb7aa;
-	--faint: #a39d8f; --track: #4d4a40; --accent: #d97757; --accent-soft: #e08a6d;
+	--bg: #1e1d1a; --surface: #262521; --fg: #f3f0e8; --muted: #c9c4b6;
+	--faint: #b3ad9e; --track: #4d4a40; --accent: #d97757; --accent-soft: #e08a6d;
 	--accent-text: #e08a6d;
-	--warn: #f08a80; --ok: #93c39d; --line: #45423a; --focus: #e08a6d;
+	--warn: #f08a80; --ok: #9cc7a6; --watch: #e0a458;
+	--sev-ok: #8fbc9a; --sev-watch: #e0a458; --sev-risk: #f08a80;
+	--line: #45423a; --focus: #e08a6d;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -58,44 +69,68 @@ body {
 main { padding: 16px 18px 8px; display: grid; gap: 0; }
 
 /* Header: quiet wordmark + freshness status, not a title bar. */
-header { display: flex; align-items: center; gap: 7px; margin-bottom: 18px; }
+header { display: flex; align-items: center; gap: 7px; margin-bottom: 14px; }
 header img { width: 18px; height: 18px; border-radius: 5px; }
 h1 { font-size: 13px; font-weight: 600; letter-spacing: .01em; margin: 0; flex: 1; }
 .status {
 	display: inline-flex; align-items: center; gap: 5px;
-	font-size: 11.5px; font-weight: 550; color: var(--muted);
+	font-size: 12px; font-weight: 550; color: var(--muted);
 	font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .status-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--ok); flex: none; }
 .status.stale { color: var(--warn); }
 .status.stale .status-dot { background: var(--warn); }
+/* Refresh: a real button, not a hint. Spins while a tab re-fetches. */
+#refresh {
+	display: grid; place-content: center; width: 26px; height: 26px; flex: none;
+	padding: 0; border-radius: 999px; color: var(--muted);
+}
+#refresh:hover { color: var(--accent-text); }
+#refresh:disabled { opacity: .7; cursor: default; }
+#refresh.spinning svg { animation: cc-spin .8s linear infinite; }
+@keyframes cc-spin { to { transform: rotate(360deg); } }
 
 /* Metrics: the whole default view. */
-#usage { display: grid; gap: 18px; }
-.metric { display: grid; gap: 7px; }
-.metric-head { display: flex; align-items: baseline; justify-content: space-between; }
+#usage { display: grid; gap: 16px; }
+.metric { display: grid; gap: 5px; }
+.metric-head { display: flex; align-items: center; gap: 7px; }
+.metric-head .verdict { margin-left: auto; }
+/* Which limit binds first, named on the window itself. */
+.binding-chip {
+	font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+	color: var(--accent-text); border: 1px solid currentColor; border-radius: 999px;
+	padding: 1px 7px; line-height: 1.5;
+}
+/* Plain pace verdict: shape + words, colour as reinforcement only. */
+.verdict { font-size: 12.5px; font-weight: 650; white-space: nowrap; cursor: help; }
+.verdict-ahead { color: var(--ok); }
+.verdict-on-pace { color: var(--muted); }
+.verdict-at-risk, .verdict-limit { color: var(--warn); }
+.metric-main { display: flex; align-items: baseline; gap: 9px; }
+.metric-used { font-size: 12.5px; font-weight: 550; color: var(--muted); font-variant-numeric: tabular-nums; }
 .metric-label {
 	font-size: 11px; font-weight: 600; letter-spacing: .09em;
 	text-transform: uppercase; color: var(--muted);
 }
 .metric-pct {
-	font-size: 20px; font-weight: 620; line-height: 1;
+	font-size: 22px; font-weight: 650; line-height: 1.1;
 	letter-spacing: -.02em; font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
 /* "used" / "left" direction, subordinate to the number. */
-.pct-unit { font-size: 11.5px; font-weight: 550; letter-spacing: 0; color: var(--muted); }
+.pct-unit { font-size: 12.5px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
 .bar {
-	position: relative; height: 6px; border-radius: 999px;
+	position: relative; height: 7px; border-radius: 999px;
 	background: var(--track); overflow: visible;
 }
 .fill {
 	height: 100%; width: 0; border-radius: 999px;
-	background: var(--accent);
+	background: var(--sev-ok);
 	transition: width .45s cubic-bezier(.22, 1, .36, 1);
 }
-#weekly-fill { background: var(--accent-soft); }
-.fill.warn { background: var(--warn); }
+.fill.sev-ok { background: var(--sev-ok); }
+.fill.sev-watch { background: var(--sev-watch); }
+.fill.sev-risk, .fill.sev-limit { background: var(--sev-risk); }
 /* Even-pace tick: thick enough to spot at a glance, ringed in the
    background colour so it stays visible over the fill. */
 .marker {
@@ -103,26 +138,33 @@ h1 { font-size: 13px; font-weight: 600; letter-spacing: .01em; margin: 0; flex: 
 	border-radius: 2px; background: var(--fg); opacity: .8;
 	box-shadow: 0 0 0 1.5px var(--bg);
 }
+#binding-note { margin: -6px 0 0; font-weight: 600; color: var(--accent-text); }
+/* One-time hint, dismissible; afterwards the tick explains itself
+   via tooltip. Never a permanent line. */
 #pace-legend {
-	display: flex; align-items: center; gap: 6px; margin: -8px 0 0;
-	font-size: 11.5px; color: var(--muted);
+	display: flex; align-items: center; gap: 6px; margin: -6px 0 0;
+	font-size: 12px; color: var(--muted);
 }
+#pace-legend-dismiss {
+	margin-left: auto; width: 22px; height: 22px; padding: 0;
+	display: grid; place-content: center; font-size: 15px; line-height: 1;
+	border: 0; background: transparent; color: var(--muted);
+}
+#pace-legend-dismiss:hover { color: var(--fg); }
 .legend-tick {
 	width: 3px; height: 11px; border-radius: 2px; flex: none;
 	background: var(--fg); opacity: .8;
 }
 .metric-meta {
 	display: flex; justify-content: space-between; gap: 12px;
-	font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums;
+	font-size: 12.5px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums;
 }
 .metric-meta > span:last-child { text-align: right; }
-.pace-under { color: var(--ok); }
-.pace-over { color: var(--warn); font-weight: 600; }
 
 /* The answer most people opened the popup for, inside the session
    block it belongs to: full-strength text, not a footnote. */
 #messages-left {
-	margin: 3px 0 0; font-size: 14px; font-weight: 600; color: var(--fg);
+	margin: 2px 0 0; font-size: 14.5px; font-weight: 650; color: var(--fg);
 	font-variant-numeric: tabular-nums;
 }
 #drain { margin: 0; font-size: 12.5px; }
@@ -131,7 +173,7 @@ h1 { font-size: 13px; font-weight: 600; letter-spacing: .01em; margin: 0; flex: 
 #empty, #no-limits { margin: 0; color: var(--muted); font-size: 13px; }
 .warn-text { color: var(--warn); font-weight: 600; }
 .muted { color: var(--muted); }
-.small { font-size: 12px; }
+.small { font-size: 12.5px; }
 p { margin: 4px 0; }
 a { color: var(--accent-text); text-decoration: none; }
 a:hover { text-decoration: underline; }
@@ -148,23 +190,26 @@ a:hover { text-decoration: underline; }
 }
 
 /* Disclosure rows: title + preview of what's inside, strong chevron. */
-details { border-top: 1px solid var(--line); margin-top: 18px; }
+details { border-top: 1px solid var(--line); margin-top: 14px; }
 details + details { margin-top: 0; }
 details > summary {
 	display: flex; align-items: center; justify-content: space-between; gap: 12px;
-	padding: 11px 2px; margin: 0 -2px; cursor: pointer; list-style: none; user-select: none;
-	border-radius: 8px; color: var(--fg);
+	padding: 9px 8px; margin: 0 -8px; cursor: pointer; list-style: none; user-select: none;
+	border-radius: 10px; color: var(--fg); transition: background .15s ease;
 }
-.summary-text { display: grid; gap: 1px; min-width: 0; }
-.summary-title { font-size: 13.5px; font-weight: 600; line-height: 1.3; }
-.summary-sub { font-size: 11.5px; font-weight: 500; line-height: 1.3; color: var(--muted); }
+.summary-text { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.summary-title { font-size: 13.5px; font-weight: 650; line-height: 1.3; flex: none; }
+.summary-sub { font-size: 12px; font-weight: 500; line-height: 1.3; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 details > summary::-webkit-details-marker { display: none; }
 details > summary::after {
-	content: ""; width: 9px; height: 9px; margin-right: 3px; flex: none;
-	border-right: 2.5px solid var(--muted); border-bottom: 2.5px solid var(--muted);
-	transform: rotate(45deg) translate(-1px, -1px); transition: transform .18s ease, border-color .18s ease;
+	content: ""; width: 22px; height: 22px; flex: none; border-radius: 999px;
+	border: 1px solid var(--line); background-color: var(--surface);
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%238a8578' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+	background-repeat: no-repeat; background-position: center; background-size: 13px;
+	transition: transform .18s ease, border-color .18s ease;
 }
-details[open] > summary::after { transform: rotate(225deg) translate(-1px, -1px); }
+details[open] > summary::after { transform: rotate(180deg); }
+details > summary:hover { background: var(--surface); }
 details > summary:hover .summary-title { color: var(--accent-text); }
 details > summary:hover::after { border-color: var(--accent-text); }
 details > summary:focus-visible {
@@ -244,6 +289,7 @@ select { width: 100%; }
 
 @media (prefers-reduced-motion: reduce) {
 	.fill, details > summary::after { transition: none; }
+	#refresh.spinning svg { animation: none; }
 }
 @media (forced-colors: active) {
 	.fill, .marker { forced-color-adjust: none; background: Highlight; }

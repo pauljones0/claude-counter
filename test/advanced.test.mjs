@@ -33,7 +33,7 @@ test('1. limits[] parsed, legacy fallback, no-5h plan headline', () => {
 	assert.equal(ultra.five_hour, null);
 	assert.ok(s.isNoFiveHourPlan(ultra));
 	assert.equal(s.headlineUsage(ultra).key, 'seven_day');
-	assert.equal(s.badgeText(ultra, { badgeMode: 'session' }), 'W70');
+	assert.equal(s.badgeText(ultra, { badgeMode: 'session' }), 'W30'); // % left
 	assert.equal(s.classifyUsage({ limits: [] }, ultra), 'ok');
 	// Legacy still works when limits[] absent
 	assert.equal(s.parseUsageEndpoint({ five_hour: { utilization: 10 } }).five_hour.utilization, 10);

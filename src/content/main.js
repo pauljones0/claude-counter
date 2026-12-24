@@ -172,6 +172,11 @@
 			const ctx = changes.ccContext?.newValue;
 			if (ctx && (ctx.updatedAt || 0) > (contextState?.updatedAt || 0)) contextState = ctx;
 			if (changes.ccQueueReminder) queueArmed = changes.ccQueueReminder.newValue || null;
+			// Popup refresh button: storage flag, no extra permission.
+			// Backoff inside refreshUsage still applies.
+			if (typeof changes.ccRefreshRequest?.newValue === 'number') {
+				refreshUsage({ force: true });
+			}
 		});
 		ui.onSponsoredDismiss = () => {
 			currentSettings = { ...currentSettings, sponsoredDismissed: true };

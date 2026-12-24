@@ -73,6 +73,9 @@
 		PROGRESS_MARKER_DARK: '#ffffff',
 		PROGRESS_MARKER_LIGHT: '#111111',
 		RED_WARNING: '#b3261e',
+		// Severity fills (state, not brand), matched to the popup.
+		SEV_OK_LIGHT: '#4c7a57', SEV_WATCH_LIGHT: '#b7791f', SEV_RISK_LIGHT: '#b3261e',
+		SEV_OK_DARK: '#8fbc9a', SEV_WATCH_DARK: '#e0a458', SEV_RISK_DARK: '#f08a80',
 		BOLD_LIGHT: '#141413',
 		BOLD_DARK: '#faf9f5'
 	});

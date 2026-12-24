@@ -161,7 +161,7 @@ test('audit regressions: hostile payloads cannot hang or crash parsers', () => {
 	assert.equal(s.bindingUsage({ five_hour: { utilization: 90 },
 		buckets: [{ key: 'seven_day_opus', label: 'Opus', pct: NaN }] }).pct, 90);
 	assert.match(s.badgeText({ buckets: [{ key: 'seven_day_opus', label: 'Opus', pct: 1234 }] },
-		{ badgeMode: 'rotating' }, 0), /^O100$/);
+		{ badgeMode: 'rotating' }, 0), /^O0$/); // clamped 100% used = 0% left
 	// Invalid history timestamps dropped; heatmap/csv never throw.
 	const hist = s.normalizeHistory([{ t: 1e308, session: 1, weekly: 2 }, { t: Date.now(), session: 3, weekly: 4 }]);
 	assert.equal(hist.length, 1);

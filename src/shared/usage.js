@@ -29,7 +29,8 @@
 		showAttribution: true,
 		weeklyDigest: true,
 		keepAccountProfiles: true,
-		usageDisplay: 'used', // used | remaining
+		usageDisplay: 'remaining', // remaining (% left leads) | used
+		paceLegendDismissed: false, // one-time tick legend, then tooltip only
 		effortLevel: 'auto', // auto | low | medium | high | max
 		peakStartHour: 9,
 		peakEndHour: 17,
@@ -107,7 +108,31 @@
 		return best;
 	}
 
-	/** Toolbar badge text: "73", or "W95" when the weekly cap binds. */
+	/**
+	 * Severity state for a window: colour encodes state, not brand.
+	 * ok <70% used and not over pace; watch >=70% or burning faster
+	 * than the clock; risk >=90% (or >=80% and projected to hit the
+	 * cap before reset); limit at 100%.
+	 */
+	function severityFor(pct, pace) {
+		if (typeof pct !== 'number' || !Number.isFinite(pct)) return null;
+		if (pct >= 100) return 'limit';
+		if (pct >= 90 || (pct >= 80 && pace?.willHitLimit)) return 'risk';
+		if (pct >= 70 || pace?.status === 'over' || pace?.willHitLimit) return 'watch';
+		return 'ok';
+	}
+
+	/** Plain pace verdict + shape (never colour alone). */
+	function paceVerdict(pace) {
+		if (!pace || pace.status === 'unknown' || pace.expectedPct === null || pace.expectedPct === undefined) return null;
+		if (pace.pct >= 100) return { key: 'limit', label: 'Limit reached', shape: '▲' };
+		if (pace.status === 'over') return { key: 'at-risk', label: 'At risk', shape: '▲' };
+		if (pace.status === 'under') return { key: 'ahead', label: 'Ahead', shape: '●' };
+		return { key: 'on-pace', label: 'On pace', shape: '◆' };
+	}
+
+	/** Toolbar badge text: % left ("27"), or "W5" when weekly binds.
+	 * Follows usageDisplay so badge and popup lead with the same number. */
 	function badgeText(usage, settings, nowMs = Date.now()) {
 		const s = normalizeSettings(settings);
 		if (!s.showBadge) return '';
@@ -127,19 +152,24 @@
 			binding = options[Math.floor(nowMs / 60000) % options.length];
 		}
 		if (!binding) return '';
-		const rounded = Math.round(binding.pct);
+		const shown = s.usageDisplay === 'used' ? binding.pct : Math.max(0, 100 - binding.pct);
+		const rounded = Math.round(shown);
 		if (binding.key === 'seven_day') return `W${rounded}`;
 		if (binding.key === 'five_hour') return `${rounded}`;
 		const initial = String(binding.label || String(binding.key).replace(/^(seven_day|five_hour)_/, '')).replace(/[^a-z]/gi, '').charAt(0).toUpperCase();
 		return initial ? `${initial}${rounded}` : `${rounded}`;
 	}
 
+	/** Badge colour = severityFor state (white badge text clears AA on each). */
 	function badgeColor(usage) {
 		const binding = bindingUsage(usage);
-		if (!binding) return '#5aa6ff';
-		if (binding.pct >= 95) return '#ce2029';
-		if (binding.pct >= 80) return '#d97706';
-		return '#2c84db';
+		if (!binding) return '#6b7280';
+		const pace = binding.key === 'five_hour' || binding.key === 'seven_day'
+			? paceForWindow(usage?.[binding.key]) : null;
+		const severity = severityFor(binding.pct, pace);
+		if (severity === 'limit' || severity === 'risk') return '#b3261e';
+		if (severity === 'watch') return '#9a6206';
+		return '#3e6b4a';
 	}
 
 	function isStale(updatedAtMs, nowMs = Date.now()) {
@@ -213,6 +243,40 @@
 		const days = Math.floor(hours / 24);
 		const remHours = hours % 24;
 		return remHours ? `${sign}${days}d ${remHours}h` : `${sign}${days}d`;
+	}
+
+	/** Precise relative duration: "1h 04m", "3d 02h", "45m", "30s". */
+	function formatDurationPrecise(ms) {
+		if (typeof ms !== 'number' || !Number.isFinite(ms)) return '';
+		const totalMinutes = Math.round(Math.abs(ms) / 60000);
+		if (totalMinutes < 1) return `${Math.round(Math.abs(ms) / 1000)}s`;
+		if (totalMinutes < 60) return `${totalMinutes}m`;
+		const pad = (n) => String(n).padStart(2, '0');
+		const hours = Math.floor(totalMinutes / 60);
+		if (hours < 24) return `${hours}h ${pad(totalMinutes % 60)}m`;
+		return `${Math.floor(hours / 24)}d ${pad(hours % 24)}h`;
+	}
+
+	/**
+	 * Reset, absolute + precise relative: "Resets 4:32 PM · in 1h 04m",
+	 * "Resets tomorrow 9:15 AM · in 18h 20m", "Resets Sat 9:15 AM · in 3d 02h".
+	 * Accepts a window object or a reset timestamp (ms).
+	 */
+	function resetLabel(windowOrMs, nowMs = Date.now()) {
+		const ms = typeof windowOrMs === 'number' ? windowOrMs : parseResetMs(windowOrMs?.resets_at);
+		if (!ms) return '';
+		if (ms <= nowMs) return 'Reset due · refresh';
+		const d = new Date(ms);
+		const now = new Date(nowMs);
+		const hour12 = d.getHours() % 12 || 12;
+		const time = `${hour12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+		const dayMs = 86400000;
+		const startOf = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+		const days = Math.round((startOf(d) - startOf(now)) / dayMs);
+		const when = days <= 0 ? time
+			: days === 1 ? `tomorrow ${time}`
+			: `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]} ${time}`;
+		return `Resets ${when} · in ${formatDurationPrecise(ms - nowMs)}`;
 	}
 
 	const MAX_DATE_MS = 8.64e15; // largest representable Date
@@ -678,8 +742,8 @@
 	// --- i18n scaffold: add locales here; popup uses data-i18n keys. ---
 	const STRINGS = Object.freeze({
 		en: Object.freeze({
-			session: 'Session (5h)',
-			weekly: 'Weekly (7d)',
+			session: 'Session · 5h',
+			weekly: 'Weekly · 7d',
 			settings: 'Settings',
 			history: 'History',
 			exportCsv: 'Export CSV',
@@ -781,6 +845,8 @@
 		SPONSORED,
 		normalizeSettings,
 		bindingUsage,
+		severityFor,
+		paceVerdict,
 		badgeText,
 		badgeColor,
 		isStale,
@@ -789,6 +855,8 @@
 		crossedThresholds,
 		HISTORY_MAX_POINTS,
 		formatDurationMs,
+		formatDurationPrecise,
+		resetLabel,
 		parseResetMs,
 		parseUsageEndpoint,
 		parseMessageLimit,

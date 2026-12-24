@@ -11,23 +11,28 @@
 		<img src="../../icons/icon48.png" alt="" width="20" height="20">
 		<h1>Claude Counter</h1>
 		<span id="status" class="status"><span class="status-dot" aria-hidden="true"></span><span id="status-text"></span></span>
+		<button id="refresh" type="button" aria-label="Refresh usage" title="Refresh usage (asks claude.ai for fresh numbers)"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.7 1.8v3h-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 	</header>
 
-	<!-- Default view: bars, reset, pace, messages left. Everything else
-	     lives behind Details / Settings below. -->
+	<!-- Default view: % left first (used secondary), plain pace verdict,
+	     absolute + relative reset, binding limit named. Rest is behind
+	     Details / Settings below. -->
 	<section id="usage" aria-live="polite">
 		<div id="session-block" class="metric">
-		<div class="metric-head"><span class="metric-label" data-i18n="session">Session · 5h</span><span class="metric-pct" id="session-pct">—</span></div>
+		<div class="metric-head"><span class="metric-label" data-i18n="session">Session · 5h</span><span id="session-binding" class="binding-chip" hidden>Binding</span><span id="session-pace" class="verdict" hidden></span></div>
+		<div class="metric-main"><span class="metric-pct" id="session-pct">—</span><span class="metric-used" id="session-used"></span></div>
 		<div class="bar" role="progressbar" id="session-bar" aria-label="Session usage" aria-valuemin="0" aria-valuemax="100"><div id="session-fill" class="fill"></div><div id="session-marker" class="marker" hidden></div></div>
-		<div class="metric-meta"><span id="session-reset"></span><span id="session-pace"></span></div>
+		<div class="metric-meta"><span id="session-reset"></span></div>
 		<p id="messages-left" hidden></p>
 		</div>
 		<div id="weekly-block" class="metric">
-		<div class="metric-head"><span class="metric-label" data-i18n="weekly">Weekly · 7d</span><span class="metric-pct" id="weekly-pct">—</span></div>
+		<div class="metric-head"><span class="metric-label" data-i18n="weekly">Weekly · 7d</span><span id="weekly-binding" class="binding-chip" hidden>Binding</span><span id="weekly-pace" class="verdict" hidden></span></div>
+		<div class="metric-main"><span class="metric-pct" id="weekly-pct">—</span><span class="metric-used" id="weekly-used"></span></div>
 		<div class="bar" role="progressbar" id="weekly-bar" aria-label="Weekly usage" aria-valuemin="0" aria-valuemax="100"><div id="weekly-fill" class="fill"></div><div id="weekly-marker" class="marker" hidden></div></div>
-		<div class="metric-meta"><span id="weekly-reset"></span><span id="weekly-pace"></span></div>
+		<div class="metric-meta"><span id="weekly-reset"></span></div>
 		</div>
-		<p id="pace-legend" hidden><span class="legend-tick" aria-hidden="true"></span>Tick = even pace for the window</p>
+		<p id="binding-note" class="small" hidden></p>
+		<p id="pace-legend" hidden><span class="legend-tick" aria-hidden="true"></span>Tick = even pace<button id="pace-legend-dismiss" type="button" aria-label="Dismiss tick legend" title="Dismiss">×</button></p>
 		<p id="drain" class="small warn-text" hidden></p>
 		<p id="freshness" class="muted small" hidden></p>
 		<p id="empty" class="muted" hidden>No usage yet. Open <a href="https://claude.ai" target="_blank" rel="noreferrer">claude.ai</a>.</p>
@@ -122,10 +127,10 @@
 		<label><input type="checkbox" data-setting="showPeak"> Peak-hours heuristic</label>
 		<label><input type="checkbox" data-setting="queueReminder"> Remind me at limit reset (local, never auto-sends)</label>
 		<label><input type="checkbox" data-setting="workWeekends"> Count weekends in working-hours pace</label>
-		<label class="block-label">Percentages show
+		<label class="block-label">Percentages lead with
 			<select id="usage-display">
-				<option value="used">Used</option>
-				<option value="remaining">Remaining</option>
+				<option value="remaining">% left</option>
+				<option value="used">% used</option>
 			</select>
 		</label>
 		<label class="block-label">Thinking effort (forecast weight)

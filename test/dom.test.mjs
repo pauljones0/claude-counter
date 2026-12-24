@@ -113,16 +113,32 @@ test('popup renders limits-shape usage (both windows + buckets + peak/working ro
 		},
 		settings: {}, history, context: null, profiles: null, draft: null, observations: []
 	});
-	assert.match(doc.byId.get('session-pct').textContent, /73\.4% used/);
-	assert.match(doc.byId.get('weekly-pct').textContent, /41\.2% used/);
+	// % left leads, used is secondary, on both windows.
+	assert.match(doc.byId.get('session-pct').textContent, /26\.6% left/);
+	assert.match(doc.byId.get('session-used').textContent, /73\.4% used/);
+	assert.match(doc.byId.get('weekly-pct').textContent, /58\.8% left/);
+	assert.match(doc.byId.get('weekly-used').textContent, /41\.2% used/);
+	// Binding limit named on the window; plain verdict + shape.
+	assert.equal(doc.byId.get('session-binding').hidden, false);
+	assert.equal(doc.byId.get('weekly-binding').hidden, true);
+	assert.match(doc.byId.get('session-pace').textContent, /● Ahead/);
+	assert.match(doc.byId.get('session-pace').title, /under pace/); // precise gap in tooltip
+	// Severity colour encodes state: 73.4% watch, 41.2% ok.
+	assert.ok(doc.byId.get('session-fill').classList.contains('sev-watch'));
+	assert.ok(doc.byId.get('weekly-fill').classList.contains('sev-ok'));
+	// Absolute reset time + precise relative.
+	assert.match(doc.byId.get('session-reset').textContent, /^Resets \d{1,2}:\d{2} [AP]M · in 1h 00m$/);
+	assert.match(doc.byId.get('weekly-reset').textContent, /^Resets \w{3} \d{1,2}:\d{2} [AP]M · in 3d 00h$/);
 	assert.equal(doc.byId.get('empty').hidden, true);
 	assert.equal(doc.byId.get('freshness').hidden, true); // fresh = silent
 	// Header carries freshness, never a demo/version label.
 	assert.match(doc.byId.get('status-text').textContent, /Updated just now/);
 	// Messages-left is attributed to the session it counts down.
 	assert.match(doc.byId.get('messages-left').textContent, /messages left in this session/);
-	// Pace ticks are visible, so their legend is too.
+	// Tick legend is a dismissible one-time hint, not permanent.
 	assert.equal(doc.byId.get('pace-legend').hidden, false);
+	assert.ok(doc.byId.get('pace-legend-dismiss'));
+	assert.ok(doc.byId.get('refresh')); // visible refresh affordance
 	assert.doesNotMatch(doc.byId.get('session-pct').textContent, /official/);
 	// Peak row renders (or is hidden only if model says so); working pace renders.
 	assert.equal(typeof doc.byId.get('peak-info').hidden, 'boolean');
@@ -158,7 +174,7 @@ test('popup inventory: every id popup.js looks up exists in popup.html', () => {
 	const used = new Set();
 	for (const m of popupJs.matchAll(/\$\('([^']+)'\)/g)) used.add(m[1]);
 	for (const m of popupJs.matchAll(/renderWindow\('([^']+)'/g)) {
-		for (const suffix of ['pct', 'fill', 'bar', 'reset', 'pace', 'marker']) used.add(`${m[1]}-${suffix}`);
+		for (const suffix of ['pct', 'used', 'binding', 'fill', 'bar', 'reset', 'pace', 'marker']) used.add(`${m[1]}-${suffix}`);
 	}
 	const missing = [...used].filter((id) => !htmlIds.has(id));
 	assert.deepEqual(missing, [], `popup.js references missing ids: ${missing}`);
@@ -204,8 +220,9 @@ test('popup default view is minimal: extras collapsed behind Details/Settings', 
 	assert.ok(detailsAt > 0 && settingsAt > detailsAt);
 	// Default view (before Details) carries only bars/reset/pace/messages.
 	const head = popupHtml.slice(0, detailsAt);
-	for (const id of ['session-pct', 'weekly-pct', 'session-reset', 'weekly-reset',
-		'session-pace', 'weekly-pace', 'messages-left']) {
+	for (const id of ['session-pct', 'weekly-pct', 'session-used', 'weekly-used',
+		'session-binding', 'weekly-binding', 'refresh', 'pace-legend-dismiss',
+		'session-reset', 'weekly-reset', 'session-pace', 'weekly-pace', 'messages-left']) {
 		assert.ok(head.includes(`id="${id}"`), `${id} should be in default view`);
 	}
 	for (const id of ['pre-send', 'burn-split', 'daily-budget', 'reply-cost', 'peak-info',
@@ -240,7 +257,7 @@ test('secondary text clears WCAG AA in both themes (popup + welcome)', () => {
 		for (const theme of [0, 1]) {
 			const bg = vars.bg[theme];
 			const surface = vars.surface?.[theme] ?? bg;
-			for (const name of ['muted', 'faint', 'accent-text', 'ok', 'warn']) {
+			for (const name of ['muted', 'faint', 'accent-text', 'ok', 'warn', 'watch']) {
 				if (!vars[name]?.[theme]) continue;
 				for (const ground of [bg, surface]) {
 					assert.ok(ratio(vars[name][theme], ground) >= 4.5,
@@ -259,12 +276,67 @@ test('secondary text clears WCAG AA in both themes (popup + welcome)', () => {
 	}
 });
 
-test('welcome shows a product preview and pin/open steps', () => {
+test('welcome: pin first, badge shown, mock labels match popup exactly', () => {
 	const welcome = readFileSync(new URL('../src/welcome/welcome.html', import.meta.url), 'utf8');
 	assert.match(welcome, /mock-popup/);
 	assert.match(welcome, /mock-composer/);
-	assert.match(welcome, /73\.4% <span class="mock-unit">used<\/span>/);
-	assert.match(welcome, /Pin it/);
-	assert.match(welcome, /puzzle-piece/);
-	assert.match(welcome, /Open claude\.ai/);
+	assert.match(welcome, /mock-badge">27</); // toolbar badge, % left
+	// Exact popup labels: % left leads, used secondary, verdict, binding.
+	for (const label of ['Session · 5h', 'Weekly · 7d', 'Binding', '● Ahead', '◆ On pace',
+		'26.6% <span class="mock-unit">left</span>', '73.4% used',
+		'58.8% <span class="mock-unit">left</span>', '41.2% used',
+		'Resets 4:32 PM · in 1h 04m', '~8 messages left in this session',
+		'Details', 'History, forecasts, exports', 'Settings', 'Bars, alerts, badge, display',
+		'Session 27% left', 'Weekly 59% left']) {
+		assert.ok(welcome.includes(label), `welcome mock missing exact label: ${label}`);
+	}
+	// No permanent tick legend in the mock (dismissible in the real popup).
+	assert.doesNotMatch(welcome, /mock-legend/);
+	// CTA order: pin first, then open claude.ai.
+	assert.ok(welcome.indexOf('Pin it first') < welcome.indexOf('Open claude.ai'));
+	assert.match(welcome, /puzzle piece/);
+	// Cut by a third, no repetition: visible words well under the old 275.
+	const words = welcome.replace(/<!--[\s\S]*?-->/g, '').replace(/<script[\s\S]*?<\/script>/g, '')
+		.replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length;
+	assert.ok(words <= 183, `welcome is ${words} words, expected <=183 (275 cut by 1/3)`);
+});
+
+test('popup legend stays dismissed and bucket binding is named', () => {
+	const base = {
+		snapshot: {
+			usage: {
+				five_hour: { utilization: 40, resets_at: new Date(now + 3600000).toISOString(), window_hours: 5 },
+				seven_day: { utilization: 50, resets_at: new Date(now + 86400000).toISOString(), window_hours: 168 },
+				buckets: [{ key: 'seven_day_opus', label: 'Opus', pct: 95 }]
+			},
+			state: 'ok', updatedAt: now, fetchedAt: now, source: 'usage', orgId: 'org-a'
+		},
+		history, context: null, profiles: null, draft: null, observations: []
+	};
+	const doc = runPopup({ ...base, settings: { paceLegendDismissed: true } });
+	assert.equal(doc.byId.get('pace-legend').hidden, true);
+	assert.equal(doc.byId.get('session-binding').hidden, true);
+	assert.equal(doc.byId.get('binding-note').hidden, false);
+	assert.match(doc.byId.get('binding-note').textContent, /Binding limit: Opus · 5% left \(95% used\)/);
+	// Used-first setting flips lead/secondary, both numbers still shown.
+	const flipped = runPopup({ ...base, settings: { usageDisplay: 'used' } });
+	assert.match(flipped.byId.get('session-pct').textContent, /40% used/);
+	assert.match(flipped.byId.get('session-used').textContent, /60% left/);
+});
+
+test('icon tile reads on dark and light toolbars (dark-icon fix)', () => {
+	const svg = readFileSync(new URL('../icons/icon.svg', import.meta.url), 'utf8');
+	const lum = (hex) => {
+		const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+			.map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+		return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+	};
+	const ratio = (a, b) => {
+		const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+		return (hi + 0.05) / (lo + 0.05);
+	};
+	assert.match(svg, /fill="#D97757"/); // brighter tile, not the old #C15F3C
+	assert.ok(ratio('#d97757', '#1e1d1a') >= 4.5, 'tile vs dark toolbar');
+	assert.ok(ratio('#a34a2c', '#faf9f5') >= 4.5, 'tile edge vs light toolbar');
+	assert.match(svg, /fill-opacity="0\.5"/); // track survives small/dark
 });

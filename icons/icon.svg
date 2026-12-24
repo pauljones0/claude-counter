@@ -1,9 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
   <!-- Two usage bars (session over weekly). No text, no gauge arc:
-       bold shapes stay legible at 16px toolbar size. -->
-  <rect width="256" height="256" rx="56" fill="#C15F3C"/>
-  <rect x="44" y="76" width="168" height="36" rx="18" fill="#FFFFFF" fill-opacity="0.28"/>
+       bold shapes stay legible at 16px toolbar size. Tile is the
+       brighter dark-theme clay (#d97757, 5.4:1 on a dark toolbar vs
+       4.0:1 for the old #c15f3c) with a darker edge so it also reads
+       on light toolbars; tracks are 50% white so the unfilled part
+       of each bar survives dark mode and small sizes. -->
+  <rect x="3" y="3" width="250" height="250" rx="54" fill="#D97757" stroke="#A34A2C" stroke-width="6"/>
+  <rect x="44" y="76" width="168" height="36" rx="18" fill="#FFFFFF" fill-opacity="0.5"/>
   <rect x="44" y="76" width="132" height="36" rx="18" fill="#FFFFFF"/>
-  <rect x="44" y="144" width="168" height="36" rx="18" fill="#FFFFFF" fill-opacity="0.28"/>
-  <rect x="44" y="144" width="64" height="36" rx="18" fill="#FFFFFF"/>
+  <rect x="44" y="144" width="168" height="36" rx="18" fill="#FFFFFF" fill-opacity="0.5"/>
+  <rect x="44" y="144" width="84" height="36" rx="18" fill="#FFFFFF"/>
 </svg>

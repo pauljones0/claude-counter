@@ -21,7 +21,7 @@ test('buckets: per-model/credits/routines/plan parsed, absent stays absent', () 
 	assert.equal(u.routines.pct, 30);
 	assert.equal(u.plan, 'Max 20x');
 	assert.equal(s.bindingUsage(u).key, 'seven_day_opus'); // binding cap wins
-	assert.equal(s.badgeText(u, {}), 'O95');
+	assert.equal(s.badgeText(u, {}), 'O5'); // Opus binds, % left
 	assert.equal(s.parseUsageBuckets({ five_hour: { utilization: 1 } }), null);
 	assert.equal(s.parseOrganizations([{ uuid: 'a', name: 'A' }])[0].id, 'a');
 	assert.ok(s.shouldPoll('credits', now - 31 * 60000, now));
@@ -129,9 +129,10 @@ test('advisor tips non-double-counted, heatmap, resets, import/merge', () => {
 
 test('badge modes + custom thresholds + settings normalization', () => {
 	const usage = { five_hour: { utilization: 40 }, seven_day: { utilization: 70 } };
-	assert.equal(s.badgeText(usage, { badgeMode: 'session' }), '40');
-	assert.equal(s.badgeText(usage, { badgeMode: 'weekly' }), 'W70');
-	assert.ok(['40', 'W70'].includes(s.badgeText(usage, { badgeMode: 'rotating' }, now)));
+	assert.equal(s.badgeText(usage, { badgeMode: 'session' }), '60'); // % left
+	assert.equal(s.badgeText(usage, { badgeMode: 'weekly' }), 'W30');
+	assert.ok(['60', 'W30'].includes(s.badgeText(usage, { badgeMode: 'rotating' }, now)));
+	assert.equal(s.badgeText(usage, { badgeMode: 'session', usageDisplay: 'used' }), '40');
 	assert.equal(s.crossedThresholds({ five_hour: { utilization: 10 } }, { five_hour: { utilization: 60 } }, [50]).length, 1);
 	const settings = s.normalizeSettings({ badgeMode: 'bogus', planPrice: -1, alertThresholds: [95, 50, 50] });
 	assert.equal(settings.badgeMode, 'binding');

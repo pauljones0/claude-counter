@@ -24,17 +24,48 @@ test('bindingUsage picks the window closest to its cap', () => {
 	assert.equal(shared.bindingUsage(usage(null, null)), null);
 });
 
-test('badge text marks weekly binding with W and respects the toggle', () => {
-	assert.equal(shared.badgeText(usage(73.4, 20)), '73');
-	assert.equal(shared.badgeText(usage(20, 95.2)), 'W95');
+test('badge text is % left, marks weekly binding with W, respects toggle', () => {
+	assert.equal(shared.badgeText(usage(73.4, 20)), '27');
+	assert.equal(shared.badgeText(usage(20, 95.2)), 'W5');
+	assert.equal(shared.badgeText(usage(73.4, 20), { usageDisplay: 'used' }), '73');
 	assert.equal(shared.badgeText(usage(20, 95), { showBadge: false }), '');
 	assert.equal(shared.badgeText(null), '');
 });
 
-test('badge color escalates at 80 and 95', () => {
-	assert.equal(shared.badgeColor(usage(10, 10)), '#2c84db');
-	assert.equal(shared.badgeColor(usage(80, 10)), '#d97706');
-	assert.equal(shared.badgeColor(usage(10, 99)), '#ce2029');
+test('badge color encodes severity state', () => {
+	assert.equal(shared.badgeColor(usage(10, 10)), '#3e6b4a'); // ok
+	assert.equal(shared.badgeColor(usage(73, 10)), '#9a6206'); // watch >=70
+	assert.equal(shared.badgeColor(usage(10, 99)), '#b3261e'); // risk >=90
+	assert.equal(shared.badgeColor(null), '#6b7280');
+});
+
+test('severityFor + paceVerdict: plain states, shape plus words', () => {
+	assert.equal(shared.severityFor(41, { status: 'under' }), 'ok');
+	assert.equal(shared.severityFor(41, { status: 'over' }), 'watch');
+	assert.equal(shared.severityFor(73.4, { status: 'under' }), 'watch');
+	assert.equal(shared.severityFor(85, { status: 'over', willHitLimit: true }), 'risk');
+	assert.equal(shared.severityFor(95, null), 'risk');
+	assert.equal(shared.severityFor(100, null), 'limit');
+	assert.equal(shared.severityFor(null, null), null);
+	const v = (status, pct = 50) => shared.paceVerdict({ status, pct, expectedPct: 50 });
+	assert.deepEqual(v('under'), { key: 'ahead', label: 'Ahead', shape: '●' });
+	assert.deepEqual(v('on'), { key: 'on-pace', label: 'On pace', shape: '◆' });
+	assert.deepEqual(v('over'), { key: 'at-risk', label: 'At risk', shape: '▲' });
+	assert.equal(v('over', 100).label, 'Limit reached');
+	assert.equal(shared.paceVerdict({ status: 'unknown', pct: 50, expectedPct: null }), null);
+	assert.equal(shared.paceVerdict(null), null);
+});
+
+test('resetLabel: absolute time plus precise relative', () => {
+	const now = new Date(2026, 11, 23, 15, 28).getTime(); // local Wed 3:28 PM
+	assert.equal(shared.resetLabel(now + 64 * 60000, now), 'Resets 4:32 PM · in 1h 04m');
+	assert.equal(shared.formatDurationPrecise(3 * 86400000 + 2 * 3600000), '3d 02h');
+	assert.match(shared.resetLabel(now + 26 * 3600000, now), /^Resets tomorrow 5:28 PM · in 1d 02h$/);
+	assert.match(shared.resetLabel(now + 3 * 86400000, now), /^Resets Sat 3:28 PM · in 3d 00h$/);
+	assert.equal(shared.resetLabel(now - 1000, now), 'Reset due · refresh');
+	assert.equal(shared.resetLabel(null, now), '');
+	assert.equal(shared.resetLabel({ resets_at: new Date(now + 3600000).toISOString() }, now),
+		'Resets 4:28 PM · in 1h 00m');
 });
 
 test('staleness and age formatting', () => {
@@ -202,8 +233,8 @@ test('conversationToMarkdown exports current branch, omits thinking', () => {
 });
 
 test('i18n scaffold falls back to English then key', () => {
-	assert.equal(shared.t('session'), 'Session (5h)');
+	assert.equal(shared.t('session'), 'Session · 5h');
 	assert.equal(shared.t('session', 'fr'), 'Session (5 h)');
-	assert.equal(shared.t('session', 'xx'), 'Session (5h)');
+	assert.equal(shared.t('session', 'xx'), 'Session · 5h');
 	assert.equal(shared.t('nope'), 'nope');
 });
