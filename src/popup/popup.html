@@ -25,8 +25,11 @@
 			<p id="messages-left"><span id="messages-count"></span> <span id="messages-label"></span></p>
 			<p id="hero-sub" data-i18n="usualLength">At your usual length.</p>
 			<p id="verdict" hidden><span id="verdict-text"></span></p>
-			<button id="reset-alert" type="button" aria-pressed="false" hidden data-i18n="notifyReset">Notify me at reset</button>
 		</div>
+		<button id="reset-alert" type="button" aria-pressed="false" hidden>Notify me at reset</button>
+		<!-- One permission-denied note; popup.js moves it next to
+		     whichever alert control was just used. -->
+		<p id="notify-status" class="muted small" role="status" hidden></p>
 		<div id="session-block" class="metric">
 		<div class="metric-head"><span class="metric-label" data-i18n="session">Session (5h)</span><span class="metric-pct" id="session-pct">—</span></div>
 		<div class="bar" role="progressbar" id="session-bar" aria-label="Session, percent left" aria-valuemin="0" aria-valuemax="100"><div id="session-fill" class="fill"></div></div>
@@ -42,7 +45,8 @@
 		<div class="bar" role="progressbar" id="binding-bar" aria-label="Binding limit, percent left" aria-valuemin="0" aria-valuemax="100"><div id="binding-fill" class="fill"></div></div>
 		<div class="metric-meta" id="binding-meta"><span id="binding-reset"></span></div>
 		</div>
-		<p id="empty" class="muted" hidden><span data-i18n="noUsage">No usage yet. Open claude.ai and it will load here.</span></p>
+		<p id="empty" class="muted" hidden><span data-i18n="noUsage">No usage yet. Sign in to claude.ai and it will load here.</span></p>
+		<a id="open-claude" class="cta" href="https://claude.ai" target="_blank" rel="noreferrer" data-i18n="openClaude" hidden>Open claude.ai</a>
 		<p id="no-limits" class="muted" hidden></p>
 		<p id="freshness" class="muted small" hidden></p>
 	</section>
@@ -82,9 +86,10 @@
 		<div class="button-row">
 			<button id="export-csv" type="button" data-i18n="exportCsv">Export CSV</button>
 			<button id="export-json" type="button" data-i18n="exportJson">Export JSON</button>
-			<button id="clear-history" type="button" data-i18n="clear">Clear</button>
-			<label class="import-label"><span data-i18n="importJson">Import JSON</span><input id="import-history" type="file" accept="application/json,.json" hidden></label>
+			<button id="clear-history" type="button">Clear</button>
+			<label class="import-label"><span data-i18n="importJson">Import JSON</span><input id="import-history" class="visually-hidden" type="file" accept="application/json,.json"></label>
 		</div>
+		<p id="history-status" class="muted small" role="status" hidden></p>
 	</section>
 	<section id="profiles-section" hidden aria-labelledby="profiles-title">
 		<h2 id="profiles-title" data-i18n="accounts">Accounts</h2>
@@ -117,7 +122,7 @@
 			<button id="copy-diagnostics" type="button" data-i18n="copyDiagnostics">Copy diagnostics</button>
 			<button id="export-snapshot" type="button" data-i18n="exportNumbers">Export numbers (JSON)</button>
 			<button id="export-backup" type="button" data-i18n="exportBackup">Export backup</button>
-			<label class="import-label"><span data-i18n="importBackup">Import backup</span><input id="import-backup" type="file" accept="application/json,.json" hidden></label>
+			<label class="import-label"><span data-i18n="importBackup">Import backup</span><input id="import-backup" class="visually-hidden" type="file" accept="application/json,.json"></label>
 		</div>
 		<p id="details-status" class="muted small" role="status" hidden></p>
 		<p class="muted small"><span data-i18n="diagnosticsNote">Diagnostics are redacted (no account id or content).</span> <a href="mailto:claudecounter@pauljones0.uk" data-i18n="reportBug">Report a bug</a></p>
