@@ -49,6 +49,7 @@ COMMON_FILES=(
   src/content/ui.js
   src/background.js
   src/injected/bridge.js
+  src/popup/details-text.js
   src/popup/popup.css
   src/popup/popup.html
   src/popup/popup.js

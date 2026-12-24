@@ -10,6 +10,7 @@ require('../src/shared/usage.js');
 require('../src/shared/events.js');
 require('../src/shared/i18n.js');
 const popupHtml = readFileSync(new URL('../src/popup/popup.html', import.meta.url), 'utf8');
+const detailsTextJs = readFileSync(new URL('../src/popup/details-text.js', import.meta.url), 'utf8');
 const popupJs = readFileSync(new URL('../src/popup/popup.js', import.meta.url), 'utf8');
 
 /** Minimal DOM shim: just enough surface for popup.js render paths. */
@@ -96,6 +97,7 @@ function runPopup(demo) {
 	for (const file of ['core.js', 'usage.js', 'i18n.js', 'i18n-extension.js', 'analytics.js', 'advanced.js', 'reliability.js', 'storage.js', 'events.js']) {
 		vm.runInContext(readFileSync(new URL(`../src/shared/${file}`, import.meta.url), 'utf8'), context);
 	}
+	vm.runInContext(detailsTextJs, context);
 	vm.runInContext(popupJs, context);
 	return document;
 }

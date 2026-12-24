@@ -6,5 +6,9 @@
   "extensionDescription": {
     "message": "claude.ai で Claude の使用量上限を確認。セッション/週間バー、リセット時刻、残りメッセージ数、トークン数、キャッシュタイマーを表示します。",
     "description": "Store/manifest description, max 132 chars."
+  },
+  "commandOpen": {
+    "message": "Claude Counter を開く",
+    "description": "Name of the keyboard shortcut that opens the popup."
   }
 }

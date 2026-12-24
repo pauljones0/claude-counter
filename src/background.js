@@ -77,6 +77,8 @@ let lastBadge = '';
 // could leave the older reading on screen.
 const queueBadgeRefresh = serialized(refreshBadgeNow);
 const refreshBadge = () => queueBadgeRefresh().catch(swallow('badge'));
+const localeFor = (settings) => shared.resolveLocale(globalThis.navigator?.language, settings.language);
+
 async function refreshBadgeNow() {
 	const stored = await ext.storage.local.get(['ccSnapshot', 'ccSettings']);
 	const usage = stored.ccSnapshot?.usage || null;
@@ -84,9 +86,12 @@ async function refreshBadgeNow() {
 	const binding = shared.bindingUsage(usage);
 	// Stale readings grey out instead of looking live.
 	const stale = shared.snapshotStaleInfo ? shared.snapshotStaleInfo(stored.ccSnapshot)?.stale : false;
-	const title = binding
-		? `Claude Counter — ${binding.label || binding.key} ${Math.round(100 - binding.pct)}% left, runs out first${stale ? ` (old numbers, updated ${shared.formatAge(stored.ccSnapshot.updatedAt)})` : ''}`
-		: 'Claude Counter';
+	const locale = localeFor(shared.normalizeSettings(stored.ccSettings));
+	const title = binding ? `Claude Counter — ${[
+		`${limitName(binding.key, usage, locale)}: ${shared.tf('pctLeft', locale, { n: Math.round(100 - binding.pct) })}`,
+		shared.t('runsOutFirst', locale),
+		stale ? shared.tf('oldNumbers', locale, { age: shared.formatAge(stored.ccSnapshot.updatedAt, Date.now(), locale) }) : ''
+	].filter(Boolean).join(' · ')}` : 'Claude Counter';
 	const sig = `${text}|${title}|${stale ? 'stale' : 'fresh'}`;
 	if (sig === lastBadge) return;
 	await ext.action.setBadgeText({ text });
@@ -97,7 +102,14 @@ async function refreshBadgeNow() {
 	lastBadge = sig; // only after writes succeed, so failures retry
 }
 
-const localeFor = (settings) => shared.resolveLocale(globalThis.navigator?.language, settings.language);
+
+/** What people call a limit: never the raw key ("seven_day_opus"). */
+function limitName(key, usage, locale) {
+	if (key === 'five_hour') return shared.t('sessionShort', locale);
+	if (key === 'seven_day') return shared.t('weeklyShort', locale);
+	const bucket = (Array.isArray(usage?.buckets) ? usage.buckets : []).find((b) => b?.key === key);
+	return bucket?.label || shared.t('limitGeneric', locale);
+}
 
 /** One failed notification must not swallow the ones after it. */
 async function notify(id, options) {
@@ -112,8 +124,7 @@ async function maybeAlert(prevSnapshot, nextSnapshot) {
 	const stored = await ext.storage.local.get(['ccSettings']);
 	const settings = shared.normalizeSettings(stored.ccSettings);
 	const locale = localeFor(settings);
-	const windowName = (key) => key === 'seven_day' ? shared.t('weeklyShort', locale)
-		: key === 'five_hour' ? shared.t('sessionShort', locale) : key;
+	const windowName = (key) => limitName(key, nextSnapshot.usage, locale);
 	// Each notification kind gates on its own toggle: reset alerts
 	// must work for someone who never turned threshold alerts on.
 	if (!settings.alerts && !settings.resetAlerts) return;
@@ -146,13 +157,16 @@ async function maybeWeeklyDigestNow() {
 	const gate = await ext.storage.local.get(['ccSettings', 'ccDigestLastWeek']);
 	const settings = shared.normalizeSettings(gate.ccSettings);
 	if (!shared.shouldSendWeeklyDigest(gate.ccDigestLastWeek, Date.now(), settings)) return;
-	const stored = await ext.storage.local.get(['ccHistory', 'ccSnapshot']);
+	const stored = await ext.storage.local.get(['ccHistory']);
 	if (!ext.notifications || !(await ext.permissions.contains({ permissions: ['notifications'] }))) return;
-	const digest = shared.weeklyDigest(stored.ccHistory || [], stored.ccSnapshot?.usage || null);
+	const digest = shared.weeklyDigest(stored.ccHistory || []);
+	const locale = localeFor(settings);
 	await ext.notifications.create(`cc-digest-${digest.weekKey}`, {
 		type: 'basic', iconUrl: ext.runtime.getURL('icons/icon128.png'),
-		title: shared.t('digestTitle', localeFor(settings)),
-		message: shared.tf('digestBody', localeFor(settings), { points: digest.totalPoints.toFixed(1) })
+		title: shared.t('digestTitle', locale),
+		message: shared.tf('digestBody', locale, {
+			points: digest.totalPoints.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+		})
 	});
 	await storeWrite({ ccDigestLastWeek: digest.weekKey });
 }
@@ -187,7 +201,7 @@ async function maybeQueueResetNotifyNow() {
 		}
 		return;
 	}
-	const locale = shared.resolveLocale(globalThis.navigator?.language, settings.language);
+	const locale = localeFor(settings);
 	const { window: which } = result.armed;
 	const name = which === 'session' ? shared.t('sessionShort', locale)
 		: which === 'weekly' ? shared.t('weeklyShort', locale) : which;
@@ -196,8 +210,8 @@ async function maybeQueueResetNotifyNow() {
 	await ext.notifications.create(`cc-queue-reset-${result.armed?.notifiedForMs || 'x'}`, {
 		type: 'basic',
 		iconUrl: ext.runtime.getURL('icons/icon128.png'),
-		title: name ? shared.tf('resetNotifyTitle', localeFor(settings), { window: name }) : shared.t('queueTitle', localeFor(settings)),
-		message: shared.t('queueBody', localeFor(settings))
+		title: name ? shared.tf('resetNotifyTitle', locale, { window: name }) : shared.t('queueTitle', locale),
+		message: shared.t('queueBody', locale)
 	});
 	await finishReminder();
 }

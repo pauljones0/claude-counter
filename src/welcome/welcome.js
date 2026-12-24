@@ -11,12 +11,10 @@
 		const all = (sel) => [...document.querySelectorAll(sel)];
 		const set = (sel, ...texts) => all(sel).forEach((el, i) => { el.textContent = texts[i] ?? texts[0]; });
 		const t = (key) => shared.t(key, locale);
-		const clock = (h, m) => new Date(2023, 0, 1, h, m)
-			.toLocaleTimeString(locale === 'en' ? 'en-US' : locale, { hour: 'numeric', minute: '2-digit' })
-			.replace(/\u202f/g, ' ');
+		const clock = (h, m) => shared.formatClock(new Date(2023, 0, 1, h, m), locale);
 		const day = new Date(2023, 0, 1).toLocaleDateString(locale, { weekday: 'short' });
 		const resets = [
-			shared.tf('resetsIn', locale, { duration: '1h 04m', clock: clock(2, 33) }),
+			shared.tf('resetsIn', locale, { duration: shared.formatDurationPrecise(64 * 60000, locale), clock: clock(2, 33) }),
 			shared.tf('resetsDay', locale, { day, days: 3, clock: clock(3, 29) })
 		];
 		set('.mock-count', `${t('about')} 5`);

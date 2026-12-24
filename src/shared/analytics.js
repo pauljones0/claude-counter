@@ -570,25 +570,25 @@
 	function advisorTips({ composition = null, cache = null, usage = null, messages = null } = {}) {
 		const tips = [];
 		let remainingFraction = 1; // savings apply to what previous tips leave
-		const add = (id, text, savingPct) => {
+		const add = (id, text, savingPct, vars) => { // vars: the numbers, for translations
 			const effective = Math.max(0, Math.min(90, savingPct)) * remainingFraction;
 			remainingFraction *= 1 - effective / 100;
-			tips.push({ id, text, savingPct: Math.round(effective * 10) / 10 });
+			tips.push({ id, text, savingPct: Math.round(effective * 10) / 10, vars });
 		};
 		if (composition && composition.pct >= 80) {
-			add('fresh-chat', `This chat is ${Math.round(composition.pct)}% of context — a fresh chat for the next task avoids re-reading it.`, 30);
+			add('fresh-chat', `This chat is ${Math.round(composition.pct)}% of context — a fresh chat for the next task avoids re-reading it.`, 30, { pct: composition.pct });
 		} else if (composition && composition.pct >= 50) {
-			add('compact', `Context ${Math.round(composition.pct)}% full — compacting/summarizing soon is cheaper than late.`, 15);
+			add('compact', `Context ${Math.round(composition.pct)}% full — compacting/summarizing soon is cheaper than late.`, 15, { pct: composition.pct });
 		}
 		if (cache && cache.penaltyUsd >= 0.05 && !cache.expired) {
-			add('cache', `Send before cache expiry or this chat costs ${cache.label}.`, 10);
+			add('cache', `Send before cache expiry or this chat costs ${cache.label}.`, 10, { usd: cache.penaltyUsd });
 		}
 		if (messages && messages.fresh > 0 && messages.thisChat < messages.fresh * 0.6) {
-			add('smaller-model', `~${messages.thisChat} messages left in this chat vs ~${messages.fresh} fresh — smaller model or fresh chat stretches it.`, 20);
+			add('smaller-model', `~${messages.thisChat} messages left in this chat vs ~${messages.fresh} fresh — smaller model or fresh chat stretches it.`, 20, { here: messages.thisChat, fresh: messages.fresh });
 		}
 		const binding = base.bindingUsage ? base.bindingUsage(usage) : null;
 		if (binding && binding.pct >= 90 && binding.pct < 100) {
-			add('pace', `${binding.label || binding.key} at ${Math.round(binding.pct)}% — short messages / smaller model until reset.`, 10);
+			add('pace', `${binding.label || binding.key} at ${Math.round(binding.pct)}% — short messages / smaller model until reset.`, 10, binding);
 		}
 		return tips.sort((a, b) => b.savingPct - a.savingPct);
 	}
@@ -656,14 +656,15 @@
 		return base.compactHistory ? base.compactHistory(merged) : merged.slice(-2000);
 	}
 	const moneyFormatters = new Map();
-	function formatMoney(amount, currency = 'USD') {
+	function formatMoney(amount, currency = 'USD', locale = 'en') {
 		if (num(amount) === null) return '';
+		const key = `${locale}|${currency}`;
 		try {
-			let fmt = moneyFormatters.get(currency);
+			let fmt = moneyFormatters.get(key);
 			if (!fmt) {
 				if (moneyFormatters.size >= 16) moneyFormatters.clear();
-				fmt = new Intl.NumberFormat('en', { style: 'currency', currency });
-				moneyFormatters.set(currency, fmt);
+				fmt = new Intl.NumberFormat(locale, { style: 'currency', currency });
+				moneyFormatters.set(key, fmt);
 			}
 			return fmt.format(amount);
 		} catch { return `${currency} ${amount.toFixed(2)}`; }

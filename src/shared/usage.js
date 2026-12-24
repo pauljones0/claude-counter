@@ -230,9 +230,19 @@
 	const HISTORY_MIN_INTERVAL_MS = 5 * 60 * 1000;
 	const HISTORY_BYTE_CAP = 200 * 1024; // ~200KB stored-history budget
 
+	/** "1h 04m" -> "1 Std. 04 Min.": the units of each locale. */
+	function localUnits(text, locale) {
+		if (locale === 'en') return text;
+		const units = t('durationUnits', locale).split('|');
+		return text.replace(/(\d)([dhms])/g, (_, n, unit) => n + units['dhms'.indexOf(unit)]);
+	}
+
 	/** "1d 5h", "3h 20m", "45m", "30s" for a signed/unsigned duration. */
-	function formatDurationMs(ms) {
+	function formatDurationMs(ms, locale = 'en') {
 		if (typeof ms !== 'number' || !Number.isFinite(ms)) return '';
+		return localUnits(compactDuration(ms), locale);
+	}
+	function compactDuration(ms) {
 		const sign = ms < 0 ? '-' : '';
 		let seconds = Math.round(Math.abs(ms) / 1000);
 		if (seconds < 60) return `${sign}${seconds}s`;
@@ -247,8 +257,11 @@
 	}
 
 	/** Precise relative duration: "1h 04m", "3d 02h", "45m", "30s". */
-	function formatDurationPrecise(ms) {
+	function formatDurationPrecise(ms, locale = 'en') {
 		if (typeof ms !== 'number' || !Number.isFinite(ms)) return '';
+		return localUnits(paddedDuration(ms), locale);
+	}
+	function paddedDuration(ms) {
 		const totalMinutes = Math.round(Math.abs(ms) / 60000);
 		if (totalMinutes < 1) return `${Math.round(Math.abs(ms) / 1000)}s`;
 		if (totalMinutes < 60) return `${totalMinutes}m`;
@@ -256,6 +269,13 @@
 		const hours = Math.floor(totalMinutes / 60);
 		if (hours < 24) return `${hours}h ${pad(totalMinutes % 60)}m`;
 		return `${Math.floor(hours / 24)}d ${pad(hours % 24)}h`;
+	}
+
+	/** Time of day. English follows the browser's region (24h in en-GB). */
+	function formatClock(date, locale = 'en') {
+		const own = String(globalThis.navigator?.language || '');
+		const tag = locale !== 'en' ? locale : /^en-/i.test(own) ? own : 'en-US';
+		return date.toLocaleTimeString(tag, { hour: 'numeric', minute: '2-digit' }).replace(/\u202f/g, ' ');
 	}
 
 	/**
@@ -271,29 +291,15 @@
 		const d = new Date(ms);
 		const now = new Date(nowMs);
 		const diffMs = ms - nowMs;
-		let time;
-		try {
-			time = d.toLocaleTimeString(locale === 'en' ? 'en-US' : locale, { hour: 'numeric', minute: '2-digit' });
-		} catch {
-			const hour12 = d.getHours() % 12 || 12;
-			time = `${hour12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
-		}
-		if (locale === 'en') {
-			const hour12 = d.getHours() % 12 || 12;
-			time = `${hour12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
-		}
+		const time = formatClock(d, locale);
 		if (diffMs >= 86400000) {
-			const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-			let day = days[d.getDay()];
-			if (locale !== 'en') {
-				try { day = d.toLocaleDateString(locale, { weekday: 'short' }); } catch { /* keep English day */ }
-			}
+			const day = d.toLocaleDateString(locale, { weekday: 'short' });
 			return tf('resetsDay', locale, { day, days: Math.floor(diffMs / 86400000), clock: time });
 		}
 		const startOf = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
 		const tomorrow = Math.round((startOf(d) - startOf(now)) / 86400000) === 1;
 		return tf(tomorrow ? 'resetsInTomorrow' : 'resetsIn', locale, {
-			duration: formatDurationPrecise(diffMs), clock: time
+			duration: formatDurationPrecise(diffMs, locale), clock: time
 		});
 	}
 
@@ -745,6 +751,7 @@
 		paceForWindow,
 		paceForecast,
 		paceText,
+		formatClock,
 		normalizeHistory,
 		appendHistory,
 		compactHistory,

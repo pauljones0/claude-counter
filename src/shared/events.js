@@ -29,6 +29,7 @@
 	 */
 	function detectEvents(prev, curr, now = Date.now(), opts = {}) {
 		const events = [];
+		const t = (key, vars) => base.tf(key, opts.locale || 'en', vars);
 		if (!prev || !curr) return events;
 		// Staleness guard: a transition discovered from an old snapshot
 		// (popup opened hours later, previousUsage from a prior session)
@@ -40,46 +41,48 @@
 		const maxGapMs = num(opts.maxGapMs) ?? 6 * 3600 * 1000;
 		if (currAt !== null && now - currAt > maxAgeMs) return events;
 		if (currAt !== null && prevAt !== null && currAt - prevAt > maxGapMs) return events;
-		for (const [key, label] of [['five_hour', 'Session'], ['seven_day', 'Weekly']]) {
+		for (const [key, name] of [['five_hour', 'sessionShort'], ['seven_day', 'weeklyShort']]) {
 			const a = pct(prev, key), b = pct(curr, key);
 			if (a === null || b === null) continue;
+			const window = t(name);
 			const prevReset = resetMs(prev, key);
 			if (b + 20 <= a && prevReset && now < prevReset - 5 * 60 * 1000) {
 				events.push({ kind: 'possible-free-reset', window: key, severity: 'info',
-					text: `${label} usage dropped ${Math.round(a - b)} points before its reset time — possible free reset grant (heuristic).` });
+					text: t('evFreeReset', { window, points: Math.round(a - b) }) });
 			} else if (b < a - 1 && prevReset && now >= prevReset - 5 * 60 * 1000) {
-				events.push({ kind: 'reset', window: key, severity: 'info', text: `${label} limit reset.` });
+				events.push({ kind: 'reset', window: key, severity: 'info', text: t('evReset', { window }) });
 			}
-			if (a < 100 && b >= 100) events.push({ kind: 'limit-hit', window: key, severity: 'warn', text: `${label} limit reached.` });
+			if (a < 100 && b >= 100) events.push({ kind: 'limit-hit', window: key, severity: 'warn', text: t('evLimitHit', { window }) });
 			const ra = resetMs(prev, key), rb = resetMs(curr, key);
 			if (ra && rb && rb - ra > 60 * 60 * 1000 && b >= a - 1) {
 				events.push({ kind: 'reset-extended', window: key, severity: 'info',
-					text: `${label} reset time moved later — possible Anthropic-side change (heuristic).` });
+					text: t('evResetMoved', { window }) });
 			}
 		}
 		for (const m of models(curr)) if (!models(prev).has(m)) {
-			events.push({ kind: 'new-model-bucket', severity: 'info', text: `New per-model limit bucket appeared: ${m}.` });
+			events.push({ kind: 'new-model-bucket', severity: 'info', text: t('evNewBucket', { name: m }) });
 		}
 		if (curr?.error?.status === 429 || curr?.status === 429) {
-			events.push({ kind: 'rate-limited', severity: 'warn', text: 'claude.ai returned 429 (rate limited). Backing off; this is not your usage limit.' });
+			events.push({ kind: 'rate-limited', severity: 'warn', text: t('evRateLimited') });
 		}
 		if (typeof curr?.error?.status === 'number' && curr.error.status >= 500) {
-			events.push({ kind: 'upstream-error', severity: 'warn', text: `claude.ai returned ${curr.error.status} — possible outage, not your limit.` });
+			events.push({ kind: 'upstream-error', severity: 'warn', text: t('evUpstream', { status: curr.error.status }) });
 		}
 		return events;
 	}
 
 	/** Top contributors with share + concentration, from attribution rows. */
-	function attributionSummary(rows, limit = 5) {
+	function attributionSummary(rows, limit = 5, locale = 'en') {
 		const clean = (Array.isArray(rows) ? rows : [])
 			.map((r) => ({ label: String(r?.label ?? r?.name ?? 'unknown'), points: Math.max(0, num(r?.points ?? r?.burn ?? r?.value) || 0) }))
 			.filter((r) => r.points > 0).sort((a, b) => b.points - a.points);
 		const total = clean.reduce((s, r) => s + r.points, 0);
-		if (!total) return { total: 0, top: [], concentration: null, text: 'No attributed burn yet.' };
+		if (!total) return { total: 0, top: [], concentration: null, text: '' };
 		const top = clean.slice(0, Math.max(1, limit || 5)).map((r) => ({ ...r, share: r.points / total }));
 		const topShare = top[0].share;
 		return { total, top, concentration: topShare,
-			text: `Top: ${top.map((r) => `${r.label} ${Math.round(r.share * 100)}%`).join(' · ')}${topShare >= 0.6 ? ' — one source dominates; a fresh chat/model switch there moves the needle most.' : ''}` };
+			text: [base.tf('attrTop', locale, { list: top.map((r) => `${r.label} ${Math.round(r.share * 100)}%`).join(', ') }),
+				topShare >= 0.6 ? base.tf('attrDominant', locale) : ''].filter(Boolean).join(' · ') };
 	}
 
 	const SUPPORTED_LOCALES = Object.freeze(['en', 'de', 'fr', 'es', 'pt', 'ja']);

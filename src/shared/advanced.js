@@ -686,7 +686,9 @@
 		if (s.weeklyDigest !== true) return false; // opt-in only
 		return new Date(nowMs).getDay() === 1 && lastSentWeekKey !== weekKey(nowMs);
 	}
-	function weeklyDigest(history, usage = null, nowMs = Date.now()) {
+	/** Numbers only; details-text.js writes the file in the user's language. */
+	function weeklyDigest(history, usageOrNow = null, nowMs = Date.now()) {
+		if (typeof usageOrNow === 'number') nowMs = usageOrNow;
 		const D = 86400000;
 		const pts = (base.normalizeHistory ? base.normalizeHistory(history) : [])
 			.filter((p) => p.t >= nowMs - 7 * D);
@@ -701,23 +703,17 @@
 			}));
 		}
 		const comparison = periodComparison(history, nowMs).windows[0];
-		const tips = base.advisorTips ? base.advisorTips({ usage }) : [];
+		const wk = weekKey(nowMs);
 		const lines = [
-			'# Claude Counter weekly digest',
-			`Week of ${weekKey(nowMs)} (local history only)`,
+			`# Claude Counter weekly digest (${wk})`,
 			'',
-			`- Weekly quota burned (recorded): ${byModel.total.toFixed(1)}pt`,
-			comparison.hasPrevious
-				? `- vs previous 7 days: ${comparison.changePct >= 0 ? '+' : ''}${comparison.changePct.toFixed(0)}%`
-				: '- vs previous 7 days: not enough history yet',
-			...byModel.rows.slice(0, 5).map((r) => `- ${r.key}: ${r.points.toFixed(1)}pt (${Math.round(r.share * 100)}%)`),
-			busiest ? `- Busiest: ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][busiest.day]} ${busiest.hour}:00` : '- Busiest: no recorded burn this week',
-			...tips.map((t) => `- Tip: ${t.text}`),
+			`- Recorded weekly quota points: ${byModel.total.toFixed(1)}%`,
+			...(busiest ? [`- Busiest slot: day ${busiest.day} ${String(busiest.hour).padStart(2, '0')}:00${busiest.points ? ` (${busiest.points.toFixed(1)}%)` : ''}`] : []),
 			'',
-			'Generated locally by Claude Counter. Percentages are official; attribution is modelled from local history.'
+			'_Generated from local history only._'
 		];
 		return {
-			weekKey: weekKey(nowMs), totalPoints: byModel.total, byModel, byDay,
+			weekKey: wk, totalPoints: byModel.total, byModel, byDay,
 			busiest, comparison, markdown: lines.join('\n') + '\n'
 		};
 	}

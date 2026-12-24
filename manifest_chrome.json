@@ -42,7 +42,7 @@
         "default": "Alt+Shift+C",
         "mac": "Alt+Shift+C"
       },
-      "description": "Open Claude Counter"
+      "description": "__MSG_commandOpen__"
     }
   },
   "content_scripts": [

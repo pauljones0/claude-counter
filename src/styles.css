@@ -142,7 +142,6 @@
 	box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
 	white-space: pre-line;
 	user-select: none;
-	pointer-events: none;
 	opacity: 0;
 	visibility: hidden;
 	transition: opacity 200ms ease;
@@ -164,13 +163,13 @@
 .cc-sponsored { display: inline-flex; align-items: center; gap: 4px; }
 .cc-sponsoredDismiss {
 	border: 0; background: transparent; color: inherit;
-	cursor: pointer; font: inherit; padding: 0 2px;
+	cursor: pointer; font: inherit; padding: 0 2px; min-width: 24px; min-height: 24px;
 }
 
 .cc-pace--ok { color: var(--cc-ok-text, #38603f); font-weight: 600; }
 .cc-pace--watch { color: var(--cc-watch-text, #8a5a00); font-weight: 650; }
 .cc-pace--risk, .cc-pace--limit { color: var(--cc-risk-text, #b3261e); font-weight: 650; }
-.cc-exportButton { font: inherit; cursor: pointer; background: transparent; border: 0; border-radius: 999px; padding: 1px 7px; color: inherit; opacity: .85; }
+.cc-exportButton { font: inherit; cursor: pointer; background: transparent; border: 0; border-radius: 999px; padding: 1px 7px; color: inherit; opacity: .85; min-height: 24px; }
 .cc-exportButton:hover, .cc-exportButton:focus-visible { opacity: 1; }
 .cc-presend { font-style: italic; }
 
