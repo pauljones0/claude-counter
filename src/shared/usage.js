@@ -43,7 +43,8 @@
 		badgeMode: 'binding', // binding | session | weekly | rotating
 		planPrice: null, // user-entered monthly price, for waste math only
 		planCurrency: 'USD',
-		alertThresholds: [80, 95]
+		alertThresholds: [80, 95],
+		language: 'auto' // auto | en | de | fr | es | pt | ja
 	});
 
 	/**
@@ -69,6 +70,7 @@
 			if (['used', 'remaining'].includes(raw.usageDisplay)) out.usageDisplay = raw.usageDisplay;
 			if (['auto', 'low', 'medium', 'high', 'max'].includes(raw.effortLevel)) out.effortLevel = raw.effortLevel;
 			if (['pacific', 'local', 'off'].includes(raw.peakMode)) out.peakMode = raw.peakMode;
+			if (['auto','en','de','fr','es','pt','ja'].includes(raw.language)) out.language = raw.language;
 			for (const k of ['peakStartHour', 'peakEndHour', 'workStartHour', 'workEndHour']) {
 				if (typeof raw[k] === 'number' && raw[k] >= 0 && raw[k] <= 24) out[k] = raw[k];
 			}
@@ -629,7 +631,83 @@
 			welcomeTitle: 'Welcome to Claude Counter',
 			welcomeBody: 'Usage bars and pace live in the composer on claude.ai; this popup shows the same numbers anywhere. Everything is local: no tracking, no external servers.',
 			welcomeDismiss: 'Got it',
-			localOnly: 'Local only. No tracking, no external servers.'
+			localOnly: 'Local only. No tracking, no external servers.',
+			events: 'Events'
+		}),
+		de: Object.freeze({
+			session: "Sitzung (5 Std.)",
+			weekly: "Wöchentlich (7 Tage)",
+			settings: "Einstellungen",
+			history: "Verlauf (nur lokal)",
+			exportCsv: "CSV exportieren",
+			exportJson: "JSON exportieren",
+			noUsage: "Noch keine Nutzung. Öffne claude.ai.",
+			noLimits: "Keine Sitzungs-/Wochenlimits für dieses Konto gemeldet (Free-Plan?). Der Tokenzähler funktioniert weiter.",
+			welcomeTitle: "Willkommen bei Claude Counter",
+			welcomeBody: "Nutzungsbalken und Tempo leben im Composer auf claude.ai; dieses Popup zeigt dieselben Zahlen überall. Alles lokal: kein Tracking, keine externen Server.",
+			welcomeDismiss: "Verstanden",
+			localOnly: "Nur lokal. Kein Tracking, keine externen Server.",
+			events: "Ereignisse"
+		}),
+		fr: Object.freeze({
+			session: "Session (5 h)",
+			weekly: "Hebdomadaire (7 j)",
+			settings: "Paramètres",
+			history: "Historique (local uniquement)",
+			exportCsv: "Exporter CSV",
+			exportJson: "Exporter JSON",
+			noUsage: "Aucune utilisation. Ouvrez claude.ai.",
+			noLimits: "Aucune limite session/hebdo signalée pour ce compte (offre gratuite ?). Le compteur de tokens fonctionne toujours.",
+			welcomeTitle: "Bienvenue dans Claude Counter",
+			welcomeBody: "Les barres et le rythme vivent dans le compositeur sur claude.ai ; cette fenêtre affiche les mêmes chiffres partout. Tout est local : aucun suivi, aucun serveur externe.",
+			welcomeDismiss: "Compris",
+			localOnly: "Local uniquement. Aucun suivi, aucun serveur externe.",
+			events: "Événements"
+		}),
+		es: Object.freeze({
+			session: "Sesión (5 h)",
+			weekly: "Semanal (7 d)",
+			settings: "Ajustes",
+			history: "Historial (solo local)",
+			exportCsv: "Exportar CSV",
+			exportJson: "Exportar JSON",
+			noUsage: "Sin uso aún. Abre claude.ai.",
+			noLimits: "Sin límites de sesión/semana para esta cuenta (¿plan gratuito?). El contador de tokens sigue funcionando.",
+			welcomeTitle: "Bienvenido a Claude Counter",
+			welcomeBody: "Las barras y el ritmo viven en el compositor de claude.ai; esta ventana muestra las mismas cifras en todas partes. Todo local: sin rastreo ni servidores externos.",
+			welcomeDismiss: "Entendido",
+			localOnly: "Solo local. Sin rastreo ni servidores externos.",
+			events: "Eventos"
+		}),
+		pt: Object.freeze({
+			session: "Sessão (5 h)",
+			weekly: "Semanal (7 d)",
+			settings: "Configurações",
+			history: "Histórico (apenas local)",
+			exportCsv: "Exportar CSV",
+			exportJson: "Exportar JSON",
+			noUsage: "Sem uso ainda. Abra claude.ai.",
+			noLimits: "Sem limites de sessão/semana nesta conta (plano gratuito?). O contador de tokens continua a funcionar.",
+			welcomeTitle: "Bem-vindo ao Claude Counter",
+			welcomeBody: "As barras e o ritmo vivem no compositor do claude.ai; esta janela mostra os mesmos números em qualquer lugar. Tudo local: sem rastreamento, sem servidores externos.",
+			welcomeDismiss: "Entendi",
+			localOnly: "Apenas local. Sem rastreamento, sem servidores externos.",
+			events: "Eventos"
+		}),
+		ja: Object.freeze({
+			session: "セッション (5時間)",
+			weekly: "週間 (7日)",
+			settings: "設定",
+			history: "履歴（ローカルのみ）",
+			exportCsv: "CSVを書き出す",
+			exportJson: "JSONを書き出す",
+			noUsage: "まだ使用量がありません。claude.ai を開いてください。",
+			noLimits: "このアカウントのセッション/週間上限は報告されていません（無料プラン？）。トークンカウンターは動作します。",
+			welcomeTitle: "Claude Counter へようこそ",
+			welcomeBody: "使用量バーとペースは claude.ai の入力欄に表示され、このポップアップでも同じ数値を確認できます。すべてローカル：追跡なし、外部サーバーなし。",
+			welcomeDismiss: "了解",
+			localOnly: "ローカルのみ。追跡なし、外部サーバーなし。",
+			events: "イベント"
 		})
 	});
 

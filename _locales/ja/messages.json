@@ -1,0 +1,10 @@
+{
+  "extensionName": {
+    "message": "Claude Counter",
+    "description": "Extension name; do not translate."
+  },
+  "extensionDescription": {
+    "message": "claude.ai にトークン数、キャッシュタイマー、ペース予測、セッション/週間上限を表示します。",
+    "description": "Store/manifest description, max 132 chars."
+  }
+}

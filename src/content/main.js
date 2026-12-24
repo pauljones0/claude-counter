@@ -188,6 +188,7 @@
 			const freeish = !normalized.five_hour || /free/i.test(normalized.plan || '');
 			normalized = CC.shared.applyUsageFloor(usageState, normalized, { apply: freeish, nowMs: now });
 		}
+		const previousUsage = usageState;
 		usageState = normalized;
 		lastUsageUpdateMs = now;
 		if (source === 'sse') lastUsageSseMs = now;
@@ -199,6 +200,7 @@
 			const snap = CC.shared?.makeSnapshot
 				? CC.shared.makeSnapshot({ usage: normalized, state: 'ok', source, orgId: currentOrgId, nowMs: now })
 				: { usage: normalized, state: 'ok', updatedAt: now, fetchedAt: now, source, orgId: currentOrgId };
+			snap.previousUsage = previousUsage || null;
 			const write = { ccSnapshot: snap };
 			if (!currentSettings || currentSettings.recordHistory !== false) {
 				const meta = {

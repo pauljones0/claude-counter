@@ -85,7 +85,7 @@ function runPopup(demo) {
 	});
 	context.window = context;
 	context.globalThis = context;
-	for (const file of ['usage.js', 'analytics.js', 'advanced.js', 'reliability.js']) {
+	for (const file of ['usage.js', 'analytics.js', 'advanced.js', 'reliability.js', 'events.js']) {
 		vm.runInContext(readFileSync(new URL(`../src/shared/${file}`, import.meta.url), 'utf8'), context);
 	}
 	vm.runInContext(popupJs, context);

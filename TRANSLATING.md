@@ -1,0 +1,2 @@
+# Translating Claude Counter
+Locales: en (source), de, fr, es, pt, ja in `_locales/<loc>/messages.json` (manifest/store) and `STRINGS` in `src/shared/usage.js` (popup). Keep model names (Opus/Sonnet/Haiku) untranslated. Glossary: session = 5-hour limit window; weekly = 7-day limit; reset = when a limit refills; pace = usage vs even-rate marker; attribution = inferred split of local-history burn. Whole sentences, no concatenation; numbers via Intl. A test enforces every locale has every en key.

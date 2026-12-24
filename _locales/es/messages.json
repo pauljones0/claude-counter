@@ -1,0 +1,10 @@
+{
+  "extensionName": {
+    "message": "Claude Counter",
+    "description": "Extension name; do not translate."
+  },
+  "extensionDescription": {
+    "message": "Muestra tokens, temporizador de caché, ritmo y límites de sesión/semana en claude.ai.",
+    "description": "Store/manifest description, max 132 chars."
+  }
+}

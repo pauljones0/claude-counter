@@ -87,3 +87,7 @@ select,input[type=number],input[type=text]{background:var(--card);color:var(--fg
 
 .block-label{display:block;margin:6px 0}
 #settings label.block-label{display:block}
+
+@media (forced-colors: active){.fill,.marker{forced-color-adjust:none;background:Highlight}.bar{border:1px solid CanvasText}button,select,input{border:1px solid ButtonText}}
+@media (prefers-contrast: more){:root{--muted:var(--fg);--border:var(--fg)}}
+#events-section{border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:var(--card)}

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Claude Counter",
-  "version": "0.5.0",
-  "description": "Shows ~token count, cache timer, and native session/weekly usage bars on claude.ai.",
+  "name": "__MSG_extensionName__",
+  "version": "0.6.0",
+  "description": "__MSG_extensionDescription__",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -44,6 +44,7 @@
         "src/shared/analytics.js",
         "src/shared/advanced.js",
         "src/shared/reliability.js",
+        "src/shared/events.js",
         "src/content/constants.js",
         "src/content/dom-watch.js",
         "src/content/bridge-client.js",

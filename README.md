@@ -13,6 +13,8 @@ A minimal browser extension that adds real-time token counting, cache timing, an
 
 ## Features
 
+v0.6 adds an event inbox (possible free resets/outages, heuristic), de/fr/es/pt/ja localization with language picker, attribution summary, accessibility (aria-valuetext, forced-colors), a perf-budget profiler (`node scripts/profile.mjs`), and a Chrome Web Store listing pack in `store/chrome/` (prep only).
+
 ### Token Counter
 Approximate token count for your current conversation, with a mini progress bar against Claude's 200k context limit. Know when you're running long *before* Claude starts compacting your context.
 

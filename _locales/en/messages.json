@@ -1,1 +1,10 @@
-{"extensionDescription":{"message":"Shows ~token count, cache timer, pace forecast, and native session/weekly usage bars on claude.ai."},"extensionName":{"message":"Claude Counter"}}
+{
+  "extensionName": {
+    "message": "Claude Counter",
+    "description": "Extension name; do not translate."
+  },
+  "extensionDescription": {
+    "message": "Shows ~token count, cache timer, pace forecast, and native session/weekly usage bars on claude.ai.",
+    "description": "Store/manifest description, max 132 chars."
+  }
+}

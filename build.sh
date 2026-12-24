@@ -54,10 +54,16 @@ COMMON_FILES=(
   src/shared/analytics.js
   src/shared/advanced.js
   src/shared/reliability.js
+  src/shared/events.js
   src/welcome/welcome.css
   src/welcome/welcome.html
   src/welcome/welcome.js
   _locales/en/messages.json
+  _locales/ja/messages.json
+  _locales/pt/messages.json
+  _locales/es/messages.json
+  _locales/fr/messages.json
+  _locales/de/messages.json
   src/styles.css
   src/vendor/o200k_base.js
   LICENSE

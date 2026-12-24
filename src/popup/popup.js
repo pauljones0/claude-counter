@@ -15,7 +15,8 @@
 	// Demo seed for screenshots/tests: a harness may set
 	// window.__CC_DEMO__ = { snapshot, settings, history } first.
 	const demo = globalThis.__CC_DEMO__ || null;
-	const locale = (globalThis.navigator?.language || 'en').slice(0, 2);
+	let locale = shared.resolveLocale ? shared.resolveLocale(globalThis.navigator?.language, demo?.settings?.language) : 'en';
+	function applyLocale() { if (document.documentElement) document.documentElement.lang = locale; for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = shared.t(el.dataset.i18n, locale); }
 
 	let settings = shared.normalizeSettings(demo?.settings);
 	let snapshot = demo?.snapshot || null;
@@ -25,9 +26,7 @@
 	let draft = demo?.draft || null;
 	let observations = demo?.observations || [];
 
-	for (const el of document.querySelectorAll('[data-i18n]')) {
-		el.textContent = shared.t(el.dataset.i18n, locale);
-	}
+	applyLocale();
 
 	function resetText(w) {
 		const ms = shared.parseResetMs(w?.resets_at);
@@ -47,7 +46,7 @@
 		fill.classList.toggle('warn', pct !== null && pct >= 90);
 		const bar = $(`${prefix}-bar`);
 		if (pct === null) bar.removeAttribute('aria-valuenow');
-		else bar.setAttribute('aria-valuenow', String(Math.round(pct)));
+		else { bar.setAttribute('aria-valuenow', String(Math.round(pct))); bar.setAttribute('aria-valuetext', `${prefix}: ${shared.formatPct ? shared.formatPct(pct, locale) : Math.round(pct)+'%'} used${resetText(w) ? ', ' + resetText(w) : ''}`); }
 		$(`${prefix}-reset`).textContent = resetText(w);
 		const paceEl = $(`${prefix}-pace`);
 		const marker = $(`${prefix}-marker`);
@@ -246,7 +245,9 @@
 				d.textContent = `${r.key}: ${r.points.toFixed(1)}pt (${Math.round(r.share * 100)}%)`;
 				return d;
 			}));
-			const cmp = shared.periodComparison ? shared.periodComparison(history) : null;
+			const summary = shared.attributionSummary ? shared.attributionSummary(attr.rows.map((r) => ({ label: r.key, points: r.points }))) : null;
+		$('attribution-summary').textContent = summary ? `${summary.text} (inferred from local history)` : '';
+		const cmp = shared.periodComparison ? shared.periodComparison(history) : null;
 			$('period-compare').textContent = cmp ? cmp.windows
 				.filter((w) => w.current > 0 || w.hasPrevious)
 				.map((w) => `${w.days}d: ${w.current.toFixed(1)}pt${w.hasPrevious ? ` (${w.changePct >= 0 ? '+' : ''}${w.changePct.toFixed(0)}% vs prior)` : ''}`)
@@ -255,6 +256,7 @@
 
 		// Settings inputs (non-checkbox)
 		$('badge-mode').value = settings.badgeMode;
+		$('language').value = settings.language;
 		if (document.activeElement !== $('plan-price')) $('plan-price').value = settings.planPrice ?? '';
 		if (document.activeElement !== $('plan-currency')) $('plan-currency').value = settings.planCurrency;
 		if (document.activeElement !== $('alert-thresholds')) $('alert-thresholds').value = settings.alertThresholds.join(', ');
@@ -270,6 +272,10 @@
 
 	function render() {
 		const usage = snapshot?.usage || null;
+		locale = shared.resolveLocale ? shared.resolveLocale(globalThis.navigator?.language, settings.language) : locale; applyLocale();
+		const evts = demo?.events || (shared.detectEvents && snapshot?.previousUsage ? shared.detectEvents(snapshot.previousUsage, usage) : []);
+		$('events-section').hidden = !evts.length;
+		if (evts.length) $('events').replaceChildren(...evts.map((e) => { const d = document.createElement('p'); d.textContent = e.text; if (e.severity === 'warn') d.className = 'warn-text'; return d; }));
 		const pace = shared.paceForecast(usage);
 		$('session-block').hidden = !!(usage && !usage.five_hour && usage.seven_day);
 		renderWindow('session', usage?.five_hour, pace.five_hour);
@@ -387,6 +393,7 @@
 		if (!demo) await ext.storage.local.set({ ccHistory: history });
 		render();
 	});
+	$('language').addEventListener('change', async () => { settings = { ...settings, language: $('language').value }; await saveSettings(); render(); });
 	$('badge-mode').addEventListener('change', async () => {
 		settings = { ...settings, badgeMode: $('badge-mode').value };
 		await saveSettings(); render();

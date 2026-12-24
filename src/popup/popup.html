@@ -43,6 +43,11 @@
 		<p id="no-limits" class="muted" hidden></p>
 	</section>
 
+	<section id="events-section" hidden aria-labelledby="events-title">
+		<h2 id="events-title" data-i18n="events">Events</h2>
+		<div id="events" class="small" role="status"></div>
+	</section>
+
 	<section id="history" aria-labelledby="history-title">
 		<div class="row"><h2 id="history-title" data-i18n="history">History (local only)</h2><span id="history-delta" class="muted small"></span></div>
 		<svg id="sparkline" viewBox="0 0 272 48" role="img" aria-label="Usage history trend" preserveAspectRatio="none" hidden>
@@ -66,6 +71,7 @@
 	<section id="attribution-section" hidden aria-labelledby="attribution-title">
 		<h2 id="attribution-title">Attribution (local history, modelled)</h2>
 		<div id="attribution" class="small"></div>
+		<p id="attribution-summary" class="small"></p>
 		<p id="period-compare" class="small muted"></p>
 		<div class="button-row">
 			<button id="export-digest" type="button">Weekly digest (.md)</button>
@@ -83,8 +89,8 @@
 
 	<section id="heatmap-section" hidden aria-labelledby="heatmap-title">
 		<h2 id="heatmap-title">When you burn weekly quota</h2>
-		<div id="heatmap" class="heatmap" role="img" aria-label="Usage heatmap by weekday and hour"></div>
-		<p class="muted small">Rows Sun–Sat, columns hour of day. Local history only.</p>
+		<div id="heatmap" class="heatmap" role="img" aria-label="Usage heatmap by weekday and hour" aria-describedby="heatmap-summary"></div>
+		<p id="heatmap-summary" class="muted small">Rows Sun–Sat, columns hour of day. Local history only.</p>
 	</section>
 
 	<section id="sponsored" hidden>
@@ -145,6 +151,11 @@
 			<span class="price-row"><input id="work-start" type="number" min="0" max="24" step="1" aria-label="Work start hour">
 			<input id="work-end" type="number" min="0" max="24" step="1" aria-label="Work end hour"></span>
 		</label>
+		<label class="block-label">Language
+			<select id="language">
+				<option value="auto">Auto (browser)</option><option value="en">English</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option><option value="pt">Português</option><option value="ja">日本語</option>
+			</select>
+		</label>
 		<label class="block-label">Badge shows
 			<select id="badge-mode">
 				<option value="binding">Binding cap</option>
@@ -173,6 +184,7 @@
 <script src="../shared/analytics.js"></script>
 <script src="../shared/advanced.js"></script>
 <script src="../shared/reliability.js"></script>
+<script src="../shared/events.js"></script>
 <script src="popup.js"></script>
 </body>
 </html>

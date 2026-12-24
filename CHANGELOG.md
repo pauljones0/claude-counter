@@ -6,6 +6,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-24
+
+### Added
+- Event inbox in popup: possible free-reset grants (large drop before reset), resets, limit-hit, reset-time extensions, new per-model buckets, 429/outage distinguished from your limit. All heuristic, labelled as such; previous snapshot kept for comparison.
+- Localization: de/fr/es/pt/ja popup strings + `_locales` manifest/store descriptions (`__MSG_`), language picker (auto = browser), Intl percent formatting, TRANSLATING.md glossary. Test enforces key parity.
+- Attribution summary: top contributors with share/concentration, labelled inferred.
+- Accessibility: progressbar `aria-valuetext`, forced-colors and prefers-contrast support, heatmap text summary, document lang follows locale.
+- Performance budget: `scripts/profile.mjs` (page payload + helper timing, fails over budget); smoke fixtures in `test/fixtures/`.
+- Chrome Web Store prep: `store/chrome/LISTING.md` (single purpose, permission justifications, privacy checklist) + 5 screenshots 1280x800 and promo tiles 440x280/1400x560 in `store/chrome/assets/` (demo data). Not submitted.
+
 ## [0.5.0] - 2026-12-23
 
 ### Added
