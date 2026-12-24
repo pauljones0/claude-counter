@@ -285,7 +285,7 @@ test('popup: ~8 common settings visible, Forecast/Advanced nested collapsed', ()
 		const at = html.indexOf(`>${g}<`);
 		assert.ok(at > settingsAt && at < forecastAt, `${g} visible above nested rows`);
 	}
-	// Visible (above Forecast): exactly the common toggles.
+	// Visible (above Forecast): exactly the 7 common toggles.
 	const visible = html.slice(settingsAt, forecastAt);
 	const visibleSettings = [...visible.matchAll(/data-setting="([^"]+)"/g)].map((m) => m[1]);
 	assert.deepEqual(visibleSettings, ['showTokens', 'showCacheTimer', 'showUsageBars',
@@ -313,6 +313,7 @@ test('popup: ~8 common settings visible, Forecast/Advanced nested collapsed', ()
 	const settings = [...html.matchAll(/data-setting="([^"]+)"/g)].map((m) => m[1]);
 	assert.equal(new Set(settings).size, settings.length);
 	assert.equal(settings.length, 18);
+	assert.doesNotMatch(html, /sponsored/i, 'no sponsored UI anywhere in the popup');
 	for (const id of ['badge-mode', 'usage-display', 'theme-mode', 'language', 'alert-thresholds',
 		'effort-level', 'peak-mode', 'peak-start', 'peak-end', 'peak-multiplier',
 		'work-start', 'work-end', 'plan-price', 'plan-currency',
@@ -328,7 +329,7 @@ test('popup: ~8 common settings visible, Forecast/Advanced nested collapsed', ()
 	assert.match(html, /id="alerts-label">Alerts at 80% \/ 95%</);
 	// Default view still collapsed: no open disclosures, nested included.
 	assert.doesNotMatch(html, /<details[^>]*\bopen\b/);
-	// Sponsored slot stays disabled in code; default toggle unchanged.
+	// Sponsored slot stays disabled in code; internal default unchanged.
 	assert.equal(s.SPONSORED.enabled, false);
 	assert.equal(s.DEFAULT_SETTINGS.showSponsored, true);
 });

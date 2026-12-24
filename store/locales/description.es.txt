@@ -1,0 +1,38 @@
+Mira cuánto te queda de Claude sin salir del chat.
+
+Claude Counter es una extensión de navegador independiente para claude.ai. No está afiliada a Anthropic.
+
+La ventana de la extensión muestra primero cuántos mensajes te quedan aproximadamente y, debajo, barras discretas de sesión (5 horas) y semana (7 días) con el porcentaje restante y la hora de reinicio. Si el límite de un modelo concreto se agota antes, tiene su propia barra. En claude.ai, las mismas barras aparecen bajo el cuadro de mensaje, con un recuento aproximado de tokens y un temporizador de caché.
+
+QUÉ INCLUYE
+- Estimación de mensajes restantes a partir de tu propio uso reciente (marcada como estimación)
+- Barras de sesión y semana con horas de reinicio
+- Límites por modelo cuando se indican para tu cuenta
+- Insignia con el porcentaje restante más bajo y atajo Alt+Shift+C
+- Recuento aproximado de tokens y cuenta atrás de la caché en el chat
+- Estimación del tamaño de los borradores largos antes de enviarlos
+- Alertas opcionales (desactivadas hasta que las actives)
+- Historial de uso local (hasta 90 días), exportación y copia de seguridad
+- Inglés, alemán, francés, español, portugués y japonés (algunas notas de estimación más largas solo están en inglés)
+
+DE DÓNDE SALEN LOS NÚMEROS
+Las barras usan los porcentajes que claude.ai indica para tu cuenta. Si no indica límites, no hay barras que mostrar. Los tokens se cuentan con un tokenizador de uso general incluido en la extensión, no con el de Anthropic, y se marcan como aproximados. Los mensajes restantes, el ritmo y las notas sobre horas de mucha demanda son estimaciones locales. Pueden fallar si los chats son largos, los adjuntos son grandes o cambia el modelo.
+
+PRIVACIDAD
+- Funciona solo en https://claude.ai
+- Se comunica solo con claude.ai, con la sesión que ya tienes abierta
+- Lee tus datos de uso, el chat abierto y tu borrador en tu dispositivo para contar tokens; el texto del chat y del borrador nunca se guarda ni se envía a otro sitio
+- Sin servidores de Claude Counter, sin rastreo, sin redes de publicidad
+- Los ajustes y el historial se quedan en el navegador; el historial puede incluir identificadores de chat y de cuenta y nombres de proyectos, y puedes borrarlo o desactivarlo
+- Las notificaciones son opcionales y solo se piden si activas una alerta
+- Código abierto: https://github.com/pauljones0/claude-counter
+
+PARA USUARIOS DE TERMINAL
+Unos scripts opcionales del repositorio de código muestran tus límites en una línea de estado o en un cliente MCP. Se ejecutan localmente y no forman parte de esta extensión.
+
+Sin anuncios ni contenido patrocinado.
+
+AYUDA
+claudecounter@pauljones0.uk
+
+Herramienta independiente, no afiliada a Anthropic.

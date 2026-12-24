@@ -235,19 +235,6 @@
 		const { input, output } = long ? row.long : row;
 		return { input, output, cacheRead: input * row.cacheRead, cacheWrite: input * CACHE_WRITE_5M, long, known };
 	}
-	function apiEquivalentCost({ inputTokens = 0, outputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0, model = null } = {}) {
-		inputTokens = Math.max(0, num(inputTokens) || 0);
-		outputTokens = Math.max(0, num(outputTokens) || 0);
-		cacheReadTokens = Math.max(0, num(cacheReadTokens) || 0);
-		cacheWriteTokens = Math.max(0, num(cacheWriteTokens) || 0);
-		const p = pricingFor(model, inputTokens + cacheReadTokens + cacheWriteTokens);
-		const usd = (inputTokens * p.input + cacheWriteTokens * p.cacheWrite + cacheReadTokens * p.cacheRead +
-			outputTokens * p.output) / 1e6;
-		return {
-			usd, pricingVersion: PRICING_VERSION, longContextTier: p.long, modelKnown: p.known,
-			label: `≈$${usd.toFixed(2)} API-equivalent (not billed${p.known ? '' : '; model unknown, Sonnet rates'})`
-		};
-	}
 	/**
 	 * Cold-return penalty: resuming after cache expiry rewrites context
 	 * at the 5-minute write rate instead of the model's cache-read rate.
@@ -446,40 +433,6 @@
 			},
 			status: pct - expectedPct > 2 ? 'over' : pct - expectedPct < -2 ? 'under' : 'on'
 		};
-	}
-
-	// ---------- 6. Waste / plan fit ----------
-	function wasteMath(usage, settings, forecast = null) {
-		const pct = num(usage?.seven_day?.utilization);
-		if (pct === null) return null;
-		// A forecast that declined to project leaves nothing to call waste.
-		if (forecast && num(forecast.projectedFinishPct) === null) return null;
-		// Nor does the first half of a week support a yearly figure.
-		if (num(forecast?.expectedPct) !== null && forecast.expectedPct < 50) return null;
-		const projected = num(forecast?.projectedFinishPct) ?? pct;
-		const unused = (finish) => Math.max(0, 100 - finish);
-		const unusedPct = unused(projected);
-		const s = base.normalizeSettings ? base.normalizeSettings(settings) : settings || {};
-		const price = num(s.planPrice);
-		return {
-			projectedFinishPct: projected, unusedPct,
-			unusedRange: forecast?.range ? { low: unused(forecast.range.high), high: unused(forecast.range.low) } : null,
-			monthlyWaste: price ? price * (unusedPct / 100) : null,
-			yearlyWaste: price ? price * 12 * (unusedPct / 100) : null,
-			currency: s.planCurrency || 'USD',
-			underUseAlert: unusedPct >= 40
-		};
-	}
-	function planFit(history) {
-		const pts = historyPoints(history, 'weekly');
-		// Advice about a weekly plan needs at least one full week.
-		if (pts.length < 10 || pts[pts.length - 1].t - pts[0].t < 7 * 86400000) return null;
-		const maxWeekly = Math.max(...pts.map((p) => p.weekly));
-		// Separate arrivals at the cap, not snapshots taken while capped.
-		const hits = pts.filter((p, i) => p.weekly >= 99 && !(i > 0 && pts[i - 1].weekly >= 99)).length;
-		if (maxWeekly < 50) return { advice: 'downgrade-candidate', maxWeekly };
-		if (hits >= 2) return { advice: 'upgrade-or-credits', maxWeekly };
-		return { advice: 'fits', maxWeekly };
 	}
 
 	// ---------- 7. Messages-left v2 ----------
@@ -706,8 +659,8 @@
 		parseUsageBuckets, pollIntervalMs, shouldPoll, backoffDelayMs,
 		shouldClearOnAccountChange, CALIBRATION, modelFamily, calibrateTokens, measuredInputTokens,
 		contextComposition, turnsToFull, detectCompaction, inferContextTier,
-		PRICING, PRICING_VERSION, pricingFor, apiEquivalentCost, cacheEconomics,
-		sessionForecast, activityWeights, weeklyForecast, wasteMath, planFit,
+		PRICING, PRICING_VERSION, pricingFor, cacheEconomics,
+		sessionForecast, activityWeights, weeklyForecast,
 		sessionJumps, countLeft, messagesLeftV2, creditsBurn, drainAnomaly, advisorTips,
 		usageHeatmap, detectResets, parseHistoryImport, mergeHistory, formatMoney
 	});

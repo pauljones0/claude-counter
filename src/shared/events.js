@@ -565,7 +565,57 @@
 	}
 
 
-	const api = { expiredHistoryPatch, weekKey, shouldSendWeeklyDigest, weeklyDigest, snapshotExport, BACKUP_KIND, BACKUP_MAX_BYTES, buildBackup, parseBackup, summaryText, diagnosticsText, csvCell, paceVerdictShort, badgeText, badgeColor, crossedThresholds, historyToCsv, historyToJson, trendSummary, estimateMessagesLeft, estimateMessagesRange, detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
+	// Popup-only analytics helpers moved from analytics.js for page payload.
+	function apiEquivalentCost({ inputTokens = 0, outputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0, model = null } = {}) {
+		inputTokens = Math.max(0, num(inputTokens) || 0);
+		outputTokens = Math.max(0, num(outputTokens) || 0);
+		cacheReadTokens = Math.max(0, num(cacheReadTokens) || 0);
+		cacheWriteTokens = Math.max(0, num(cacheWriteTokens) || 0);
+		const p = base.pricingFor(model, inputTokens + cacheReadTokens + cacheWriteTokens);
+		const usd = (inputTokens * p.input + cacheWriteTokens * p.cacheWrite + cacheReadTokens * p.cacheRead +
+			outputTokens * p.output) / 1e6;
+		return {
+			usd, pricingVersion: base.PRICING_VERSION, longContextTier: p.long, modelKnown: p.known,
+			label: `≈$${usd.toFixed(2)} API-equivalent (not billed${p.known ? '' : '; model unknown, Sonnet rates'})`
+		};
+	}
+
+	// ---------- 6. Waste / plan fit ----------
+	function wasteMath(usage, settings, forecast = null) {
+		const pct = num(usage?.seven_day?.utilization);
+		if (pct === null) return null;
+		// A forecast that declined to project leaves nothing to call waste.
+		if (forecast && num(forecast.projectedFinishPct) === null) return null;
+		// Nor does the first half of a week support a yearly figure.
+		if (num(forecast?.expectedPct) !== null && forecast.expectedPct < 50) return null;
+		const projected = num(forecast?.projectedFinishPct) ?? pct;
+		const unused = (finish) => Math.max(0, 100 - finish);
+		const unusedPct = unused(projected);
+		const s = base.normalizeSettings ? base.normalizeSettings(settings) : settings || {};
+		const price = num(s.planPrice);
+		return {
+			projectedFinishPct: projected, unusedPct,
+			unusedRange: forecast?.range ? { low: unused(forecast.range.high), high: unused(forecast.range.low) } : null,
+			monthlyWaste: price ? price * (unusedPct / 100) : null,
+			yearlyWaste: price ? price * 12 * (unusedPct / 100) : null,
+			currency: s.planCurrency || 'USD',
+			underUseAlert: unusedPct >= 40
+		};
+	}
+
+	function planFit(history) {
+		const pts = base.normalizeHistory(history).filter((pt) => pt.weekly !== null && pt.weekly !== undefined);
+		// Advice about a weekly plan needs at least one full week.
+		if (pts.length < 10 || pts[pts.length - 1].t - pts[0].t < 7 * 86400000) return null;
+		const maxWeekly = Math.max(...pts.map((p) => p.weekly));
+		// Separate arrivals at the cap, not snapshots taken while capped.
+		const hits = pts.filter((p, i) => p.weekly >= 99 && !(i > 0 && pts[i - 1].weekly >= 99)).length;
+		if (maxWeekly < 50) return { advice: 'downgrade-candidate', maxWeekly };
+		if (hits >= 2) return { advice: 'upgrade-or-credits', maxWeekly };
+		return { advice: 'fits', maxWeekly };
+	}
+
+	const api = { apiEquivalentCost, wasteMath, planFit, expiredHistoryPatch, weekKey, shouldSendWeeklyDigest, weeklyDigest, snapshotExport, BACKUP_KIND, BACKUP_MAX_BYTES, buildBackup, parseBackup, summaryText, diagnosticsText, csvCell, paceVerdictShort, badgeText, badgeColor, crossedThresholds, historyToCsv, historyToJson, trendSummary, estimateMessagesLeft, estimateMessagesRange, detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
 	CC.events = api;
 	// Merge into shared so popup/content can use one namespace.
 	Object.assign(base, api);
