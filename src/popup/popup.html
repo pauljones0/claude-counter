@@ -14,19 +14,24 @@
 	</header>
 
 	<!-- Default view, only this: title + refresh above, then per
-	     window % left, bar (fill = % left, tick unlabelled), reset;
-	     messages left under Session; Updated footer; Details/Settings. -->
+	     window % left (Low pill under 30% left), bar (fill = % left,
+	     even-pace tick labelled small under the first bar only),
+	     verdict + reset on one line; messages left in this session
+	     under Session; Updated footer; Details/Settings with a tiny
+	     preview. No recommendation or separate verdict row. -->
 	<section id="usage" aria-live="polite">
 		<div id="session-block" class="metric">
-		<div class="metric-head"><span class="metric-label" data-i18n="session">Session</span><span class="metric-pct" id="session-pct">—</span></div>
+		<div class="metric-head"><span class="metric-label" data-i18n="session">Session</span><span class="low-label" id="session-low" hidden>Low</span><span class="metric-pct" id="session-pct">—</span></div>
 		<div class="bar" role="progressbar" id="session-bar" aria-label="Session, percent left" aria-valuemin="0" aria-valuemax="100"><div id="session-fill" class="fill"></div><div id="session-marker" class="marker" hidden></div></div>
-		<div class="metric-meta"><span id="session-reset"></span></div>
+		<div class="tick-label-row" id="session-tick-row" hidden><span class="tick-label" id="session-tick-label">even pace</span></div>
+		<div class="metric-meta"><span class="verdict" id="session-verdict"></span><span id="session-reset"></span></div>
 		<p id="messages-left" hidden></p>
 		</div>
 		<div id="weekly-block" class="metric">
-		<div class="metric-head"><span class="metric-label" data-i18n="weekly">Weekly</span><span class="metric-pct" id="weekly-pct">—</span></div>
+		<div class="metric-head"><span class="metric-label" data-i18n="weekly">Weekly</span><span class="low-label" id="weekly-low" hidden>Low</span><span class="metric-pct" id="weekly-pct">—</span></div>
 		<div class="bar" role="progressbar" id="weekly-bar" aria-label="Weekly, percent left" aria-valuemin="0" aria-valuemax="100"><div id="weekly-fill" class="fill"></div><div id="weekly-marker" class="marker" hidden></div></div>
-		<div class="metric-meta"><span id="weekly-reset"></span></div>
+		<div class="tick-label-row" id="weekly-tick-row" hidden><span class="tick-label" id="weekly-tick-label">even pace</span></div>
+		<div class="metric-meta"><span class="verdict" id="weekly-verdict"></span><span id="weekly-reset"></span></div>
 		</div>
 		<p id="empty" class="muted" hidden>No usage yet. Open <a href="https://claude.ai" target="_blank" rel="noreferrer">claude.ai</a>.</p>
 		<p id="no-limits" class="muted" hidden></p>
@@ -40,7 +45,7 @@
 	</section>
 
 	<details id="details">
-		<summary><span class="summary-title">Details</span></summary>
+		<summary><span class="summary-title">Details</span><span class="summary-preview">history · forecasts</span></summary>
 		<div class="details-body">
 		<p id="drain" class="small warn-text" hidden></p>
 		<p id="pre-send" class="small" hidden></p>
@@ -101,7 +106,7 @@
 	</details>
 
 	<details id="settings-details">
-		<summary><span class="summary-title" data-i18n="settings">Settings</span></summary>
+		<summary><span class="summary-title" data-i18n="settings">Settings</span><span class="summary-preview">bars · badge · alerts</span></summary>
 		<section id="settings">
 		<label><input type="checkbox" data-setting="showTokens"> Token counter</label>
 		<label><input type="checkbox" data-setting="showCacheTimer"> Cache timer</label>

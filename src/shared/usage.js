@@ -141,6 +141,17 @@
 		return { key: 'on-track', label: 'On track', shape: '●' };
 	}
 
+	/**
+	 * Short verdict for the popup reset line, integrated there rather
+	 * than as its own row: "On pace · Resets …" / "Burning too fast ·
+	 * Resets …". Null when pace is unknown, so the line is reset only.
+	 */
+	function paceVerdictShort(pace) {
+		if (!pace || pace.status === 'unknown' || pace.expectedPct === null || pace.expectedPct === undefined) return null;
+		if (pace.pct >= 100) return 'Limit reached';
+		return pace.status === 'over' ? 'Burning too fast' : 'On pace';
+	}
+
 	/** Toolbar badge text: % left ("27"), or "W5" when weekly binds.
 	 * Follows usageDisplay so badge and popup lead with the same number. */
 	function badgeText(usage, settings, nowMs = Date.now()) {
@@ -263,10 +274,10 @@
 	}
 
 	/**
-	 * Reset, relative first: "Resets in 1h 04m (2:33 AM)" within a
-	 * day, "Resets Sun in 3d" beyond it. One fact per form: near
-	 * resets need the clock, far ones only need the day.
-	 * Accepts a window object or a reset timestamp (ms).
+	 * Reset, relative first, clock always: "Resets in 1h 04m
+	 * (2:33 AM)" within a day, "Resets Sun in 3d (3:29 AM)" beyond
+	 * it — the weekly reset needs its time of day too, not just
+	 * the weekday. Accepts a window object or a reset timestamp (ms).
 	 */
 	function resetLabel(windowOrMs, nowMs = Date.now()) {
 		const ms = typeof windowOrMs === 'number' ? windowOrMs : parseResetMs(windowOrMs?.resets_at);
@@ -275,11 +286,11 @@
 		const d = new Date(ms);
 		const now = new Date(nowMs);
 		const diffMs = ms - nowMs;
-		if (diffMs >= 86400000) {
-			return `Resets ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]} in ${Math.floor(diffMs / 86400000)}d`;
-		}
 		const hour12 = d.getHours() % 12 || 12;
 		const time = `${hour12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+		if (diffMs >= 86400000) {
+			return `Resets ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]} in ${Math.floor(diffMs / 86400000)}d (${time})`;
+		}
 		const startOf = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
 		const tomorrow = Math.round((startOf(d) - startOf(now)) / 86400000) === 1;
 		return `Resets in ${formatDurationPrecise(diffMs)} (${tomorrow ? 'tomorrow ' : ''}${time})`;
@@ -882,6 +893,7 @@
 		bindingUsage,
 		severityFor,
 		paceVerdict,
+		paceVerdictShort,
 		badgeText,
 		badgeColor,
 		isStale,

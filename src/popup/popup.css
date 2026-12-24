@@ -11,13 +11,13 @@
 	--fg: #201f1c;
 	--muted: #4f4c42;
 	--faint: #57544a;
-	--track: #e0dacb;
+	--track: #c9bfa6;
 	--accent: #c15f3c;
 	--accent-soft: #c96a4a;
 	--accent-text: #a34a2c;
 	/* One accent on both bars; red only under 10% left. */
 	--status-risk: #b3261e; --status-risk-text: #b3261e;
-	--line: #ddd7c8;
+	--line: #c4b998;
 	--focus: #a34a2c;
 }
 @media (prefers-color-scheme: dark) {
@@ -28,21 +28,21 @@
 		--muted: #c9c4b6;
 		--faint: #b3ad9e;
 		/* Track must read as a track on near-black, not vanish into it. */
-		--track: #4d4a40;
+		--track: #5d594c;
 		--accent: #d97757;
 		--accent-soft: #e08a6d;
 		--accent-text: #e08a6d;
 		--status-risk: #f08a80; --status-risk-text: #f08a80;
-		--line: #45423a;
+		--line: #5a564a;
 		--focus: #e08a6d;
 	}
 }
 :root[data-theme="dark"] {
 	--bg: #1e1d1a; --surface: #262521; --fg: #f3f0e8; --muted: #c9c4b6;
-	--faint: #b3ad9e; --track: #4d4a40; --accent: #d97757; --accent-soft: #e08a6d;
+	--faint: #b3ad9e; --track: #5d594c; --accent: #d97757; --accent-soft: #e08a6d;
 	--accent-text: #e08a6d;
 	--status-risk: #f08a80; --status-risk-text: #f08a80;
-	--line: #45423a; --focus: #e08a6d;
+	--line: #5a564a; --focus: #e08a6d;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -54,8 +54,9 @@ body {
 	background: var(--bg);
 	-webkit-font-smoothing: antialiased;
 }
-/* Height is content height: no min-height, nothing to crop around. */
-main { padding: 16px 18px 8px; display: grid; gap: 0; }
+/* Height is content height: no min-height, nothing to crop around.
+   Real bottom padding so Settings never sits on the popup edge. */
+main { padding: 16px 18px 18px; display: grid; gap: 0; }
 
 /* Header: quiet wordmark + refresh. Freshness is demoted to a
    footer line under the numbers; it never competes with them. */
@@ -88,6 +89,13 @@ h1 { font-size: 13px; font-weight: 600; letter-spacing: .01em; margin: 0; flex: 
 }
 /* "left" direction, subordinate to the whole-percent number. */
 .pct-unit { font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
+/* Low pill: under 30% left. Words, not a new colour — the fill
+   stays the one accent until red under 10% left. */
+.low-label {
+	font-size: 10.5px; font-weight: 700; letter-spacing: .04em; line-height: 1;
+	color: var(--accent-text); border: 1px solid var(--accent-text);
+	border-radius: 999px; padding: 3px 7px; background: var(--surface);
+}
 /* Bar fill is % left, matching the headline. One accent both bars
    (the AA accent twin, so the fill clears the track in both
    themes); red only under 10% left. */
@@ -101,16 +109,27 @@ h1 { font-size: 13px; font-weight: 600; letter-spacing: .01em; margin: 0; flex: 
 	transition: width .45s cubic-bezier(.22, 1, .36, 1);
 }
 .fill.low { background: var(--status-risk); }
-/* Even-pace tick, unlabelled. Ringed in the background colour so it
-   stays visible over the fill. */
+/* Even-pace tick. Ringed in the background colour so it stays
+   visible over the fill; labelled small under the first bar only. */
 .marker {
 	position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1.5px;
-	border-radius: 2px; background: var(--fg); opacity: .8;
+	border-radius: 2px; background: var(--fg); opacity: .85;
 	box-shadow: 0 0 0 1.5px var(--bg);
+}
+.tick-label-row { position: relative; height: 13px; margin-top: -3px; }
+.tick-label {
+	position: absolute; top: 0; transform: translateX(-50%);
+	font-size: 10.5px; font-weight: 550; line-height: 1.2; color: var(--muted);
+	white-space: nowrap;
 }
 .metric-meta {
 	font-size: 12.5px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums;
 }
+/* Verdict integrated in the reset line: quiet when on pace,
+   accent-bold when burning, red-bold at the limit. */
+.verdict { font-weight: 650; color: var(--fg); }
+.verdict.burning { color: var(--accent-text); }
+.verdict.limit { color: var(--status-risk-text); }
 
 #messages-left {
 	margin: 2px 0 0; font-size: 14.5px; font-weight: 650; color: var(--fg);
@@ -147,15 +166,30 @@ details > summary {
 	border-radius: 10px; color: var(--fg); transition: background .15s ease;
 }
 .summary-title { font-size: 13.5px; font-weight: 650; line-height: 1.3; flex: none; }
+/* Tiny preview of what is inside, so the rows are not a mystery. */
+.summary-preview {
+	margin-left: auto; font-size: 11px; font-weight: 500; color: var(--muted);
+	white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 details > summary::-webkit-details-marker { display: none; }
 details > summary::after {
 	content: ""; width: 22px; height: 22px; flex: none; border-radius: 999px;
 	border: 1px solid var(--line); background-color: var(--surface);
-	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%238a8578' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%234f4c42' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 	background-repeat: no-repeat; background-position: center; background-size: 13px;
 	transition: transform .18s ease, border-color .18s ease;
 }
 details[open] > summary::after { transform: rotate(180deg); }
+/* Chevron stroke clears its circle in both themes (was a washed
+   mid-grey in both): dark ink on light, pale ink on dark. */
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) details > summary::after {
+		background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23c9c4b6' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+	}
+}
+:root[data-theme="dark"] details > summary::after {
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23c9c4b6' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
 details > summary:hover { background: var(--surface); }
 details > summary:hover .summary-title { color: var(--accent-text); }
 details > summary:hover::after { border-color: var(--accent-text); }

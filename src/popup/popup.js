@@ -32,13 +32,14 @@
 		return shared.resetLabel ? shared.resetLabel(w) : '';
 	}
 
-	function renderWindow(prefix, w, pace) {
+	function renderWindow(prefix, w, pace, showTickLabel = false) {
 		const pct = w && typeof w.utilization === 'number' ? w.utilization : null;
 		// One number, whole percent: % left (or % used if the user flipped
-		// the setting). The bar fill IS that number; the unlabelled tick
-		// is even pace in the same direction. Nothing else is said here:
-		// no verdict, no recommendation, no runs-out-first — the two
-		// numbers and their resets are the whole default view.
+		// the setting). The bar fill IS that number; the tick is even pace
+		// in the same direction, labelled small under the first bar only.
+		// The verdict rides in the reset line ("On pace · Resets …"), not
+		// as its own row; no recommendation, no runs-out-first. A Low
+		// pill appears under 30% left (red fill still only under 10%).
 		const leadLeft = settings.usageDisplay !== 'used';
 		const pctEl = $(`${prefix}-pct`);
 		const shown = pct === null ? null : Math.max(0, Math.min(100, leadLeft ? 100 - pct : pct));
@@ -55,22 +56,38 @@
 		fill.style.width = `${shown === null ? 0 : Math.round(shown * 10) / 10}%`;
 		// One accent on both bars; red only under 10% left.
 		fill.className = `fill${pct !== null && 100 - pct < 10 ? ' low' : ''}`;
+		$(`${prefix}-low`).hidden = !(pct !== null && 100 - pct < 30);
+		const verdict = settings.showPace && shared.paceVerdictShort
+			? shared.paceVerdictShort(pace) : null;
+		const reset = resetText(w);
 		const bar = $(`${prefix}-bar`);
 		bar.setAttribute('aria-label', `${prefix === 'session' ? 'Session' : 'Weekly'}, percent ${leadLeft ? 'left' : 'used'}`);
 		if (pct === null) { bar.removeAttribute('aria-valuenow'); bar.removeAttribute('aria-valuetext'); }
 		else {
 			bar.setAttribute('aria-valuenow', String(Math.round(shown)));
 			bar.setAttribute('aria-valuetext',
-				`${prefix}: ${Math.round(shown)}% ${leadLeft ? 'left' : 'used'}${resetText(w) ? ', ' + resetText(w) : ''}`);
+				`${prefix}: ${Math.round(shown)}% ${leadLeft ? 'left' : 'used'}${pct !== null && 100 - pct < 30 ? ', low' : ''}${verdict ? ', ' + verdict : ''}${reset ? ', ' + reset : ''}`);
 		}
-		$(`${prefix}-reset`).textContent = resetText(w);
+		const verdictEl = $(`${prefix}-verdict`);
+		verdictEl.textContent = verdict && reset ? `${verdict} · ` : (verdict || '');
+		verdictEl.className = `verdict${verdict === 'Burning too fast' ? ' burning' : verdict === 'Limit reached' ? ' limit' : ''}`;
+		$(`${prefix}-reset`).textContent = reset;
 		const marker = $(`${prefix}-marker`);
+		const tickRow = $(`${prefix}-tick-row`);
 		if (settings.showPace && pace && pace.expectedPct !== null && pace.expectedPct !== undefined) {
 			const tick = Math.max(0, Math.min(100, leadLeft ? 100 - pace.expectedPct : pace.expectedPct));
 			marker.hidden = false;
 			marker.style.left = `${Math.round(tick * 10) / 10}%`;
+			// Teach the tick once: label under the first bar only,
+			// centred on the tick, clamped so it never clips an edge.
+			tickRow.hidden = !showTickLabel;
+			if (showTickLabel) {
+				$(`${prefix}-tick-label`).style.left =
+					`${Math.max(9, Math.min(91, Math.round(tick * 10) / 10))}%`;
+			}
 		} else {
 			marker.hidden = true;
+			tickRow.hidden = true;
 		}
 	}
 
@@ -107,9 +124,12 @@
 		const el = $('messages-left');
 		el.hidden = !range;
 		if (range) {
+			// Name the window the estimate is for: this session, or
+			// this week when the account has no session limit.
+			const where = usage?.five_hour ? 'in this session' : 'this week';
 			el.textContent = range.high === 0
 				? 'Session limit reached'
-				: `About ${range.low === range.high ? range.high : `${range.low}–${range.high}`} message${range.high === 1 ? '' : 's'} left`;
+				: `About ${range.low === range.high ? range.high : `${range.low}–${range.high}`} message${range.high === 1 ? '' : 's'} left ${where}`;
 		}
 	}
 
@@ -323,8 +343,9 @@
 		if (evts.length) $('events').replaceChildren(...evts.map((e) => { const d = document.createElement('p'); d.textContent = e.text; if (e.severity === 'warn') d.className = 'warn-text'; return d; }));
 		const pace = shared.paceForecast(usage);
 		$('session-block').hidden = !!(usage && !usage.five_hour && usage.seven_day);
-		renderWindow('session', usage?.five_hour, pace.five_hour);
-		renderWindow('weekly', usage?.seven_day, pace.seven_day);
+		// Tick label under the first visible bar only.
+		renderWindow('session', usage?.five_hour, pace.five_hour, !$('session-block').hidden);
+		renderWindow('weekly', usage?.seven_day, pace.seven_day, $('session-block').hidden);
 		renderFreshness();
 		$('empty').hidden = !!usage || snapshot?.state === 'no-limits';
 		const noLimits = $('no-limits');

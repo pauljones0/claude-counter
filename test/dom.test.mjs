@@ -128,32 +128,43 @@ test('popup renders limits-shape usage (both windows + buckets + peak/working ro
 	assert.ok(Math.abs(parseFloat(doc.byId.get('session-marker').style.left) - 21.3) < 0.1);
 	assert.ok(Math.abs(parseFloat(doc.byId.get('weekly-marker').style.left) - 44) < 0.1);
 	assert.equal(doc.byId.get('session-bar').getAttribute('aria-valuenow'), '27');
-	assert.match(doc.byId.get('session-bar').getAttribute('aria-valuetext'), /^session: 27% left, Resets in 1h 04m/);
-	// Subtracted: no recommendation, verdict, runs-out-first, or tick
-	// label anywhere in the popup; the tick itself stays, unlabelled.
+	assert.match(doc.byId.get('session-bar').getAttribute('aria-valuetext'),
+		/^session: 27% left, low, On pace, Resets in 1h 04m/);
+	// Subtract kept: no recommendation or runs-out-first row. The
+	// verdict is integrated in the reset line, the tick is labelled
+	// small under the first bar only.
 	for (const id of ['recommendation', 'session-binding', 'weekly-binding',
-		'session-pace', 'weekly-pace', 'session-tick-label', 'weekly-tick-label',
-		'binding-note', 'pace-legend']) {
+		'session-pace', 'weekly-pace', 'binding-note', 'pace-legend']) {
 		assert.equal(doc.byId.get(id), undefined, `${id} must not exist`);
 	}
-	assert.doesNotMatch(popupHtml, /On track|Runs out first|even pace|Keep going/);
+	assert.doesNotMatch(popupHtml, /On track|Runs out first|Keep going/);
 	assert.equal(doc.byId.get('session-marker').hidden, false);
 	assert.equal(doc.byId.get('weekly-marker').hidden, false);
-	// One accent on both bars; neither is low at 27/59% left.
+	assert.equal(doc.byId.get('session-tick-row').hidden, false);
+	assert.match(popupHtml, /id="session-tick-label">even pace</);
+	assert.ok(Math.abs(parseFloat(doc.byId.get('session-tick-label').style.left) - 21.3) < 0.1);
+	assert.equal(doc.byId.get('weekly-tick-row').hidden, true);
+	// Verdict in the reset line, both windows on pace here.
+	assert.equal(doc.byId.get('session-verdict').textContent, 'On pace · ');
+	assert.equal(doc.byId.get('weekly-verdict').textContent, 'On pace · ');
+	// Low pill under 30% left: session 27% shows it, weekly 59% not.
+	assert.equal(doc.byId.get('session-low').hidden, false);
+	assert.equal(doc.byId.get('weekly-low').hidden, true);
+	// One accent on both bars; red still only under 10% left.
 	assert.equal(doc.byId.get('session-fill').className, 'fill');
 	assert.equal(doc.byId.get('weekly-fill').className, 'fill');
-	// Relative reset first: clock near, day far.
+	// Relative reset first, clock always: weekly carries its time.
 	assert.match(doc.byId.get('session-reset').textContent, /^Resets in 1h 04m \((tomorrow )?\d{1,2}:\d{2} [AP]M\)$/);
-	assert.match(doc.byId.get('weekly-reset').textContent, /^Resets \w{3} in 3d$/);
+	assert.match(doc.byId.get('weekly-reset').textContent, /^Resets \w{3} in 3d \(\d{1,2}:\d{2} [AP]M\)$/);
 	assert.equal(doc.byId.get('empty').hidden, true);
 	// Freshness demoted to a quiet footer line; header has no status.
 	assert.equal(doc.byId.get('freshness').hidden, false);
 	assert.match(doc.byId.get('freshness').textContent, /Updated just now/);
 	assert.equal(doc.byId.get('status'), undefined);
 	assert.equal(doc.byId.get('status-text'), undefined);
-	// Messages as a bare range under Session.
+	// Messages range under Session, window named.
 	assert.equal(doc.byId.get('messages-left').textContent,
-		'About 4–6 messages left');
+		'About 4–6 messages left in this session');
 	assert.ok(doc.byId.get('refresh')); // visible refresh affordance
 	// Peak row renders (or is hidden only if model says so); working pace renders.
 	assert.equal(typeof doc.byId.get('peak-info').hidden, 'boolean');
@@ -189,7 +200,7 @@ test('popup inventory: every id popup.js looks up exists in popup.html', () => {
 	const used = new Set();
 	for (const m of popupJs.matchAll(/\$\('([^']+)'\)/g)) used.add(m[1]);
 	for (const m of popupJs.matchAll(/renderWindow\('([^']+)'/g)) {
-		for (const suffix of ['pct', 'fill', 'bar', 'reset', 'marker']) used.add(`${m[1]}-${suffix}`);
+		for (const suffix of ['pct', 'fill', 'bar', 'reset', 'marker', 'low', 'verdict', 'tick-row', 'tick-label']) used.add(`${m[1]}-${suffix}`);
 	}
 	const missing = [...used].filter((id) => !htmlIds.has(id));
 	assert.deepEqual(missing, [], `popup.js references missing ids: ${missing}`);
@@ -238,7 +249,8 @@ test('popup default view is minimal: extras collapsed behind Details/Settings', 
 	const head = popupHtml.slice(0, detailsAt);
 	for (const id of ['session-pct', 'weekly-pct', 'refresh', 'freshness',
 		'session-reset', 'weekly-reset', 'messages-left',
-		'session-marker', 'weekly-marker']) {
+		'session-marker', 'weekly-marker', 'session-low', 'weekly-low',
+		'session-verdict', 'weekly-verdict', 'session-tick-label']) {
 		assert.ok(head.includes(`id="${id}"`), `${id} should be in default view`);
 	}
 	for (const id of ['drain', 'pre-send', 'burn-split', 'daily-budget', 'reply-cost', 'peak-info',
@@ -247,8 +259,13 @@ test('popup default view is minimal: extras collapsed behind Details/Settings', 
 		assert.ok(!head.includes(`id="${id}"`), `${id} must be collapsed, not default`);
 		assert.ok(popupHtml.indexOf(`id="${id}"`) > detailsAt, `${id} still accessible`);
 	}
-	// Disclosure rows are title only.
+	// Disclosure rows: title + tiny preview only.
 	assert.doesNotMatch(popupHtml, /summary-sub|History and exports|Bars, alerts and display/);
+	assert.match(popupHtml, /summary-preview">history · forecasts</);
+	assert.match(popupHtml, /summary-preview">bars · badge · alerts</);
+	// Bottom padding so Settings never sits on the popup edge.
+	const popupCss = readFileSync(new URL('../src/popup/popup.css', import.meta.url), 'utf8');
+	assert.match(popupCss, /main \{ padding: 16px 18px 18px;/);
 });
 
 test('secondary text clears WCAG AA in both themes (popup + welcome)', () => {
@@ -280,8 +297,11 @@ test('secondary text clears WCAG AA in both themes (popup + welcome)', () => {
 				}
 			}
 		}
-		// Dark track must be visibly distinct from the dark background.
-		assert.ok(ratio(vars.track[1], vars.bg[1]) >= 1.8, `${file} dark track too faint`);
+		// Tracks visibly distinct from the background in both themes.
+		assert.ok(ratio(vars.track[0], vars.bg[0]) >= 1.6, `${file} light track too faint`);
+		assert.ok(ratio(vars.track[1], vars.bg[1]) >= 2.2, `${file} dark track too faint`);
+		// Chevron stroke is strong ink, not the old washed mid-grey.
+		assert.doesNotMatch(css, /stroke='%238a8578'/, `${file} chevron too faint`);
 		if (vars['btn-bg']) {
 			for (const theme of [0, 1]) {
 				assert.ok(ratio(vars['btn-fg'][theme], vars['btn-bg'][theme]) >= 4.5,
@@ -291,29 +311,42 @@ test('secondary text clears WCAG AA in both themes (popup + welcome)', () => {
 	}
 });
 
-test('welcome: single column, one sentence, large popup mock only', () => {
+test('welcome: single column, steps + CTA near top, Example mock, badge visual', () => {
 	const welcome = readFileSync(new URL('../src/welcome/welcome.html', import.meta.url), 'utf8');
 	const welcomeCss = readFileSync(new URL('../src/welcome/welcome.css', import.meta.url), 'utf8');
-	// Popup mock only: no toolbar badge, no composer row, no verdicts.
+	// Example-labelled popup mock + toolbar badge visual; no composer
+	// row, no recommendation.
 	assert.match(welcome, /mock-popup/);
-	assert.doesNotMatch(welcome, /mock-composer|mock-toolbar|mock-badge|mock-recommendation|mock-verdict|mock-runs-out|mock-tick-label/);
-	assert.doesNotMatch(welcome, /On track|Runs out first|even pace|Keep going|One number, one bar/);
-	// Same canonical scenario and exact words as the popup default.
-	for (const label of ['>Session<', '>Weekly<',
+	assert.match(welcome, /example-label">Example</);
+	assert.match(welcome, /toolbar-visual/);
+	assert.match(welcome, /toolbar-badge">27</);
+	assert.doesNotMatch(welcome, /mock-composer|mock-recommendation|mock-runs-out/);
+	assert.doesNotMatch(welcome, /On track|Runs out first|Keep going|One number, one bar/);
+	// Same canonical scenario and exact words as the popup default:
+	// Low pill, even-pace label under first bar, verdict in reset
+	// line, weekly reset with time, disclosure previews.
+	for (const label of ['>Session<', '>Weekly<', 'mock-low">Low<',
 		'27% <span class="mock-unit">left</span>',
 		'mock-fill" style="width:27%"', 'mock-tick" style="left:21%"',
-		'Resets in 1h 04m (2:33 AM)', 'About 4–6 messages left',
+		'mock-tick-label" style="left:21%">even pace<',
+		'mock-verdict">On pace</span> · Resets in 1h 04m (2:33 AM)',
+		'About 4–6 messages left in this session',
 		'59% <span class="mock-unit">left</span>',
 		'mock-fill" style="width:59%"', 'mock-tick" style="left:44%"',
-		'Resets Sun in 3d', 'Updated just now', '<strong>Details</strong>',
-		'<strong>Settings</strong>']) {
+		'Resets Sun in 3d (3:29 AM)', 'Updated just now',
+		'<strong>Details</strong>', 'mock-preview">history · forecasts<',
+		'<strong>Settings</strong>', 'mock-preview">bars · badge · alerts<']) {
 		assert.ok(welcome.includes(label), `welcome mock missing exact label: ${label}`);
 	}
-	// Order: headline, one sentence, mock, pin/open/read, privacy, Open.
+	// Only one even-pace label in the mock (first bar only).
+	assert.equal((welcome.match(/>even pace</g) || []).length, 1);
+	// Order: headline, one sentence, steps summary, CTA, Example
+	// mock, privacy. CTA near the top, not after the mock.
 	const at = (needle) => welcome.indexOf(needle);
-	assert.ok(at('<h1>') < at('class="lede"') && at('class="lede"') < at('mock-popup'));
-	assert.ok(at('mock-popup') < at('Pin it') && at('Pin it') < at('Open claude.ai</h2>'));
-	assert.ok(at('Read it') < at('class="privacy"') && at('class="privacy"') < at('>Open claude.ai</a>'));
+	assert.ok(at('<h1>') < at('class="lede"') && at('class="lede"') < at('Pin it'));
+	assert.ok(at('Pin it') < at('Open claude.ai</h2>') && at('Read it') < at('>Open claude.ai</a>'));
+	assert.ok(at('>Open claude.ai</a>') < at('example-label') && at('example-label') < at('mock-popup'));
+	assert.ok(at('mock-popup') < at('class="privacy"'));
 	assert.equal((welcome.match(/<li>/g) || []).length, 3);
 	// Single column, large mock.
 	assert.match(welcomeCss, /main \{ max-width: 560px;/);
@@ -321,7 +354,7 @@ test('welcome: single column, one sentence, large popup mock only', () => {
 	assert.match(welcomeCss, /\.mock-pct \{[^}]*font-size: 30px;/);
 	const words = welcome.replace(/<!--[\s\S]*?-->/g, '').replace(/<script[\s\S]*?<\/script>/g, '')
 		.replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length;
-	assert.ok(words <= 130, `welcome is ${words} words, expected <=130`);
+	assert.ok(words <= 120, `welcome is ${words} words, expected <=120 (round 5 was 126)`);
 });
 
 test('low bar turns red under 10% left; used-first still matches bar', () => {
@@ -349,6 +382,21 @@ test('low bar turns red under 10% left; used-first still matches bar', () => {
 			seven_day: { utilization: 90, resets_at: new Date(now + 86400000).toISOString(), window_hours: 168 } } } });
 	assert.equal(low.byId.get('session-fill').className, 'fill low'); // 9% left
 	assert.equal(low.byId.get('weekly-fill').className, 'fill'); // exactly 10% left
+	// Low pill is <30% left, independent of the red fill: both show
+	// here, neither at 60/50% left, and exactly 30% left is not Low.
+	assert.equal(low.byId.get('session-low').hidden, false);
+	assert.equal(low.byId.get('weekly-low').hidden, false);
+	assert.equal(doc.byId.get('session-low').hidden, true);
+	const edge = runPopup({ ...base, settings: {}, snapshot: { ...base.snapshot,
+		usage: { ...base.snapshot.usage,
+			five_hour: { utilization: 70, resets_at: new Date(now + 3600000).toISOString(), window_hours: 5 },
+			seven_day: { utilization: 71, resets_at: new Date(now + 6 * 86400000).toISOString(), window_hours: 168 } } } });
+	assert.equal(edge.byId.get('session-low').hidden, true); // exactly 30% left
+	assert.equal(edge.byId.get('weekly-low').hidden, false); // 29% left
+	// Burning verdict integrated in the reset line when over pace:
+	// 71% used one day into the week is far over even pace.
+	assert.equal(edge.byId.get('weekly-verdict').textContent, 'Burning too fast · ');
+	assert.equal(edge.byId.get('weekly-verdict').className, 'verdict burning');
 	// Used-first setting: headline, fill and tick all flip together.
 	const flipped = runPopup({ ...base, settings: { usageDisplay: 'used' } });
 	assert.equal(flipped.byId.get('session-pct').textContent, '40% used');

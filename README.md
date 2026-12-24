@@ -25,15 +25,20 @@ Live countdown showing how long your conversation stays cached. This matters bec
 Session and weekly usage bars leading with one whole-percent
 **% left** number — the bar fill is that same number, never its
 opposite — plus when each limit resets and roughly how many
-messages are left. The popup default view is only that: title,
-refresh, the two bars, "Updated just now", Details, Settings.
+messages are left in this session. The popup default view is only
+that: title, refresh, the two bars with verdict + reset on one line
+("On pace · Resets in 1h 04m (2:33 AM)"), "Updated just now",
+Details and Settings with a tiny preview of what is inside.
 These are **more accurate than Claude's own /usage page** because
 they use the unrounded utilization fractions from Claude's live SSE
 stream rather than the rounded percentages.
 
-- One accent colour on both bars; red only under 10% left
-- An unlabelled tick marks even pace (fill past it = using the
-  limit slower than the clock)
+- One accent colour on both bars; a Low pill under 30% left, red
+  fill only under 10% left
+- A tick marks even pace (fill past it = using the limit slower
+  than the clock), labelled small under the first bar only; the
+  reset line says "On pace" or "Burning too fast", and the weekly
+  reset carries its time ("Resets Sun in 3d (3:29 AM)")
 - Refresh button in the popup and composer row
 - Stale data is labelled with its age instead of silently showing old numbers
 
@@ -45,9 +50,9 @@ toggle the token counter, cache timer, usage bars, and badge, or opt in
 to notifications when you cross 80% / 95% of a limit.
 
 ### Pace Forecast, History, and Export
-- **Pace:** each bar's unlabelled tick is even pace. "About 4–6
-  messages left" is a range from your own recorded usage jumps,
-  never from a server.
+- **Pace:** each bar's tick is even pace. "About 4–6 messages
+  left in this session" is a range from your own recorded usage
+  jumps, never from a server.
 - **Local history:** usage points are recorded in your browser only
   (throttled, capped at 90 days), shown as a trend sparkline in the
   popup, and exportable as CSV/JSON. Clear or disable it in settings.

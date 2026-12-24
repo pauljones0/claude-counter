@@ -6,6 +6,23 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (UX round 6)
+- Compromise on the round 5 subtraction: the popup default view
+  stays bars/resets/messages only, but the verdict is integrated
+  in the reset line ("On pace · Resets in 1h 04m (2:33 AM)" /
+  "Burning too fast · …"), the even-pace tick is labelled small
+  under the first bar only, a Low pill appears under 30% left
+  (red fill still only under 10%), the weekly reset carries its
+  time ("Resets Sun in 3d (3:29 AM)"), and messages read "About
+  4–6 messages left in this session".
+- Details/Settings rows carry a tiny preview ("history ·
+  forecasts" / "bars · badge · alerts"); bar tracks and disclosure
+  chevrons have stronger contrast in both themes; the popup has
+  real bottom padding.
+- Welcome is shorter: steps summary and the Open claude.ai button
+  near the top, a toolbar-badge visual on the pin step, and the
+  popup mock labelled Example with the exact new popup words.
+
 ### Changed (UX round 5)
 - Subtracted the popup default view to only: title + refresh,
   Session % left bar (fill = % left, tick unlabelled),

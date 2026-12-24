@@ -60,13 +60,20 @@ test('severityFor + paceVerdict: plain, quantified, one status system', () => {
 	assert.equal(v({ status: 'over', pct: 100 }).label, 'Limit reached');
 	assert.equal(shared.paceVerdict({ status: 'unknown', pct: 50, expectedPct: null }), null);
 	assert.equal(shared.paceVerdict(null), null);
+	// Short verdict integrated in the popup reset line.
+	assert.equal(shared.paceVerdictShort({ status: 'under', pct: 73, expectedPct: 79 }), 'On pace');
+	assert.equal(shared.paceVerdictShort({ status: 'on', pct: 50, expectedPct: 50 }), 'On pace');
+	assert.equal(shared.paceVerdictShort({ status: 'over', pct: 73, expectedPct: 50 }), 'Burning too fast');
+	assert.equal(shared.paceVerdictShort({ status: 'over', pct: 100, expectedPct: 50 }), 'Limit reached');
+	assert.equal(shared.paceVerdictShort({ status: 'unknown', pct: 50, expectedPct: null }), null);
+	assert.equal(shared.paceVerdictShort(null), null);
 });
 
-test('resetLabel: relative first, clock near, day far', () => {
+test('resetLabel: relative first, clock always (weekly gets its time)', () => {
 	const now = new Date(2026, 11, 24, 1, 29).getTime(); // local Thu 1:29 AM
 	assert.equal(shared.resetLabel(now + 64 * 60000, now), 'Resets in 1h 04m (2:33 AM)');
 	assert.equal(shared.formatDurationPrecise(3 * 86400000 + 2 * 3600000), '3d 02h');
-	assert.equal(shared.resetLabel(now + 74 * 3600000, now), 'Resets Sun in 3d');
+	assert.equal(shared.resetLabel(now + 74 * 3600000, now), 'Resets Sun in 3d (3:29 AM)');
 	assert.match(shared.resetLabel(now + 20 * 3600000, now), /^Resets in 20h 00m \(9:29 PM\)$/);
 	assert.match(shared.resetLabel(new Date(2026, 11, 24, 23, 0).getTime() + 2 * 3600000,
 		new Date(2026, 11, 24, 23, 0).getTime()), /^Resets in 2h 00m \(tomorrow 1:00 AM\)$/);
