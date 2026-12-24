@@ -188,9 +188,13 @@
 			applyBarChrome(this.lengthBar, { fillWarn: fillColor });
 			applyBarChrome(this.sessionBar, { fillWarn: CC.COLORS.RED_WARNING });
 			applyBarChrome(this.weeklyBar, { fillWarn: CC.COLORS.RED_WARNING });
+			// Accent is reserved for the tightest usage bar; context
+			// length and the other window stay charcoal.
 			const quiet = chrome.boldColor;
+			if (this.lengthBar) this.lengthBar.style.setProperty('--cc-quiet', quiet);
 			if (this.sessionBar) this.sessionBar.style.setProperty('--cc-quiet', quiet);
 			if (this.weeklyBar) this.weeklyBar.style.setProperty('--cc-quiet', quiet);
+			this.floating?.setDark(chrome.isDark);
 		}
 
 		initialize() {
@@ -214,7 +218,6 @@
 			this.exportButton.type = 'button';
 			this.exportButton.className = 'cc-exportButton cc-hidden';
 			this.exportButton.textContent = '↓ MD';
-				this.exportButton.title = 'Export conversation as Markdown';
 			this.exportButton.title = 'Download this conversation as Markdown (generated locally)';
 			this.exportButton.setAttribute('aria-label', 'Export conversation as Markdown');
 			this.exportButton.addEventListener('click', (e) => {
@@ -278,6 +281,7 @@
 				});
 			}
 			this.floating.show(this._floatingText());
+			this.floating.setDark(this.getProgressChrome().isDark);
 		}
 
 		_floatingText() {
@@ -322,8 +326,8 @@
 
 			this.weeklyGroup = document.createElement('div');
 			this.weeklyGroup.className = 'cc-usageGroup cc-usageGroup--weekly';
-			this.weeklyGroup.appendChild(this.weeklyBar);
 			this.weeklyGroup.appendChild(this.weeklyUsageSpan);
+			this.weeklyGroup.appendChild(this.weeklyBar);
 
 			this.bucketSpan = document.createElement('span');
 			this.bucketSpan.className = 'cc-usageText cc-buckets cc-hidden';

@@ -508,3 +508,33 @@ test('icon tile reads on dark and light toolbars (dark-icon fix)', () => {
 	assert.ok(ratio('#a34a2c', '#faf9f5') >= 4.5, 'tile edge vs light toolbar');
 	assert.match(svg, /fill-opacity="0\.5"/); // track survives small/dark
 });
+
+test('visual craft: in-page bars keep a width, chart colours match legends, themes stay in parity', () => {
+	const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
+	const content = read('../src/styles.css');
+	const popup = read('../src/popup/popup.css');
+	const welcome = read('../src/welcome/welcome.css');
+	// Row wraps and bars never shrink below a readable width.
+	assert.match(content, /\.cc-bar--usage \{[^}]*flex: 1 0 48px;/);
+	assert.match(content, /\.cc-usageGroup \{[^}]*flex: 1 1 auto;/);
+	assert.match(content, /\.cc-usageRow \{[^}]*flex-wrap: wrap;/);
+	// Sparkline strokes use the same tokens as their legend words.
+	for (const name of ['session', 'weekly']) {
+		const stroke = popup.match(new RegExp(`#spark-${name} \\{ stroke: (var\\([^)]+\\))`))?.[1];
+		const legend = popup.match(new RegExp(`\\.legend-${name} \\{ color: (var\\([^)]+\\))`))?.[1];
+		assert.ok(stroke, `spark-${name} stroke`);
+		assert.equal(stroke, legend);
+	}
+	// Popup OS-dark and forced-dark blocks define identical tokens.
+	const tokens = (block) => Object.fromEntries(
+		[...block.matchAll(/--([\w-]+):\s*(#[0-9a-f]{6})/g)].map((m) => [m[1], m[2]]));
+	const osDark = tokens(popup.match(/:root:not\(\[data-theme="light"\]\) \{([^}]*)\}/)[1]);
+	const forcedDark = tokens(popup.match(/:root\[data-theme="dark"\] \{([^}]*)\}/)[1]);
+	assert.deepEqual(forcedDark, osDark);
+	// The welcome mock shares the popup's palette.
+	const light = tokens(popup.match(/:root \{([^}]*)\}/)[1]);
+	const welcomeLight = tokens(welcome.match(/:root \{([^}]*)\}/)[1]);
+	for (const k of ['bg', 'surface', 'fg', 'muted', 'track', 'line', 'hairline', 'accent-text']) {
+		assert.equal(welcomeLight[k], light[k], `welcome --${k} drifted from popup`);
+	}
+});
