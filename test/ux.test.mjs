@@ -38,7 +38,7 @@ class El {
 	async fire(type, event = {}) { for (const fn of this.listeners[type] || []) await fn({ target: this, ...event }); }
 }
 
-async function openPopup({ stored = {}, permissions } = {}) {
+async function openPopup({ stored = {}, permissions, sendMessage } = {}) {
 	const html = read('src/popup/popup.html');
 	const byId = new Map([...html.matchAll(/id="([^"]+)"/g)].map((m) => [m[1], new El()]));
 	const inputs = [...html.matchAll(/data-setting="([^"]+)"/g)].map((m) => {
@@ -48,7 +48,7 @@ async function openPopup({ stored = {}, permissions } = {}) {
 	});
 	const store = clone(stored);
 	const chrome = {
-		runtime: { getManifest: () => ({ version: '0.0.0' }) },
+		runtime: { getManifest: () => ({ version: '0.0.0' }), sendMessage },
 		permissions: { contains: async () => false, request: async () => true, ...permissions },
 		storage: {
 			local: { get: async () => clone(store), set: async (w) => { Object.assign(store, clone(w)); } },
@@ -144,6 +144,23 @@ test('clear history needs a second click; leaving the button cancels', async () 
 	await clear.fire('click');
 	assert.equal(store.ccHistory.length, 0);
 	assert.equal($('history-status').textContent, 'History cleared.');
+});
+
+test('a write the background refuses is never forced or reported as done', async () => {
+	const { $, store } = await openPopup({
+		stored: { ccHistory: [{ t: now - 1000, session: 5, weekly: 5 }], ccSettings: { effortLevel: 'low' } },
+		sendMessage: async () => ({ ok: false, error: 'disk' })
+	});
+	const before = clone(store);
+	await $('clear-history').fire('click');
+	await $('clear-history').fire('click');
+	assert.notEqual($('history-status').textContent, 'History cleared.');
+	await $('import-history').fire('change', file([{ t: now - 500, session: 2, weekly: 2 }]));
+	assert.match($('history-status').textContent, /Could not save the import/);
+	$('effort-level').value = 'high';
+	await $('effort-level').fire('change');
+	assert.equal($('effort-level').value, 'low'); // shows what is in force
+	assert.deepEqual(store, before);
 });
 
 test('history import reports bad files and points skipped by an earlier clear', async () => {

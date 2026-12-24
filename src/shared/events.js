@@ -4,7 +4,10 @@
  */
 (() => {
 	'use strict';
-	const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
+	const base = CC.shared || {};
+	if (!base.core) throw new Error('ClaudeCounter events.js loaded before core.js');
+	const { num } = base.core;
 	const win = (u, k) => u?.[k] && typeof u[k] === 'object' ? u[k] : null;
 	const pct = (u, k) => num(win(u, k)?.utilization);
 	const resetMs = (u, k) => {
@@ -83,8 +86,8 @@
 	function resolveLocale(input, setting) {
 		if (setting && setting !== 'auto' && SUPPORTED_LOCALES.includes(setting)) return setting;
 		const tag = String(input || 'en').toLowerCase().replace('_', '-');
-		const base = tag.split('-')[0];
-		return SUPPORTED_LOCALES.includes(base) ? base : 'en';
+		const language = tag.split('-')[0];
+		return SUPPORTED_LOCALES.includes(language) ? language : 'en';
 	}
 	// Cached Intl formatters: constructing NumberFormat per call cost
 	// ~22us vs ~0.5us cached (measured). Bounded: locales are a fixed
@@ -118,9 +121,8 @@
 	}
 
 	const api = { detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
-	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 	CC.events = api;
 	// Merge into shared so popup/content can use one namespace.
-	if (CC.shared) Object.assign(CC.shared, api);
+	Object.assign(base, api);
 	if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

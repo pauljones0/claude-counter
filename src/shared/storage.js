@@ -7,21 +7,28 @@
  * snapshot/context/draft, clear-history tombstone, schema version.
  * The background serializes writes (callers may also serialize with a
  * Web Lock); this module decides WHAT a valid message and its merged
- * write are. The one function that performs a write,
- * setWithQuotaRecovery, is handed its storage area.
+ * write are. The few functions that touch storage (applyStorageWrite,
+ * sendStorageWrite, setWithQuotaRecovery) are handed their area or
+ * extension API, so the background and its senders share one path.
  */
 (() => {
 	'use strict';
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 	const base = CC.shared || {};
-	if (!base.mergeHistory || !base.mergeProfiles) {
-		// Fail loudly in dev/tests rather than silently degrading:
-		// load order is usage -> analytics -> advanced -> reliability
-		// -> storage -> events in every manifest/popup/background.
-		throw new Error('ClaudeCounter storage.js loaded before advanced.js');
-	}
+	if (!base.core) throw new Error('ClaudeCounter storage.js loaded before core.js');
+	base.core.assertDeps('storage.js', ['mergeHistory', 'mergeProfiles']);
 
-	const SCHEMA_VERSION = 1;
+	/**
+	 * Ordered migrations: MIGRATIONS[n] takes a store from version n to
+	 * n + 1. Each step gets the stored state with earlier steps already
+	 * applied and returns only the keys it changes. Append; never edit
+	 * or reorder a released step.
+	 */
+	const MIGRATIONS = Object.freeze([
+		// 0 -> 1: adopts pre-versioning stores; no shape changed.
+		() => ({})
+	]);
+	const SCHEMA_VERSION = MIGRATIONS.length;
 	const STORAGE_KEYS = Object.freeze([
 		'ccSchemaVersion', 'ccSettings', 'ccSnapshot', 'ccHistory',
 		'ccHistoryClearedAt', 'ccProfiles', 'ccForecastLog', 'ccContext',
@@ -29,14 +36,16 @@
 	]);
 
 	/** Patch needed to bring stored state to the current schema. */
-	function migrateStored(stored) {
-		const patch = {};
-		if (!stored || typeof stored !== 'object') return { ccSchemaVersion: SCHEMA_VERSION };
+	function migrateStored(stored, steps = MIGRATIONS) {
+		stored = stored && typeof stored === 'object' ? stored : {};
+		const found = stored.ccSchemaVersion;
+		const version = Number.isFinite(found) && found > 0 ? Math.floor(found) : 0;
+		let patch = {};
+		for (const step of steps.slice(version)) patch = { ...patch, ...step({ ...stored, ...patch }) };
 		// Never stamp a future schema back down; unknown-newer stores
 		// are left alone (consumers normalize defensively).
-		if (typeof stored.ccSchemaVersion !== 'number' || stored.ccSchemaVersion < SCHEMA_VERSION) {
-			patch.ccSchemaVersion = SCHEMA_VERSION;
-		}
+		if (version < steps.length) patch.ccSchemaVersion = steps.length;
+		// Repair, not migration: corruption can happen at any version.
 		if (stored.ccHistoryClearedAt !== undefined
 			&& !(typeof stored.ccHistoryClearedAt === 'number' && Number.isFinite(stored.ccHistoryClearedAt))) {
 			patch.ccHistoryClearedAt = null;
@@ -57,7 +66,7 @@
 		ccHistory: (v) => Array.isArray(v) && v.length <= 5000,
 		ccHistoryClearedAt: isTimestamp,
 		ccProfiles: isObject,
-		ccForecastLog: Array.isArray,
+		ccForecastLog: (v) => Array.isArray(v) && v.length <= 1000,
 		ccContext: isObject,
 		ccDraft: isObject,
 		ccQueueReminder: isObject,
@@ -91,6 +100,13 @@
 				orgId: typeof orgId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(orgId) ? orgId : null
 			}
 		};
+	}
+
+	/** Stored keys a merge needs to see: the written ones, the clear
+	 * tombstone, and for a context the snapshot naming the live org. */
+	function storageReadKeys(write) {
+		return [...new Set([...Object.keys(write), 'ccHistoryClearedAt',
+			...(write.ccContext ? ['ccSnapshot'] : [])])];
 	}
 
 	/** Drop history points at/before a clear-history tombstone. */
@@ -163,7 +179,15 @@
 		// Future-dated stored values (corrupt/imported) must not win
 		// newer-wins forever: clamp both sides to now + 5min skew.
 		const clampTs = (v) => Math.min(v || 0, Date.now() + 300000);
+		// A chat's context must describe the same org as the live
+		// snapshot. Across orgs that decides, not the timestamp.
+		const liveOrg = (write.ccSnapshot || stored.ccSnapshot)?.orgId;
+		const contextOrg = write.ccContext?.orgId;
+		const foreignContext = !!(contextOrg && liveOrg && contextOrg !== liveOrg);
+		if (foreignContext) delete merged.ccContext;
 		for (const key of ['ccSnapshot', 'ccContext', 'ccDraft']) {
+			if (key === 'ccContext' && contextOrg && stored.ccContext?.orgId
+				&& stored.ccContext.orgId !== contextOrg) continue;
 			if (write[key] && stored[key]
 				&& clampTs(stored[key].updatedAt) > clampTs(write[key].updatedAt)) {
 				delete merged[key]; // a newer writer already landed
@@ -259,6 +283,33 @@
 			}
 			throw lastErr;
 		}
+	}
+
+	/** Re-read, merge, set. Callers must serialize (background chain).
+	 * Resolves to what was stored, including any quota trimming. */
+	async function applyStorageWrite(area, write, opts = {}) {
+		const stored = await area.get(storageReadKeys(write));
+		const merged = mergeStorageWrite(stored, write, opts);
+		return Object.keys(merged).length ? setWithQuotaRecovery(area, merged) : merged;
+	}
+
+	/**
+	 * Sender side of cc:storage-write (content tabs and popup). An
+	 * {ok: false} reply is the single writer's final answer and rejects.
+	 * Only when no worker answers (e.g. mid-update) does the sender
+	 * write directly, under the same validation and merge.
+	 */
+	async function sendStorageWrite(ext, write, opts = {}) {
+		const message = { type: 'cc:storage-write', write, ...opts };
+		let reply = null;
+		if (ext.runtime?.sendMessage) {
+			try { reply = await ext.runtime.sendMessage(message); } catch { /* unreachable */ }
+		}
+		if (reply?.ok) return reply.merged;
+		if (reply?.ok === false) throw new Error(`Storage write refused: ${reply.error || 'unknown'}`);
+		const request = validateStorageWrite(message);
+		if (!request.ok) throw new Error(`Storage write refused: ${request.error}`);
+		return applyStorageWrite(ext.storage.local, request.write, request.opts);
 	}
 
 	// ---------- One-file backup (settings + history + profiles) ----------
@@ -429,6 +480,7 @@
 		SCHEMA_VERSION, STORAGE_KEYS, migrateStored, validateStorageWrite,
 		applyClearTombstone, mergeStorageWrite, trimProfilesForQuota,
 		isQuotaError, quotaFallbackWrites, setWithQuotaRecovery,
+		applyStorageWrite, sendStorageWrite,
 		BACKUP_KIND, BACKUP_MAX_BYTES, buildBackup, parseBackup,
 		summaryText, diagnosticsText
 	});

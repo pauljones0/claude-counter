@@ -23,14 +23,20 @@ clamped), forecast log dedupe-by-key, sponsored dismissal sticky,
 and a clear-history tombstone (`ccHistoryClearedAt`) so a stale
 tab's union-merge can never resurrect cleared points. Org switch
 and clear use `replace: true` (wholesale, no union), and the
-tombstone still applies to them.
+tombstone still applies to them. An org switch still merges
+`ccProfiles`, since one tab's copy may lack points other tabs stored.
 
 Org isolation: a write belongs to the org named in its snapshot, not
 the sender's current org, which may have changed while the write was
 buffered. If that snapshot loses to a newer one from another org, its
 history is dropped too, so live snapshot and history always describe
 the same account. The losing org's points stay in its profile (when
-account profiles are on).
+account profiles are on). A context is stored only if its org matches
+the live snapshot's. Forecast-log entries carry `accountId` and the
+queue reminder carries `orgId`; readers ignore another org's. Tabs
+read the org from the cookie first, and stream events carry the org of
+the request they came from. An org the cookie names but storage does
+not know replaces stored state only after `/usage` answers for it.
 
 The background is the single writer: content tabs and popup send
 `cc:storage-write` runtime messages and the background merges on one
@@ -38,13 +44,17 @@ serialized chain. `validateStorageWrite` holds the message contract
 (writable keys, shape per key, 2MB cap); the sender is checked first.
 The reply is `{ok: true, merged}` or `{ok: false, error}`. This
 exists because Web Locks are origin-scoped — content (claude.ai)
-and extension contexts cannot lock against each other. Direct
-merged write is only a fallback if the worker is unreachable.
+and extension contexts cannot lock against each other. Senders share
+one function, `sendStorageWrite`: a refusal is final and rejects, and
+a direct write happens only when no worker answers, with the same
+validation, merge, and quota recovery.
 Popup refresh uses a leader lock so N tabs produce one `/usage`
 fetch. Unauthenticated bridge events are token-bucket rate-limited
-in the client and identical readings skip persistence entirely.
-Stored state carries `ccSchemaVersion`; `migrateStored` produces the
-upgrade patch, and is the only thing that stamps a version. The
+in the client, and stream events that repeat the current reading skip
+persistence; an identical `/usage` reply is stored, as confirmation.
+Stored state carries `ccSchemaVersion`; `migrateStored` runs the
+ordered `MIGRATIONS` steps (one per version) and is the only thing
+that stamps a version. Only the background calls it. The
 background queues it first on the store chain at every start, so no
 write it serializes can land before the migration or downgrade a newer
 schema. On quota failure the background sheds profile histories and
@@ -60,9 +70,12 @@ storage on each run, so overlapping triggers cannot notify twice.
 The page world is untrusted: any claude.ai script can postMessage.
 Therefore:
 
-- RPC responses are matched by 128-bit random request IDs; request
+- RPC responses are matched by 128-bit random request IDs. That stops
+  blind forgery only: page scripts can read the ID from the broadcast
+  request, so responses are validated like any other input. Request
   kinds are allowlisted (`usage`, `conversation`, `ping`) with
-  validated IDs, replay dedupe, and per-kind rate limits in the
+  validated IDs (a parity test holds the bridge's copy to
+  `validateBridgeRequest`), replay dedupe, and per-kind rate limits in the
   bridge. There is no hash/eval/arbitrary-URL kind.
 - Unsolicited events (`cc:message_limit`, `cc:conversation`, …)
   cannot be authenticated, so they get strict per-type schema
@@ -82,8 +95,9 @@ Therefore:
 `src/injected/bridge.js` before the framework caches
 `window.fetch`/`history`. The bridge guards against double
 injection. `bridge-client.js` proves liveness with a `ping`
-handshake (timeout, retryable) before RPCs; a dead bridge is
-re-injected on the next call instead of timing out forever.
+handshake (timeout, retryable) before RPCs; a bridge that never ran is
+re-injected on the next call instead of timing out forever. A page
+that forges the guard flag can still keep the bridge from starting.
 Conversation RPC returns its payload once, as the response — never
 also as an event.
 
@@ -120,6 +134,8 @@ manifest-referenced file.
 
 - The background store is a merge serializer, not a database:
   whole-object values, no per-org keying or CAS versions yet.
+- No `alarms` permission is requested, so the badge greys out, rotates,
+  and reminds only when storage changes or the worker starts.
 - Page-world events remain forgeable in principle; the mitigations
   bound the damage (schema, caps, integrity merge) rather than
   authenticate the sender.

@@ -78,6 +78,8 @@
 
 	let currentConversationId = null;
 	let currentOrgId = null;
+	/** Untagged state predates org tags and is accepted. */
+	const isCurrentOrg = (orgId) => !orgId || !currentOrgId || orgId === currentOrgId;
 
 	let usageState = null; // last snapshot
 	let historyState = [];
@@ -126,9 +128,9 @@
 	const ext = globalThis.browser || globalThis.chrome;
 	let currentSettings = CC.shared ? CC.shared.normalizeSettings(null) : null;
 	if (ext?.storage?.local && CC.shared) {
-		ext.storage.local.get(['ccSchemaVersion', 'ccSettings', 'ccSnapshot', 'ccHistory', 'ccHistoryClearedAt', 'ccProfiles', 'ccForecastLog', 'ccContext', 'ccQueueReminder']).then((stored) => {
-			const patch = CC.shared.migrateStored ? CC.shared.migrateStored(stored) : {};
-			if (Object.keys(patch).length) ext.storage.local.set(patch).catch(() => {});
+		ext.storage.local.get(['ccSettings', 'ccSnapshot', 'ccHistory', 'ccHistoryClearedAt', 'ccProfiles', 'ccForecastLog', 'ccContext', 'ccQueueReminder']).then((stored) => {
+			// Migration belongs to the background's store chain; the
+			// normalizers here tolerate a store it has not reached yet.
 			currentSettings = CC.shared.normalizeSettings(stored.ccSettings);
 			ui.applySettings(currentSettings);
 			// Show last known usage immediately, marked stale if old,
@@ -136,9 +138,12 @@
 			if (!historyState.length) historyState = CC.shared.applyClearTombstone(CC.shared.normalizeHistory(stored.ccHistory), stored.ccHistoryClearedAt);
 			if (!Object.keys(profilesState).length) profilesState = stored.ccProfiles || {};
 			if (!observationsState.length) observationsState = CC.shared.normalizeObservations ? CC.shared.normalizeObservations(stored.ccForecastLog) : [];
-			if (!contextState) contextState = stored.ccContext || null;
-			if (!queueArmed) queueArmed = stored.ccQueueReminder || null;
 			const cookieOrg = getOrgIdFromCookie();
+			const contextOrg = stored.ccContext?.orgId;
+			if (!contextState && isCurrentOrg(contextOrg) && (!contextOrg || !cookieOrg || contextOrg === cookieOrg)) {
+				contextState = stored.ccContext || null;
+			}
+			if (!queueArmed) queueArmed = stored.ccQueueReminder || null;
 			const snapOrg = stored.ccSnapshot?.orgId || null;
 			if (stored.ccSnapshot?.usage && !usageState && (!snapOrg || !cookieOrg || snapOrg === cookieOrg)) {
 				usageState = stored.ccSnapshot.usage;
@@ -164,7 +169,7 @@
 			// our next write. Own-write echoes are no-ops by timestamp.
 			const snap = changes.ccSnapshot?.newValue;
 			if (snap?.usage && (snap.updatedAt || 0) > lastUsageUpdateMs
-				&& (!snap.orgId || !currentOrgId || snap.orgId === currentOrgId)) {
+				&& isCurrentOrg(snap.orgId)) {
 				usageState = snap.usage;
 				lastUsageUpdateMs = snap.updatedAt || 0;
 				cacheResetTimes(usageState);
@@ -191,7 +196,7 @@
 			const profs = changes.ccProfiles?.newValue;
 			if (profs && CC.shared?.mergeProfiles) profilesState = CC.shared.mergeProfiles(profilesState, profs);
 			const ctx = changes.ccContext?.newValue;
-			if (ctx && (ctx.updatedAt || 0) > (contextState?.updatedAt || 0)) contextState = ctx;
+			if (ctx && isCurrentOrg(ctx.orgId) && (ctx.updatedAt || 0) > (contextState?.updatedAt || 0)) contextState = ctx;
 			if (changes.ccQueueReminder) queueArmed = changes.ccQueueReminder.newValue || null;
 			// Popup refresh button: storage flag, no extra permission.
 			// Backoff inside refreshUsage still applies.
@@ -214,11 +219,10 @@
 	}
 
 
-	// Multi-tab safe persistence: every tab holds whole-object state
-	// (snapshot/history/profiles) and used to last-writer-wins clobber
-	// the others. Writes now re-read + merge inside a Web Lock (when
-	// available; same-origin tabs share it) so concurrent tabs union
-	// history/profiles and never overwrite a newer snapshot/context.
+	// Multi-tab safe persistence: every tab holds whole-object state,
+	// so writes go to the background, which re-reads and merges them on
+	// one chain (shared/storage.js). Tabs union history/profiles and
+	// never overwrite a newer snapshot/context.
 	let coalescedWrite = null; // {values, orgId}
 	let coalesceTimer = null;
 	function flushCoalescedWrite() {
@@ -250,54 +254,68 @@
 	// Closing the tab must not drop the last second of readings.
 	window.addEventListener('pagehide', () => { flushCoalescedWrite(); });
 
-	function persistWriteNow(write, { replace = false, orgId = currentOrgId } = {}) {
-		if (!ext?.storage?.local) return Promise.resolve();
-		const adopt = (merged) => {
-			// Only if memory still holds what we sent: an org switch,
-			// clear-history, or newer point during the round trip wins.
-			if (!merged) return;
-			if (merged.ccHistory && historyState === write.ccHistory) historyState = merged.ccHistory;
-			if (merged.ccProfiles && profilesState === write.ccProfiles) profilesState = merged.ccProfiles;
-			if (merged.ccForecastLog && observationsState === write.ccForecastLog) observationsState = merged.ccForecastLog;
-		};
-		const directWrite = async () => {
-			const keys = [...new Set([...Object.keys(write), 'ccHistoryClearedAt'])];
-			const stored = await ext.storage.local.get(keys);
-			const merged = CC.shared.mergeStorageWrite(stored, write, { orgId, replace });
-			adopt(await CC.shared.setWithQuotaRecovery(ext.storage.local, merged));
-		};
-		const doWrite = async () => {
-			// Single-writer: background owns merge serialization across
-			// origins. Direct write is only a fallback if the worker
-			// is unreachable (e.g. mid-update).
-			if (ext.runtime?.sendMessage) {
-				try {
-					const res = await ext.runtime.sendMessage({
-						type: 'cc:storage-write', write, replace, orgId
-					});
-					if (res?.ok) { adopt(res.merged); return; }
-					throw new Error(res?.error || 'storage RPC refused');
-				} catch (err) {
-					console.warn('Claude Counter: storage RPC failed, direct write', err);
-				}
-			}
-			try {
-				await directWrite();
-			} catch (err) {
-				console.warn('Claude Counter: storage write failed', err);
-			}
-		};
-		return doWrite();
+	async function persistWriteNow(write, { replace = false, orgId = currentOrgId } = {}) {
+		if (!ext?.storage?.local) return;
+		let merged;
+		try {
+			merged = await CC.shared.sendStorageWrite(ext, write, { replace, orgId });
+		} catch (err) {
+			// Refused or unwritable. Memory still holds the state, so
+			// the next write carries it; never force it past the writer.
+			console.warn('Claude Counter: storage write failed', err);
+			return;
+		}
+		// Adopt only if memory still holds what we sent: an org switch,
+		// clear-history, or newer point during the round trip wins.
+		if (!merged) return;
+		if (merged.ccHistory && historyState === write.ccHistory) historyState = merged.ccHistory;
+		if (merged.ccProfiles && profilesState === write.ccProfiles) profilesState = merged.ccProfiles;
+		if (merged.ccForecastLog && observationsState === write.ccForecastLog) observationsState = merged.ccForecastLog;
+	}
+
+	const keepsProfiles = () => !currentSettings || currentSettings.keepAccountProfiles !== false;
+
+	/** Make the current in-memory org the stored one. Live keys are
+	 * replaced; profiles are merged, because this tab's copy may lack
+	 * points other tabs stored. Without profiles, all of it goes. */
+	function persistOrgSwitch(extra = {}) {
+		if (keepsProfiles()) persistWrite({ ccProfiles: profilesState });
+		return persistWrite({
+			ccHistory: historyState, ccContext: contextState, ccDraft: null, ...extra,
+			...(keepsProfiles() ? {} : { ccProfiles: {}, ccForecastLog: observationsState })
+		}, { replace: true });
+	}
+
+	/** The usage endpoint answered for the org the cookie named. */
+	function confirmOrgSwitch(source) {
+		if (source !== 'usage' || !pendingOrgReplace || pendingOrgReplace !== currentOrgId) return;
+		pendingOrgReplace = null;
+		persistOrgSwitch();
+	}
+
+	/** Does an SSE reading only repeat what we hold? Frames are partial,
+	 * so a field it does not carry counts as unchanged. */
+	function repeatsReading(next, prev) {
+		const sameWindow = (key) => !next[key] || (next[key].utilization === prev[key]?.utilization
+			&& next[key].resets_at === prev[key]?.resets_at);
+		const sameBucket = (b) => (prev.buckets || []).some((p) => p.key === b.key
+			&& p.pct === b.pct && p.resets_at === b.resets_at);
+		return sameWindow('five_hour') && sameWindow('seven_day')
+			&& (next.buckets || []).every(sameBucket)
+			&& (!next.credits || JSON.stringify(next.credits) === JSON.stringify(prev.credits))
+			&& (!next.plan || next.plan === prev.plan);
 	}
 
 	// Bridge must be ready before we can make requests
 	let bridgeReady = CC.injectBridgeOnce();
 
 	function applyUsageUpdate(normalized, source, rawForClassify) {
+		const noLimits = !normalized && CC.shared?.classifyUsage(rawForClassify, null) === 'no-limits';
+		if (normalized || noLimits) confirmOrgSwitch(source);
 		if (!normalized) {
 			// Free plan / no limits: record the state so the popup can
 			// explain instead of showing zeros or a stale snapshot.
-			if (CC.shared?.classifyUsage(rawForClassify, null) === 'no-limits' && ext?.storage?.local) {
+			if (noLimits && ext?.storage?.local) {
 				const snap = CC.shared.makeSnapshot
 					? CC.shared.makeSnapshot({ usage: null, state: 'no-limits', source, orgId: currentOrgId })
 					: { usage: null, state: 'no-limits', updatedAt: Date.now(), fetchedAt: Date.now(), source, orgId: currentOrgId };
@@ -308,13 +326,6 @@
 			return;
 		}
 		const now = Date.now();
-		if (source === 'usage' && pendingOrgReplace && pendingOrgReplace === currentOrgId) {
-			pendingOrgReplace = null;
-			persistWrite({
-				ccProfiles: profilesState, ccHistory: historyState,
-				ccContext: contextState, ccDraft: null
-			}, { replace: true });
-		}
 		// Snapshot integrity: an implausible all-zero reading (forged
 		// event, partial payload, upstream glitch) never overwrites a
 		// good one before its reset time. mergeSnapshot was tested
@@ -337,12 +348,8 @@
 		// looking fresh via updatedAt. An identical endpoint reading
 		// is confirmation: it renews updatedAt and clears a stored
 		// limit-refused state.
-		if (usageState && source !== 'usage'
-			&& normalized.five_hour?.utilization === usageState.five_hour?.utilization
-			&& normalized.seven_day?.utilization === usageState.seven_day?.utilization
-			&& normalized.five_hour?.resets_at === usageState.five_hour?.resets_at
-			&& normalized.seven_day?.resets_at === usageState.seven_day?.resets_at
-			&& !pendingForecast) {
+		if (usageState && source !== 'usage' && !pendingForecast
+			&& repeatsReading(normalized, usageState)) {
 			ui.setUsage(usageState, lastUsageUpdateMs);
 			return;
 		}
@@ -357,13 +364,15 @@
 			if (actualSession > 0.01 && actualSession < 50) {
 				observationsState = CC.shared.recordForecastObservation(observationsState, {
 					t: now, window: 'session', weightedTokens: f.weightedTokens,
-					predictedPct: f.session?.pct ?? null, actualPct: actualSession, model: lastContextMeta.model, conversationId: currentConversationId
+					predictedPct: f.session?.pct ?? null, actualPct: actualSession, model: lastContextMeta.model, conversationId: currentConversationId,
+					accountId: currentOrgId
 				});
 			}
 			if (actualWeekly > 0.01 && actualWeekly < 50) {
 				observationsState = CC.shared.recordForecastObservation(observationsState, {
 					t: now, window: 'weekly', weightedTokens: f.weightedTokens,
-					predictedPct: f.weekly?.pct ?? null, actualPct: actualWeekly, model: lastContextMeta.model, conversationId: currentConversationId
+					predictedPct: f.weekly?.pct ?? null, actualPct: actualWeekly, model: lastContextMeta.model, conversationId: currentConversationId,
+					accountId: currentOrgId
 				});
 			}
 			pendingForecast = null;
@@ -436,8 +445,7 @@
 			}
 			// Keep a per-account profile so switching orgs shows each
 			// account's own numbers side by side in the popup.
-			if (currentOrgId && CC.shared?.upsertProfile &&
-				(!currentSettings || currentSettings.keepAccountProfiles !== false)) {
+			if (currentOrgId && CC.shared?.upsertProfile && keepsProfiles()) {
 				profilesState = CC.shared.upsertProfile(profilesState, currentOrgId, {
 					usage: normalized, history: historyState, context: contextState
 				}, now);
@@ -459,7 +467,7 @@
 	/** Local-only queue-at-reset reminder: notify once, never auto-send. */
 	function checkQueueReminder() {
 		if (!CC.shared?.queueReminderState || !currentSettings?.queueReminder) return;
-		const result = CC.shared.queueReminderState(usageState, currentSettings, queueArmed);
+		const result = CC.shared.queueReminderState(usageState, currentSettings, queueArmed, Date.now(), currentOrgId);
 		// When notify is due, background must consume it — persisting
 		// the advanced armed here first would eat the notification.
 		const changed = !result.shouldNotify
@@ -480,8 +488,7 @@
 			// snapshot/history; otherwise everything cached is cleared.
 			if (CC.shared?.shouldClearOnAccountChange(currentOrgId, newOrgId)) {
 				let restoredAtMs = 0;
-				const keepProfiles = !currentSettings || currentSettings.keepAccountProfiles !== false;
-				if (keepProfiles && CC.shared?.upsertProfile) {
+				if (keepsProfiles() && CC.shared?.upsertProfile) {
 					profilesState = CC.shared.upsertProfile(profilesState, currentOrgId, {
 						usage: usageState, history: historyState, context: contextState
 					}, lastUsageUpdateMs || Date.now()); // reading's age, not the switch time
@@ -496,12 +503,11 @@
 						// Cookie is page-writable: an unknown org does not
 						// authorize a destructive replace until the usage
 						// endpoint confirms it (applyUsageUpdate flushes).
-						if (target || !currentOrgId) {
-							persistWrite({
-								ccProfiles: profilesState,
-								ccSnapshot: usageState ? { usage: usageState, state: 'ok', updatedAt: target?.updatedAt || Date.now(), source: 'profile', orgId: newOrgId } : null,
-								ccHistory: historyState, ccContext: contextState, ccDraft: null
-							}, { replace: true });
+						if (target) {
+							pendingOrgReplace = null;
+							persistOrgSwitch({
+								ccSnapshot: usageState ? { usage: usageState, state: 'ok', updatedAt: target?.updatedAt || Date.now(), source: 'profile', orgId: newOrgId } : null
+							});
 						} else {
 							pendingOrgReplace = newOrgId;
 						}
@@ -511,15 +517,10 @@
 					historyState = [];
 					contextState = null;
 					profilesState = {};
+					observationsState = [];
 					lastConversationData = null;
 					ui.setUsage(null);
-					if (ext?.storage?.local) {
-						if (!currentOrgId) {
-							persistWrite({ ccSnapshot: null, ccHistory: [], ccContext: null, ccProfiles: {}, ccDraft: null }, { replace: true });
-						} else {
-							pendingOrgReplace = newOrgId;
-						}
-					}
+					if (ext?.storage?.local) pendingOrgReplace = newOrgId;
 				}
 				lastDraftForecast = null;
 				pendingForecast = null;
@@ -621,7 +622,7 @@
 			return;
 		}
 
-		const orgId = currentOrgId || getOrgIdFromCookie();
+		const orgId = getOrgIdFromCookie() || currentOrgId;
 		if (!orgId) return;
 		updateOrgIdIfNeeded(orgId);
 
@@ -696,7 +697,18 @@
 		}
 	}
 
+	/** Is this stream event about the account on screen? The bridge
+	 * names the org its request was made for. That may reveal a switch,
+	 * but only the cookie can confirm one; otherwise it is a late
+	 * stream from the previous account. */
+	function isEventForCurrentOrg(orgId) {
+		if (!orgId) return true;
+		if (!currentOrgId || orgId === getOrgIdFromCookie()) updateOrgIdIfNeeded(orgId);
+		return orgId === currentOrgId;
+	}
+
 	function handleLimitRefused(payload) {
+		if (!isEventForCurrentOrg(payload?.orgId)) return;
 		const refused = CC.shared?.parseLimitRefused
 			? CC.shared.parseLimitRefused(payload?.error ?? payload, payload?.status ?? null)
 			: { refused: true, resetsAtMs: payload?.resetsAtMs ?? null };
@@ -708,14 +720,14 @@
 			const now = Date.now();
 			persistWrite({ ccSnapshot: {
 				usage: usageState, state: 'limit-refused', source: 'sse', orgId: currentOrgId,
-				updatedAt: (usageState && lastUsageUpdateMs) || now, fetchedAt: now,
-				usageUpdatedAt: lastUsageUpdateMs || null, resetsAtMs
+				updatedAt: (usageState && lastUsageUpdateMs) || now, fetchedAt: now, resetsAtMs
 			} });
 		}
 		if (usageState) ui.setUsage(usageState, lastUsageUpdateMs);
 	}
 
-	function handleMessageLimit(messageLimit) {
+	function handleMessageLimit({ orgId, ...messageLimit }) {
+		if (!isEventForCurrentOrg(orgId)) return;
 		// Compressed stream frames expand before parsing.
 		const expanded = CC.shared?.extractStreamLimit
 			? CC.shared.extractStreamLimit(messageLimit) : messageLimit;
@@ -902,7 +914,7 @@
 			cacheWarm: !!lastContextMeta.cacheWarm,
 			model: lastContextMeta.model, effort,
 			usage: usageState, history: historyState,
-			observations: observationsState, settings: currentSettings || {}
+			observations: CC.shared.observationsForOrg(observationsState, currentOrgId), settings: currentSettings || {}
 		});
 		lastDraftForecast = forecast;
 		ui.setPreSend(forecast);
