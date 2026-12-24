@@ -411,6 +411,14 @@
 		return 'unknown';
 	}
 
+	const EARLY_FRACTION = 0.1;
+	/** Points over an even pace that count as "over". One message early
+	 * in a window is not a trend, so the margin starts at 10 points and
+	 * narrows to 2 over the first tenth of the window. */
+	function overMargin(elapsedFraction) {
+		return 2 + 8 * Math.max(0, 1 - elapsedFraction / EARLY_FRACTION);
+	}
+
 	/**
 	 * Pace forecast for one window: are you burning faster than the
 	 * clock? expectedPct is where even usage would be by now;
@@ -450,7 +458,7 @@
 			etaToLimitMs,
 			willHitLimit: etaToLimitMs !== null && etaToLimitMs < resetMs,
 			status: deltaPct === null ? 'unknown'
-				: deltaPct > 2 ? 'over' : deltaPct < -2 ? 'under' : 'on'
+				: deltaPct > overMargin(elapsedMs / totalMs) ? 'over' : deltaPct < -2 ? 'under' : 'on'
 		};
 	}
 

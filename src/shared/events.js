@@ -305,7 +305,77 @@
 		};
 	}
 
-	const api = { csvCell, paceVerdictShort, badgeText, badgeColor, crossedThresholds, historyToCsv, historyToJson, trendSummary, estimateMessagesLeft, estimateMessagesRange, detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
+	// ---------- Weekly digest (local) ----------
+	function weekKey(nowMs = Date.now()) {
+		const d = new Date(nowMs);
+		const monday = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
+		const pad = (n) => String(n).padStart(2, '0');
+		return `${monday.getFullYear()}-${pad(monday.getMonth() + 1)}-${pad(monday.getDate())}`;
+	}
+	function shouldSendWeeklyDigest(lastSentWeekKey, nowMs = Date.now(), settings = {}) {
+		const s = base.normalizeSettings ? base.normalizeSettings(settings) : settings;
+		if (s.weeklyDigest !== true) return false; // opt-in only
+		return new Date(nowMs).getDay() === 1 && lastSentWeekKey !== weekKey(nowMs);
+	}
+	function weeklyDigest(history, usage = null, nowMs = Date.now()) {
+		const D = 86400000;
+		const pts = (base.normalizeHistory ? base.normalizeHistory(history) : [])
+			.filter((p) => p.t >= nowMs - 7 * D);
+		const byModel = base.attributionBreakdown(pts, 'model');
+		const byDay = base.attributionBreakdown(pts, 'day');
+		const heat = base.usageHeatmap ? base.usageHeatmap(pts) : null;
+		let busiest = null;
+		if (heat?.hasData) {
+			let best = 0;
+			heat.grid.forEach((row, day) => row.forEach((v, hour) => {
+				if (v > best) { best = v; busiest = { day, hour, points: v }; }
+			}));
+		}
+		const comparison = base.periodComparison(history, nowMs).windows[0];
+		const tips = base.advisorTips ? base.advisorTips({ usage }) : [];
+		const lines = [
+			'# Claude Counter weekly digest',
+			`Week of ${weekKey(nowMs)} (local history only)`,
+			'',
+			`- Weekly quota burned (recorded): ${byModel.total.toFixed(1)}pt`,
+			comparison.hasPrevious
+				? `- vs previous 7 days: ${comparison.changePct >= 0 ? '+' : ''}${comparison.changePct.toFixed(0)}%`
+				: '- vs previous 7 days: not enough history yet',
+			...byModel.rows.slice(0, 5).map((r) => `- ${r.key}: ${r.points.toFixed(1)}pt (${Math.round(r.share * 100)}%)`),
+			busiest ? `- Busiest: ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][busiest.day]} ${busiest.hour}:00` : '- Busiest: no recorded burn this week',
+			...tips.map((t) => `- Tip: ${t.text}`),
+			'',
+			'Generated locally by Claude Counter. Percentages are official; attribution is modelled from local history.'
+		];
+		return {
+			weekKey: weekKey(nowMs), totalPoints: byModel.total, byModel, byDay,
+			busiest, comparison, markdown: lines.join('\n') + '\n'
+		};
+	}
+
+	// ---------- Snapshot export for MCP / statusline companions ----------
+	/** Only what the companions read. No account or chat ids, project or
+	 * organization names, or settings: this file is meant for other tools. */
+	function snapshotExport({ usage = null, history = [], context = null, updatedAt = Date.now() } = {}) {
+		const binding = base.bindingUsage ? base.bindingUsage(usage) : null;
+		return {
+			exported_by: 'Claude Counter',
+			exported_at: new Date(updatedAt).toISOString(),
+			usage: usage && Object.fromEntries(['five_hour', 'seven_day', 'buckets', 'credits', 'plan']
+				.filter((k) => usage[k]).map((k) => [k, usage[k]])),
+			binding,
+			history: base.normalizeHistory(history).map((pt) => ({
+				...pt, accountId: undefined, conversationId: undefined, project: undefined
+			})),
+			context: context ? {
+				planningTokens: context.planningTokens ?? null,
+				model: context.model ?? null,
+				contextLimit: context.contextLimit ?? null
+			} : null
+		};
+	}
+
+	const api = { weekKey, shouldSendWeeklyDigest, weeklyDigest, snapshotExport, csvCell, paceVerdictShort, badgeText, badgeColor, crossedThresholds, historyToCsv, historyToJson, trendSummary, estimateMessagesLeft, estimateMessagesRange, detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
 	CC.events = api;
 	// Merge into shared so popup/content can use one namespace.
 	Object.assign(base, api);

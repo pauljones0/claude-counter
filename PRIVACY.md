@@ -1,6 +1,6 @@
 # Claude Counter privacy policy
 
-Last updated: 2026-12-23
+Last updated: 2026-12-24
 
 ## The short version
 
@@ -62,7 +62,7 @@ downloads its token-counting library from `unpkg.com`.
 ## Files you choose to make
 
 Exports, backups, and copied summaries are created only when you click.
-They go to your own device or clipboard. The optional MCP/statusline companions read only a snapshot file you export or JSON piped locally by Claude Code; they make no network requests. Backups contain usage history
+They go to your own device or clipboard. The optional MCP/statusline companions read only a snapshot file you export or JSON piped locally by Claude Code; they make no network requests. That snapshot leaves out account and chat IDs, project and organization names, and your settings. Backups contain usage history
 and Claude account IDs, and can include chat IDs and project names, so
 check a file before you share it.
 

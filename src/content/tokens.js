@@ -369,7 +369,18 @@
 		const calibrated = shared.calibrateTokens
 			? shared.calibrateTokens({ rawCount: totalTokens, measured: measuredWithTail, model }) : null;
 		const planningTokens = calibrated ? calibrated.planning : totalTokens;
-		const limit = shared.inferContextTier ? shared.inferContextTier(planningTokens) : CC.CONST.CONTEXT_LIMIT_TOKENS;
+		// The planning figure is an upper bound, so it must not decide the
+		// window size: 143k counted would read as "20% of 1M". Only proof
+		// does: a server count, a 1M model id, or the raw count, which
+		// runs below Claude's own.
+		const proven = /\b1m\b/i.test(model || '') ? Infinity
+			: Math.max(measured || 0, tokenizerLoaded ? totalTokens : 0);
+		const limit = shared.inferContextTier
+			? shared.inferContextTier(Math.min(proven, 1e9)) : CC.CONST.CONTEXT_LIMIT_TOKENS;
+		// Same scale as the bar, or the tooltip and bar disagree.
+		if (totalTokens > 0) {
+			for (const key of Object.keys(compositionRaw)) compositionRaw[key] = Math.round(compositionRaw[key] * planningTokens / totalTokens);
+		}
 		const composition = shared.contextComposition
 			? shared.contextComposition(compositionRaw, limit) : null;
 		const turns = shared.turnsToFull

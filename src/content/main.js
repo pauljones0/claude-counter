@@ -113,6 +113,9 @@
 	let lastDraftSignature = '';
 	const rolloverHandledForResetMs = { five_hour: null, seven_day: null };
 
+	/** Judged when asked: a cache warm at load goes cold while you type. */
+	const isCacheWarm = () => (lastContextMeta.cachedUntil || 0) > Date.now();
+
 	/** Cache parsed reset times (no Date.parse per tick). Call wherever
 	 * usageState is replaced, or rollover watches the wrong window. */
 	function cacheResetTimes(usage) {
@@ -365,10 +368,12 @@
 			ui.setUsage(usageState, lastUsageUpdateMs);
 			return;
 		}
+		// The message this reading pays for, as forecast when it was sent.
+		const sent = pendingForecast && now - pendingForecast.t < 10 * 60 * 1000 ? pendingForecast.forecast : null;
 		// Forecast-error feedback: compare the pre-send prediction made
 		// at generation start with the actual usage jump.
-		if (pendingForecast && now - pendingForecast.t < 10 * 60 * 1000 && CC.shared?.recordForecastObservation) {
-			const f = pendingForecast.forecast;
+		if (sent && CC.shared?.recordForecastObservation) {
+			const f = sent;
 			const actualSession = normalized.five_hour && pendingForecast.prevSession !== null
 				? normalized.five_hour.utilization - pendingForecast.prevSession : null;
 			const actualWeekly = normalized.seven_day && pendingForecast.prevWeekly !== null
@@ -443,7 +448,8 @@
 					...lastContextMeta,
 					accountId: currentOrgId || undefined,
 					conversationId: currentConversationId || undefined,
-					weightedTokens: lastDraftForecast?.weightedTokens || undefined,
+					weightedTokens: sent?.weightedTokens || undefined,
+					cacheWarm: sent ? sent.cacheWarm : lastContextMeta.cachedUntil ? isCacheWarm() : undefined,
 					effort: currentSettings?.effortLevel
 				};
 				const nextHistory = CC.shared.appendHistory(historyState, normalized, now, meta);
@@ -676,15 +682,27 @@
 		}
 	}
 
+	let draftTimer = null;
+	function scheduleDraftForecast(delayMs = 300) {
+		if (draftTimer) clearTimeout(draftTimer);
+		draftTimer = setTimeout(() => {
+			try { updateDraftForecast(); } catch { /* draft UI is best-effort */ }
+		}, delayMs);
+	}
+
 	function handleGenerationStart() {
-		if (!currentConversationId) return;
-		ui.setPendingCache(true);
+		if (currentConversationId) ui.setPendingCache(true);
 		if (lastDraftForecast) {
 			pendingForecast = {
 				forecast: lastDraftForecast, t: Date.now(),
 				prevSession: usageState?.five_hour?.utilization ?? null,
 				prevWeekly: usageState?.seven_day?.utilization ?? null
 			};
+			// Sent: the composer is emptied by script, which may fire no
+			// input event. Look again shortly in case this was a retry
+			// and a draft is still sitting there.
+			clearDraftForecast();
+			scheduleDraftForecast(1500);
 		}
 	}
 
@@ -731,7 +749,7 @@
 			model: metrics.model || undefined, contextTokens: metrics.planningTokens,
 			conversationId: currentConversationId || undefined,
 			project: data?.project?.name || data?.project_name || undefined,
-			cacheWarm: !!(metrics.cachedUntil && metrics.cachedUntil > Date.now())
+			cachedUntil: metrics.cachedUntil || null
 		};
 		ui.setConversationMetrics(metrics);
 		scheduleTick();
@@ -946,10 +964,30 @@
 		return { text: String(text || '').trim(), attachments, effort };
 	}
 
+	const DRAFT_SAMPLE_CHARS = 20000;
+	/** Draft size on the same calibrated scale as the chat's own count.
+	 * Null until the tokenizer is in; the forecast then uses characters. */
+	function countDraftTokens(text) {
+		if (!text || !CC.tokenizer?.isLoaded?.()) return null;
+		// Counted on every typing pause: long drafts are sampled.
+		const sample = text.slice(0, DRAFT_SAMPLE_CHARS);
+		const rawCount = Math.ceil(CC.tokenizer.countTokens(sample) * text.length / sample.length);
+		return CC.shared.calibrateTokens({ rawCount, model: lastContextMeta.model })?.estimate ?? null;
+	}
+
 	/** Everything the forecast depends on, not just the draft. */
 	function draftSignature(text, attachments, effort) {
-		return JSON.stringify([effort, lastContextMeta.contextTokens, lastContextMeta.model, lastContextMeta.cacheWarm,
-			usageState?.five_hour?.utilization, usageState?.seven_day?.utilization, attachments, text]);
+		return JSON.stringify([effort, lastContextMeta.contextTokens, lastContextMeta.model, isCacheWarm(),
+			!!CC.tokenizer?.isLoaded?.(), usageState?.five_hour?.utilization, usageState?.seven_day?.utilization,
+			(usageState?.buckets || []).map((b) => b?.pct), attachments, text]);
+	}
+
+	function clearDraftForecast() {
+		lastDraftForecast = null;
+		lastDraftLabel = '';
+		lastDraftSignature = '';
+		ui.setPreSend(null);
+		if (ext?.storage?.local) persistWrite({ ccDraft: null });
 	}
 
 	function updateDraftForecast() {
@@ -963,18 +1001,13 @@
 		if (signature === lastDraftSignature) return; // unchanged draft: skip forecast
 		lastDraftSignature = signature;
 		if (!text && !attachments.length) {
-			if (lastDraftForecast) {
-				lastDraftForecast = null;
-				lastDraftLabel = '';
-				ui.setPreSend(null);
-				if (ext?.storage?.local) persistWrite({ ccDraft: null });
-			}
+			if (lastDraftForecast) clearDraftForecast();
 			return;
 		}
 		const forecast = CC.shared.preSendForecast({
-			draftChars: text.length, attachments,
+			draftTokens: countDraftTokens(text) ?? 0, draftChars: text.length, attachments,
 			contextTokens: lastContextMeta.contextTokens || 0,
-			cacheWarm: !!lastContextMeta.cacheWarm,
+			cacheWarm: isCacheWarm(),
 			model: lastContextMeta.model, effort,
 			usage: usageState, history: historyState,
 			observations: CC.shared.observationsForOrg(observationsState, currentOrgId), settings: currentSettings || {}
@@ -996,6 +1029,8 @@
 		// Error-isolated: one throwing section must not kill the loop.
 		try { ui.tick(); } catch (err) { console.warn('Claude Counter tick', err); }
 		try { checkQueueReminder(); } catch (err) { console.warn('Claude Counter queue', err); }
+		// The cache ran out under an open draft: sending now costs more.
+		if (lastDraftForecast && lastDraftForecast.cacheWarm !== isCacheWarm()) refreshOpenDraft();
 
 		// Refresh usage when a window ends (5h / 7d). SSE won't fire at rollover unless a message is sent.
 		const now = Date.now();
@@ -1043,13 +1078,6 @@
 	});
 	scheduleTick();
 
-	let draftTimer = null;
-	const scheduleDraftForecast = () => {
-		if (draftTimer) clearTimeout(draftTimer);
-		draftTimer = setTimeout(() => {
-			try { updateDraftForecast(); } catch { /* draft UI is best-effort */ }
-		}, 300);
-	};
 	/** New usage or context: a warning already shown may be outdated. */
 	function refreshOpenDraft() {
 		if (lastDraftForecast) scheduleDraftForecast();
@@ -1059,7 +1087,7 @@
 		scheduleDraftForecast();
 	}, true);
 	document.addEventListener('focusin', (e) => {
-		// The forecast works from character counts: no tokenizer needed.
+		// Focus never loads the tokenizer: character counts do until it is in.
 		if (e.target?.closest?.('div[contenteditable="true"], textarea')) scheduleDraftForecast();
 	}, true);
 })();

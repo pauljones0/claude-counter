@@ -65,7 +65,8 @@ async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMe
 	const sets = [], changeListeners = [];
 	const document = {
 		cookie: `lastActiveOrg=${org}`, hidden: false,
-		addEventListener() {}, querySelector: () => null, querySelectorAll: () => []
+		addEventListener: (type, fn) => { (listeners[`doc:${type}`] ??= []).push(fn); },
+		querySelector: () => null, querySelectorAll: () => []
 	};
 	const location = { pathname: path, origin: 'https://claude.ai' };
 	const context = makeContext(clock, {
@@ -355,6 +356,84 @@ test('tokenizer arriving late: the estimate is recounted once, unless superseded
 	await settle();
 	assert.deepEqual(app.metrics.slice(2), ['new:exact']);
 	assert.equal(loads.length, 2, 'an exact count asks for nothing more');
+});
+
+/** An open chat with a composer the test can type into. */
+async function startDraft(opts = {}) {
+	const app = await startMain(opts);
+	const composer = { value: '', closest: () => null };
+	const previews = [];
+	app.ui.setPreSend = (f) => previews.push(f && plain(f));
+	app.document.querySelector = (sel) => (sel.includes('contenteditable="true"][role') ? composer : null);
+	return { app, composer, previews, type: async (text) => {
+		composer.value = text;
+		app.fire('doc:input');
+		await app.clock.advance(400);
+	} };
+}
+
+test('draft: the forecast goes cold when the cache expires under it', async () => {
+	let cachedUntil = 0;
+	const { app, previews, type } = await startDraft({
+		compute: async (data) => ({ id: data.id, planningTokens: 100000, cachedUntil }) });
+	cachedUntil = app.clock.now() + 90000;
+	app.conversationCalls[0].resolve({ id: 't' });
+	await settle();
+	await type('x'.repeat(3500));
+	const warm = previews.at(-1);
+	assert.equal(warm.cacheWarm, true);
+	await app.clock.advance(3 * 60000); // untouched draft
+	const cold = previews.at(-1);
+	assert.equal(cold.cacheWarm, false);
+	assert.ok(cold.weightedTokens > warm.weightedTokens);
+});
+
+test('draft: sending clears the preview without an input event; a kept draft returns', async () => {
+	const { app, composer, previews, type } = await startDraft();
+	await type('hello there');
+	assert.ok(previews.at(-1));
+	composer.value = ''; // emptied by script
+	app.handlers['cc:generation_start']();
+	assert.equal(previews.at(-1), null);
+	await app.clock.advance(5000);
+	assert.equal(previews.at(-1), null);
+	// The reading that follows is filed under the message that was sent.
+	app.handlers['cc:message_limit'](sse(0.4, app.clock.now() + HOUR));
+	await app.clock.advance(1500);
+	assert.ok(app.writes('ccHistory').at(-1).at(-1).weightedTokens > 0);
+	// A retry elsewhere in the chat does not touch the composer.
+	await type('still writing');
+	app.handlers['cc:generation_start']();
+	assert.equal(previews.at(-1), null);
+	await app.clock.advance(2000);
+	assert.ok(previews.at(-1));
+});
+
+test('draft: real token counts are used once the tokenizer is loaded', async () => {
+	let loaded = false;
+	const { previews, type } = await startDraft({ tokenizer: {
+		isLoaded: () => loaded, countTokens: (t) => t.length, ensureLoadedIdle: async () => false } });
+	await type('漢'.repeat(700));
+	assert.equal(previews.at(-1).draftTokens, 200); // characters / 3.5
+	loaded = true;
+	await type('漢'.repeat(701));
+	assert.ok(previews.at(-1).draftTokens >= 701);
+	await type('漢'.repeat(50000)); // sampled, then scaled
+	assert.ok(previews.at(-1).draftTokens >= 50000);
+});
+
+test('usage: an unchanged refresh still renews the reading', async () => {
+	const app = await startMain({ path: '/new' });
+	const resetMs = app.clock.now() + HOUR;
+	app.usageCalls[0].resolve(body(50, resetMs));
+	await app.clock.advance(60000);
+	const first = app.writes('ccSnapshot').at(-1).updatedAt;
+	app.changed({ ccRefreshRequest: { newValue: 1 } });
+	await settle();
+	app.usageCalls[1].resolve(body(50, resetMs));
+	await app.clock.advance(1500);
+	assert.ok(app.writes('ccSnapshot').at(-1).updatedAt > first);
+	assert.equal(app.writes('ccFetchStatus').at(-1).state, 'ok');
 });
 
 test('race: a newer payload for the same chat cancels the running count', async () => {

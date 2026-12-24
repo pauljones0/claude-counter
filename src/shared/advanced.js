@@ -47,31 +47,35 @@
 	}
 
 	// ---------- 1. Modern limits[] array + no-5h plans ----------
+	const MODEL_RE = /(opus|sonnet|haiku|fable|design)/;
+	const SESSION_RE = /five|5h|session/;
 	function limitKind(entry) {
 		const raw = String(entry?.type ?? entry?.kind ?? entry?.name ?? entry?.id ?? entry?.key ?? '').slice(0, 128).toLowerCase();
 		const model = String(entry?.model ?? entry?.model_family ?? '').slice(0, 64).toLowerCase();
 		// Model check first: five_hour_opus is a model bucket, not the
 		// session window.
-		const earlyModel = model || (raw.match(/(opus|sonnet|haiku|fable|design)/) || [])[1] || '';
-		if (earlyModel && !/^(five_hour|seven_day|weekly|session|5h|7d)$/.test(raw)) {
-			const label = earlyModel.charAt(0).toUpperCase() + earlyModel.slice(1);
-			return { slot: 'bucket', key: `seven_day_${earlyModel}`, label };
+		const modelBucket = (name) => {
+			const session = SESSION_RE.test(raw) || limitWindowHours(entry, 168) <= 6;
+			return {
+				slot: 'bucket', key: `${session ? 'five_hour' : 'seven_day'}_${name}`,
+				label: name.charAt(0).toUpperCase() + name.slice(1), session
+			};
+		};
+		const earlyModel = model || (raw.match(MODEL_RE) || [])[1] || '';
+		if (earlyModel && (MODEL_RE.test(model) || !/^(five_hour|seven_day|weekly|session|5h|7d)$/.test(raw))) {
+			return modelBucket(earlyModel);
 		}
-		if (/five|5h|session/.test(raw)) return { slot: 'five_hour', key: 'five_hour', label: 'session' };
-		if (/seven|7d|weekly/.test(raw) && !model && !/(opus|sonnet|haiku|fable|design)/.test(raw)) {
+		if (SESSION_RE.test(raw)) return { slot: 'five_hour', key: 'five_hour', label: 'session' };
+		if (/seven|7d|weekly/.test(raw) && !model) {
 			return { slot: 'seven_day', key: 'seven_day', label: 'weekly' };
 		}
-		const modelName = model || (raw.match(/(opus|sonnet|haiku|fable|design)/) || [])[1] || '';
-		if (modelName) {
-			const label = modelName.charAt(0).toUpperCase() + modelName.slice(1);
-			return { slot: 'bucket', key: `seven_day_${modelName}`, label };
-		}
+		if (model) return modelBucket(model);
 		if (/routine/.test(raw)) return { slot: 'routines', key: 'routines', label: 'Routines' };
 		if (/credit|overage|extra/.test(raw)) return { slot: 'credits', key: 'credits', label: 'Credits' };
 		const label = raw.replace(/[_-]+/g, ' ').trim().slice(0, 60);
 		return { slot: 'bucket', key: (raw || 'limit').slice(0, 80), label: label || 'Limit' };
 	}
-	function limitWindowHours(entry, slot) {
+	function limitWindowHours(entry, fallback) {
 		const direct = num(entry?.window_hours) ?? num(entry?.windowHours);
 		if (direct > 0) return Math.min(direct, 24 * 31);
 		const seconds = num(entry?.window_seconds) ?? num(entry?.duration_seconds);
@@ -79,7 +83,7 @@
 		const text = String(entry?.window ?? entry?.duration ?? entry?.period ?? '').toLowerCase();
 		const m = text.match(/(\d+(?:\.\d+)?)\s*(h|hour|d|day)/);
 		if (m) return Math.min(parseFloat(m[1]) * (m[2].startsWith('d') ? 24 : 1), 24 * 31);
-		return slot === 'five_hour' ? 5 : 168;
+		return fallback;
 	}
 	/**
 	 * Parse a limits[] array (endpoint % scale=1, SSE fraction scale=100;
@@ -102,13 +106,13 @@
 			else if (num(entry.used) !== null && num(entry.limit) > 0) pct = (entry.used / entry.limit) * 100;
 			else if (num(entry.remaining) !== null && num(entry.limit) > 0) pct = 100 - (entry.remaining / entry.limit) * 100;
 			if (pct === null || !Number.isFinite(pct)) continue;
-			const { slot, key, label } = limitKind(entry);
+			const { slot, key, label, session } = limitKind(entry);
 			const resetMs = base.parseResetMs ? base.parseResetMs(entry.resets_at ?? entry.reset_at ?? entry.resetsAt ?? entry.reset) : null;
 			const normalized = {
 				key, label, pct: Math.round(clamp100(pct) * 10000) / 10000,
 				utilization: Math.round(clamp100(pct) * 10000) / 10000,
 				resets_at: resetMs ? new Date(resetMs).toISOString() : null,
-				window_hours: limitWindowHours(entry, slot),
+				window_hours: limitWindowHours(entry, slot === 'five_hour' || session ? 5 : 168),
 				provenance: 'official'
 			};
 			out.limits.push(normalized);
@@ -414,6 +418,33 @@
 
 	// ---------- 2. Pre-send forecast: will this message fit? ----------
 	/**
+	 * Cost against the open chat's own model cap, when that cap is
+	 * tighter than the main window of the same length. Its size is not
+	 * reported, so the main window's estimate is scaled by how much
+	 * further along the cap is: every token the cap counted, the main
+	 * window counted too. Null when the model or main estimate is unknown.
+	 */
+	function modelCapForecast(usage, model, mains) {
+		const family = base.modelFamily ? base.modelFamily(model) : 'default';
+		if (family === 'default') return null;
+		let best = null;
+		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
+			if (num(b?.pct) === null || !`${b.key} ${b.label}`.toLowerCase().includes(family)) continue;
+			const window = num(b.window_hours) > 0 && b.window_hours <= 6 ? 'session' : 'weekly';
+			const main = mains[window];
+			if (!main || !(b.pct > main.currentPct) || (best && b.pct <= best.currentPct)) continue;
+			const ratio = Math.min(10, b.pct / Math.max(1, main.currentPct));
+			const [pct, low, high] = [main.pct, main.low, main.high].map((v) => v * ratio);
+			best = {
+				window, label: String(b.label || family).slice(0, 40), pct, low, high,
+				basis: `scaled from the ${window} estimate`, currentPct: b.pct,
+				afterPct: b.pct + pct, afterHighPct: b.pct + high,
+				fits: b.pct + pct < 100, fitsHigh: b.pct + high < 100
+			};
+		}
+		return best;
+	}
+	/**
 	 * Weighted-token model (estimated): draft + attachments at input
 	 * weight, context re-read discounted when cache is warm, expected
 	 * reply at ~5x input weight scaled by effort, peak multiplier on
@@ -472,14 +503,16 @@
 		};
 		const session = usage?.five_hour ? pctFor('session', usage.five_hour) : null;
 		const weekly = usage?.seven_day ? pctFor('weekly', usage.seven_day) : null;
-		const windows = [session, weekly].filter(Boolean);
+		const bucket = modelCapForecast(usage, model, { session, weekly });
+		const windows = [session, weekly, bucket].filter(Boolean);
+		const nameOf = (w) => (w.label ? `${w.label} ${w.window}` : w.window);
 		const firstToRunOut = windows.length
-			? [...windows].sort((a, b) => (b.afterPct ?? b.pct) - (a.afterPct ?? a.pct))[0].window : null;
-		const fmt = (w) => w ? `${w.window} +${w.pct.toFixed(1)}% (${w.low.toFixed(1)}–${w.high.toFixed(1)}%)` : null;
+			? nameOf([...windows].sort((a, b) => (b.afterPct ?? b.pct) - (a.afterPct ?? a.pct))[0]) : null;
+		const fmt = (w) => w ? `${nameOf(w)} +${w.pct.toFixed(1)}% (${w.low.toFixed(1)}–${w.high.toFixed(1)}%)` : null;
 		return {
 			draftTokens: draft, attachmentTokens: attach, contextTokens: num(contextTokens) || 0,
 			cacheWarm: !!cacheWarm, effort: effortKey, expectedOutputTokens: output,
-			peak, weightedTokens, session, weekly, firstToRunOut,
+			peak, weightedTokens, session, weekly, bucket, firstToRunOut,
 			learned, accuracy, provenance: 'estimated',
 			label: windows.length
 				? `this message ≈ ${windows.map(fmt).join(' · ')}${firstToRunOut && windows.length > 1 ? ` · ${firstToRunOut} runs out first` : ''} (estimated)`
@@ -674,54 +707,6 @@
 		return { windows, provenance: 'local history' };
 	}
 
-	// ---------- 11. Weekly digest (local) ----------
-	function weekKey(nowMs = Date.now()) {
-		const d = new Date(nowMs);
-		const monday = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
-		const pad = (n) => String(n).padStart(2, '0');
-		return `${monday.getFullYear()}-${pad(monday.getMonth() + 1)}-${pad(monday.getDate())}`;
-	}
-	function shouldSendWeeklyDigest(lastSentWeekKey, nowMs = Date.now(), settings = {}) {
-		const s = base.normalizeSettings ? base.normalizeSettings(settings) : settings;
-		if (s.weeklyDigest !== true) return false; // opt-in only
-		return new Date(nowMs).getDay() === 1 && lastSentWeekKey !== weekKey(nowMs);
-	}
-	function weeklyDigest(history, usage = null, nowMs = Date.now()) {
-		const D = 86400000;
-		const pts = (base.normalizeHistory ? base.normalizeHistory(history) : [])
-			.filter((p) => p.t >= nowMs - 7 * D);
-		const byModel = attributionBreakdown(pts, 'model');
-		const byDay = attributionBreakdown(pts, 'day');
-		const heat = base.usageHeatmap ? base.usageHeatmap(pts) : null;
-		let busiest = null;
-		if (heat?.hasData) {
-			let best = 0;
-			heat.grid.forEach((row, day) => row.forEach((v, hour) => {
-				if (v > best) { best = v; busiest = { day, hour, points: v }; }
-			}));
-		}
-		const comparison = periodComparison(history, nowMs).windows[0];
-		const tips = base.advisorTips ? base.advisorTips({ usage }) : [];
-		const lines = [
-			'# Claude Counter weekly digest',
-			`Week of ${weekKey(nowMs)} (local history only)`,
-			'',
-			`- Weekly quota burned (recorded): ${byModel.total.toFixed(1)}pt`,
-			comparison.hasPrevious
-				? `- vs previous 7 days: ${comparison.changePct >= 0 ? '+' : ''}${comparison.changePct.toFixed(0)}%`
-				: '- vs previous 7 days: not enough history yet',
-			...byModel.rows.slice(0, 5).map((r) => `- ${r.key}: ${r.points.toFixed(1)}pt (${Math.round(r.share * 100)}%)`),
-			busiest ? `- Busiest: ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][busiest.day]} ${busiest.hour}:00` : '- Busiest: no recorded burn this week',
-			...tips.map((t) => `- Tip: ${t.text}`),
-			'',
-			'Generated locally by Claude Counter. Percentages are official; attribution is modelled from local history.'
-		];
-		return {
-			weekKey: weekKey(nowMs), totalPoints: byModel.total, byModel, byDay,
-			busiest, comparison, markdown: lines.join('\n') + '\n'
-		};
-	}
-
 	// ---------- 12. Streaming double-count guard ----------
 	/**
 	 * A measured-usage event is final only when it is not a streaming
@@ -756,47 +741,6 @@
 		return [...byId.values(), ...anonymous];
 	}
 
-	// ---------- 10. Snapshot export for MCP / statusline companions ----------
-	function snapshotExport({ usage = null, history = [], context = null, settings = {}, updatedAt = Date.now() } = {}) {
-		const binding = base.bindingUsage ? base.bindingUsage(usage) : null;
-		return {
-			exported_by: 'Claude Counter',
-			exported_at: new Date(updatedAt).toISOString(),
-			usage, binding,
-			history: base.normalizeHistory ? base.normalizeHistory(history) : history,
-			context: context ? {
-				planningTokens: context.planningTokens ?? null,
-				model: context.model ?? null,
-				contextLimit: context.contextLimit ?? null
-			} : null,
-			settings: base.normalizeSettings ? base.normalizeSettings(settings) : settings
-		};
-	}
-	function statuslineText(snapshot) {
-		const usage = snapshot?.usage || snapshot || null;
-		const parts = [];
-		// A window that reset after the export no longer has this %.
-		const show = (label, pct, resetsAt) => (Date.parse(resetsAt || '') <= Date.now()
-			? `${label} reset` : `${label} ${Math.round(clamp100(pct))}%`);
-		const fmt = (label, w) => {
-			const pct = num(w?.utilization);
-			return pct === null ? null : show(label, pct, w.resets_at);
-		};
-		const session = fmt('session', usage?.five_hour);
-		const weekly = fmt('weekly', usage?.seven_day);
-		if (session) parts.push(session);
-		if (weekly) parts.push(weekly);
-		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
-			if (!b || typeof b.pct !== 'number') continue;
-			parts.push(show(String(b.label || b.key || 'Limit').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 60), b.pct, b.resets_at));
-		}
-		if (num(usage?.credits?.pct) !== null) parts.push(`credits ${Math.round(clamp100(usage.credits.pct))}%`);
-		const exportedMs = Date.parse(snapshot?.exported_at || '');
-		const age = Number.isFinite(exportedMs) && Date.now() - exportedMs > 3600000
-			? ` (export ${Math.round((Date.now() - exportedMs) / 3600000)}h old)` : '';
-		return parts.length ? `Claude ${parts.join(' · ')}${age}` : 'Claude usage unknown';
-	}
-
 	Object.assign(base, {
 		PROVENANCE, provenanceTag, provenanceRows,
 		parseLimitsArray, headlineUsage, isNoFiveHourPlan,
@@ -807,9 +751,7 @@
 		preSendForecast, burnRateSplit,
 		profileLabel, upsertProfile, mergeProfiles, listProfiles, parseSpendBuckets, displayPct,
 		attributionBreakdown, periodComparison,
-		weekKey, shouldSendWeeklyDigest, weeklyDigest,
-		isFinalMeasuredUsage, measuredInputTokensFinal, dedupeMeasuredUsage,
-		snapshotExport, statuslineText
+		isFinalMeasuredUsage, measuredInputTokensFinal, dedupeMeasuredUsage
 	});
 	CC.shared = base;
 	if (typeof module !== 'undefined' && module.exports) module.exports = base;

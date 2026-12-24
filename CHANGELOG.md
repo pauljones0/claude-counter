@@ -34,6 +34,21 @@ versions follow [Semantic Versioning](https://semver.org/).
   are left out.
 
 ### Fixed (power-user gaps)
+- A model cap that runs out first now has its own bar, reset time and
+  accent colour on claude.ai, and counts in the "may not fit" warning.
+- The draft forecast follows the cache timer, clears when you send, and
+  uses real token counts once the tokenizer is loaded.
+- Reset countdowns on claude.ai keep moving between usage updates.
+- An estimate alone no longer switches the context bar to a 1M window;
+  the tooltip and bar now show the same percentage.
+- Session-length model caps are no longer shown and paced as weekly.
+- One message early in a window no longer reads "Burning too fast".
+- Model-cap alerts say "Opus", not "seven_day_opus".
+- In-page model caps and credits follow the "% used" setting.
+- The popup no longer advises sending before a cache expiry that has
+  passed, and in-page dollar figures say they are at API prices.
+- "Export numbers (JSON)" leaves out account and chat IDs, project and
+  organization names, and settings.
 - Companions no longer show an old percentage for a window that has
   reset since the export, or crash on malformed buckets.
 - "Export numbers (JSON)" moved to Share & backup, so it no longer

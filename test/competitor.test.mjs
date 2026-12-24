@@ -362,7 +362,6 @@ test('companion: a window that reset since the export never shows its old %', ()
 		}
 	};
 	assert.equal(lib.statuslineText(snapshot), 'Claude session reset · weekly 41% · Opus 60%');
-	assert.equal(s.statuslineText(snapshot), lib.statuslineText(snapshot));
 	assert.equal(lib.statuslineText(snapshot, { nowMs: now, resets: true }),
 		'Claude session reset · weekly 41% (1d 2h) · Opus 60% (1d 2h)');
 	const summary = lib.usageSummary(snapshot, now);
@@ -466,10 +465,10 @@ test('in-page: cache countdown ends in "cache expired" only when it costs', () =
 	const ui = makeUi();
 	const metrics = (cachedUntil, penaltyUsd) => ({ planningTokens: 90000, cachedUntil, cache: { penaltyUsd } });
 	ui.setConversationMetrics(metrics(Date.now() + 60000, 0.5));
-	assert.match(ui.cachedDisplay.textContent, /^cached for\u00a01:00 \(cold ≈\$0\.50 more\)$/);
+	assert.match(ui.cachedDisplay.textContent, /^cached for\u00a01:00 \(cold ≈\$0\.50 more at API prices\)$/);
 	ui.lastCachedUntilMs = Date.now() - 1;
 	ui.tick();
-	assert.equal(ui.cachedDisplay.textContent, 'cache expired (cold ≈$0.50 more)');
+	assert.equal(ui.cachedDisplay.textContent, 'cache expired (cold ≈$0.50 more at API prices)');
 	assert.match(ui.headerContainer.textContent, /cache expired/);
 	ui.setConversationMetrics(metrics(Date.now() - 1000, 0.01));
 	assert.equal(ui.cachedDisplay.textContent, '');
@@ -486,7 +485,7 @@ test('in-page: draft preview is quiet, small drafts silent, misfit warns', () =>
 	ui.setPreSend(draft(50));
 	assert.ok(hidden());
 	ui.setPreSend(draft(1240));
-	assert.equal(ui.preSendSpan.textContent, 'draft ~1,240 tokens · ~2.3% of session');
+	assert.equal(ui.preSendSpan.textContent, 'draft ~1,240 tokens · sending uses ~2.3% of session (est.)');
 	assert.equal(ui.preSendSpan.title, 'FULL');
 	assert.ok(!hidden() && !risk());
 	ui.setPreSend(draft(50, false));
@@ -506,6 +505,139 @@ test('in-page: a binding model cap is paced on its own numbers', () => {
 		seven_day: { utilization: 20, resets_at: resets, window_hours: 168 },
 		buckets: [{ key: 'seven_day_opus', label: 'Opus', pct: 88, resets_at: resets, window_hours: 168 }]
 	}, Date.now());
-	assert.match(ui.bucketSpan.textContent, /Opus 12% left · runs out first/);
+	assert.match(ui.bucketUsageSpan.textContent, /^Opus weekly 12% left · Resets /);
 	assert.match(ui.paceSpan.textContent, /Burning too fast/); // weekly alone is on track
+});
+
+const capped = (opus, extra = {}) => ({
+	five_hour: { utilization: 40, resets_at: iso(Date.now() + 2 * 3600000), window_hours: 5 },
+	seven_day: { utilization: 44, resets_at: iso(Date.now() + 84 * 3600000), window_hours: 168 },
+	buckets: [{ key: 'seven_day_opus', label: 'Opus', pct: opus, resets_at: iso(Date.now() + 84 * 3600000), window_hours: 168 }],
+	...extra
+});
+
+test('in-page: the binding model cap gets the bar and the accent, then gives both back', () => {
+	const ui = makeUi();
+	const accent = (fill) => fill.className?.includes('binding') ?? fill.classes.has('binding');
+	ui.setUsage(capped(88), Date.now());
+	assert.ok(!ui.bucketGroup.classList.contains('cc-hidden'));
+	assert.equal(ui.bucketBarFill.style.width, '12%');
+	assert.ok(accent(ui.bucketBarFill));
+	assert.ok(!accent(ui.sessionBarFill) && !accent(ui.weeklyBarFill));
+	assert.match(ui.bucketTooltip.textContent, /runs out first\nResets /);
+	assert.equal(ui.bucketSpan.textContent, ''); // not said twice
+	ui.applySettings({ usageDisplay: 'used' });
+	assert.match(ui.bucketUsageSpan.textContent, /^Opus weekly 88% used/);
+	assert.equal(ui.bucketBarFill.style.width, '88%');
+	ui.setUsage(capped(10), Date.now());
+	assert.ok(ui.bucketGroup.classList.contains('cc-hidden'));
+	assert.ok(accent(ui.weeklyBarFill));
+	// A second cap near its limit follows the display setting too.
+	ui.setUsage(capped(85, { seven_day: { utilization: 90 } }), Date.now());
+	assert.equal(ui.bucketSpan.textContent, 'Opus 85% used');
+});
+
+test('in-page: reset countdowns move with the clock, without a new reading', () => {
+	const ui = makeUi();
+	ui.setUsage(capped(10), Date.now());
+	const updatedAt = ui.usageUpdatedAtMs;
+	assert.match(ui.sessionTooltip.textContent, /Resets in (2h 00m|1h 59m)/);
+	// Same reading, an hour later, as far as the label can tell.
+	ui.lastUsage.five_hour.resets_at = iso(Date.now() + 3600000);
+	ui.tick();
+	assert.match(ui.sessionTooltip.textContent, /Resets in (1h 00m|59m)/);
+	assert.equal(ui.usageUpdatedAtMs, updatedAt);
+});
+
+test('forecast: the open chat\'s own model cap can be what does not fit', () => {
+	const observations = Array.from({ length: 6 }, (_, i) => ['session', 'weekly'].map((window) =>
+		({ t: now - i * 60000, window, weightedTokens: 20000, actualPct: 2 }))).flat();
+	const forecast = (model, opus) => s.preSendForecast({
+		draftTokens: 9000, contextTokens: 20000, model, usage: capped(opus), observations });
+	const f = forecast('claude-opus-5-6', 98);
+	assert.equal(f.weekly.fits, true);
+	assert.equal(f.bucket.fits, false);
+	assert.ok(f.bucket.pct > f.weekly.pct);
+	assert.equal(f.firstToRunOut, 'Opus weekly');
+	assert.equal(forecast('claude-sonnet-5-6', 98).bucket, null); // another model's cap
+	assert.equal(forecast(null, 98).bucket, null);
+	assert.equal(forecast('claude-opus-5-6', 20).bucket, null); // the week is tighter
+	const ui = makeUi();
+	ui.setPreSend(f);
+	assert.match(ui.preSendSpan.textContent, /may not fit your Opus weekly limit/);
+});
+
+test('limits[]: a session model cap stays a session cap', () => {
+	const { five_hour, buckets } = s.parseLimitsArray([
+		{ type: 'session', model: 'opus', utilization: 70 },
+		{ type: 'five_hour', utilization: 30 },
+		{ type: 'five_hour_sonnet', utilization: 50 },
+		{ type: 'haiku', window: '5 hours', utilization: 20 },
+		{ type: 'seven_day_opus', utilization: 60 }
+	]);
+	assert.equal(five_hour.utilization, 30);
+	assert.deepEqual(buckets.map((b) => [b.key, b.window_hours]), [
+		['five_hour_opus', 5], ['five_hour_sonnet', 5], ['five_hour_haiku', 5], ['seven_day_opus', 168]]);
+});
+
+test('pace: one early message is not a trend, real early burn is', () => {
+	const verdict = (pct, minutes) => s.paceVerdict(s.paceForWindow({
+		utilization: pct, resets_at: iso(now + 5 * 3600000 - minutes * 60000), window_hours: 5 }, now), now).key;
+	assert.equal(verdict(4, 5), 'on-track');
+	assert.equal(verdict(5, 8), 'on-track');
+	assert.equal(verdict(30, 5), 'burning');
+	assert.equal(verdict(45, 120), 'burning');
+});
+
+test('alerts name the model, not the payload key', async () => {
+	const bg = runBackground({ ccSettings: { alerts: true, resetAlerts: true }, ccSnapshot: snap(10, 20) });
+	await flush();
+	const at = (pct) => ({ ...snap(10, 20), usage: { ...snap(10, 20).usage,
+		buckets: [{ key: 'seven_day_opus', label: 'Opus', pct, resets_at: iso(now + 86400000) }] } });
+	bg.fireStorage({ ccSnapshot: { oldValue: at(70), newValue: at(85) } });
+	bg.fireStorage({ ccSnapshot: { oldValue: at(85), newValue: at(5) } });
+	await flush();
+	assert.equal(bg.created.length, 2);
+	for (const n of bg.created) {
+		assert.match(n.title, /Opus/);
+		assert.doesNotMatch(n.title + n.message, /seven_day/);
+	}
+	assert.doesNotMatch(bg.created[1].id, /-x$/);
+});
+
+test('snapshot export carries no identifiers or settings', () => {
+	const out = s.snapshotExport({
+		usage: { ...capped(88), plan: 'Max', org: { name: 'secret-org' }, orgId: 'secret-id' },
+		history: [{ t: now, session: 1, weekly: 2, model: 'opus', accountId: 'secret-a', conversationId: 'secret-c', project: 'secret-p' }],
+		context: { planningTokens: 5, conversationId: 'secret-c' }, settings: { planPrice: 200 }, updatedAt: now
+	});
+	const text = JSON.stringify(out);
+	assert.doesNotMatch(text, /secret|planPrice|settings/);
+	assert.equal(out.history[0].model, 'opus');
+	assert.equal(lib.usageSummary(JSON.parse(text), now).buckets[0].label, 'Opus');
+});
+
+test('context window: only proof makes it 1M, and the parts match the total', async () => {
+	const context = vm.createContext({ console, setTimeout, clearTimeout, Date, Math, JSON });
+	for (const f of ['shared/core.js', 'shared/usage.js', 'shared/i18n.js', 'shared/analytics.js',
+		'shared/advanced.js', 'content/constants.js', 'content/tokens.js']) {
+		vm.runInContext(read(`src/${f}`), context);
+	}
+	const { ClaudeCounter: CC } = context;
+	let loaded = true;
+	CC.tokenizer = { isLoaded: () => loaded, countTokens: (t) => t.length };
+	const count = (tokens, { model = 'claude-opus-5-6', usage } = {}) => CC.tokens.computeConversationMetrics({
+		model, current_leaf_message_uuid: 'm1',
+		chat_messages: [{ uuid: 'm1', sender: 'assistant', content: [{ type: 'text', text: 'x'.repeat(tokens) }], usage }]
+	});
+	const near = await count(150000);
+	assert.ok(near.planningTokens > 200000, 'the upper bound crosses 200k');
+	assert.equal(near.contextLimit, 200000);
+	const mid = await count(50000);
+	assert.equal(Math.round(mid.composition.pct), Math.round(mid.planningTokens / 2000));
+	assert.equal((await count(210000)).contextLimit, 1000000);
+	assert.equal((await count(1000, { usage: { input_tokens: 300000 } })).contextLimit, 1000000);
+	assert.equal((await count(1000, { model: 'claude-sonnet-4-5[1m]' })).contextLimit, 1000000);
+	loaded = false;
+	assert.equal((await count(210001)).contextLimit, 200000, 'a character estimate proves nothing');
 });

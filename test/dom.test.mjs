@@ -574,3 +574,15 @@ test('popup: details localize, refresh keeps focus, live region stays quiet', as
 	await new Promise((r) => setTimeout(r, 700));
 	assert.equal(refresh.getAttribute('aria-disabled'), 'false');
 });
+
+test('popup: no "send before cache expiry" once the stored cache time has passed', () => {
+	const tips = (ageMs, msLeft) => runPopup({
+		snapshot: null, settings: {}, history: [], context: {
+			composition: { pct: 10, parts: [] }, updatedAt: now - ageMs,
+			cache: { penaltyUsd: 0.5, expired: false, msLeft, label: 'cold return' }
+		}
+	}).byId.get('advisor').textContent;
+	assert.match(tips(60000, 240000), /Send before cache expiry/);
+	assert.equal(tips(600000, 240000), '');
+	assert.equal(tips(60000, null), ''); // no cache time known
+});
