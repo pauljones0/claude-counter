@@ -27,8 +27,8 @@
 			style.textContent = [
 				':host{position:fixed;right:12px;bottom:12px;z-index:2147483000}',
 				'.pill{font:12px/1.4 system-ui,sans-serif;background:rgba(20,20,19,.92);color:#faf9f5;',
-				'border:1px solid rgba(250,249,245,.25);border-radius:999px;padding:6px 12px;',
-				'box-shadow:0 4px 16px rgba(0,0,0,.35);cursor:pointer;white-space:nowrap}',
+				'border:1px solid rgba(250,249,245,.14);border-radius:999px;padding:7px 14px;font-variant-numeric:tabular-nums;',
+				'box-shadow:0 8px 28px rgba(0,0,0,.28);cursor:pointer;white-space:nowrap}',
 				'.pill:hover{border-color:rgba(250,249,245,.6)}'
 			].join('');
 			textEl = document.createElement('button');

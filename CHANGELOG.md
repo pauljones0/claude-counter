@@ -6,6 +6,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (design pass)
+- One warm clay accent everywhere (popup, in-page bars, welcome),
+  replacing blue/purple/green noise. Popup: tabular percent hierarchy,
+  hairline pill bars, quiet chevron disclosure rows, neutral checkboxes.
+  Welcome rewritten to three ideas with real whitespace. In-page bars
+  are thinner, outline-free, with a softer tooltip and floating pill.
+  Dark mode matched. No feature or default-view content changed.
+
 ### Changed (less-is-more GUI)
 - Popup default view is now only session/weekly bars, reset, pace and
   messages left. Everything else (forecasts, buckets, provenance,

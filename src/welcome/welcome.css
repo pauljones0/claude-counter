@@ -1,13 +1,43 @@
-:root { color-scheme: light dark; --fg:#1a1a18; --muted:#5f5f59; --link:#1f6fc4; --border:#d8d4ca; }
-@media (prefers-color-scheme: dark) { :root { --fg:#f2f0ea; --muted:#b3afa4; --link:#5aa6ff; --border:#45433d; } }
+/* Welcome — one idea per screenful, warm neutrals matching the popup. */
+:root {
+	color-scheme: light dark;
+	--bg: #faf9f5; --fg: #201f1c; --muted: #76736a;
+	--accent: #c15f3c; --line: #e7e3d8;
+}
+@media (prefers-color-scheme: dark) {
+	:root { --bg: #1e1d1a; --fg: #f3f0e8; --muted: #a9a499; --accent: #d97757; --line: #35332d; }
+}
 * { box-sizing: border-box; }
-body { margin:0; font:15px/1.55 system-ui, sans-serif; color:var(--fg); }
-main { max-width:640px; margin:0 auto; padding:32px 20px 48px; display:grid; gap:18px; }
-header { display:flex; align-items:center; gap:14px; }
-h1 { margin:0; font-size:26px; }
-h2 { font-size:17px; margin:0 0 6px; }
-section { border-top:1px solid var(--border); padding-top:14px; }
-ul { margin:0; padding-left:20px; display:grid; gap:6px; }
-p { margin:0; }
-a { color:var(--link); }
-:focus-visible { outline:2px solid var(--link); outline-offset:2px; }
+body {
+	margin: 0; background: var(--bg); color: var(--fg);
+	font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+	-webkit-font-smoothing: antialiased;
+}
+main { max-width: 560px; margin: 0 auto; padding: 72px 24px 64px; display: grid; gap: 40px; }
+header { display: grid; gap: 18px; }
+header img { width: 44px; height: 44px; border-radius: 11px; }
+h1 { margin: 0; font-size: 30px; font-weight: 650; letter-spacing: -.02em; line-height: 1.15; }
+.lede { margin: 0; font-size: 17px; color: var(--muted); max-width: 42ch; }
+.features { display: grid; }
+.feature {
+	display: grid; grid-template-columns: 28px 1fr; gap: 14px;
+	padding: 18px 0; border-top: 1px solid var(--line);
+}
+.feature:last-child { border-bottom: 1px solid var(--line); }
+.feature .n {
+	font-size: 12px; font-weight: 650; color: var(--accent);
+	font-variant-numeric: tabular-nums; padding-top: 3px;
+}
+.feature h2 { margin: 0 0 3px; font-size: 15px; font-weight: 620; }
+.feature p { margin: 0; color: var(--muted); font-size: 14px; }
+.privacy { margin: 0; color: var(--muted); font-size: 14px; max-width: 52ch; }
+.privacy strong { color: var(--fg); font-weight: 620; }
+.actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.actions a {
+	padding: 9px 18px; border-radius: 999px; font-size: 14px; font-weight: 580;
+	text-decoration: none; border: 1px solid var(--line); color: var(--fg);
+}
+.actions a.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.actions a:hover { border-color: var(--accent); color: var(--accent); }
+.actions a.primary:hover { color: #fff; opacity: .92; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }

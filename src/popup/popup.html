@@ -16,15 +16,17 @@
 	<!-- Default view: bars, reset, pace, messages left. Everything else
 	     lives behind Details / Settings below. -->
 	<section id="usage" aria-live="polite">
-		<div id="session-block">
-		<div class="row"><span data-i18n="session">Session (5h)</span><strong id="session-pct">—</strong></div>
+		<div id="session-block" class="metric">
+		<div class="metric-head"><span class="metric-label" data-i18n="session">Session · 5h</span><span class="metric-pct" id="session-pct">—</span></div>
 		<div class="bar" role="progressbar" id="session-bar" aria-label="Session usage" aria-valuemin="0" aria-valuemax="100"><div id="session-fill" class="fill"></div><div id="session-marker" class="marker" hidden></div></div>
-		<div class="row muted small"><span id="session-reset"></span><span id="session-pace"></span></div>
+		<div class="metric-meta"><span id="session-reset"></span><span id="session-pace"></span></div>
 		</div>
-		<div class="row"><span data-i18n="weekly">Weekly (7d)</span><strong id="weekly-pct">—</strong></div>
+		<div id="weekly-block" class="metric">
+		<div class="metric-head"><span class="metric-label" data-i18n="weekly">Weekly · 7d</span><span class="metric-pct" id="weekly-pct">—</span></div>
 		<div class="bar" role="progressbar" id="weekly-bar" aria-label="Weekly usage" aria-valuemin="0" aria-valuemax="100"><div id="weekly-fill" class="fill"></div><div id="weekly-marker" class="marker" hidden></div></div>
-		<div class="row muted small"><span id="weekly-reset"></span><span id="weekly-pace"></span></div>
-		<p id="messages-left" class="small" hidden></p>
+		<div class="metric-meta"><span id="weekly-reset"></span><span id="weekly-pace"></span></div>
+		</div>
+		<p id="messages-left" hidden></p>
 		<p id="drain" class="small warn-text" hidden></p>
 		<p id="freshness" class="muted small" hidden></p>
 		<p id="empty" class="muted" hidden>No usage yet. Open <a href="https://claude.ai" target="_blank" rel="noreferrer">claude.ai</a>.</p>

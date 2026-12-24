@@ -9,35 +9,41 @@
 <body>
 <main>
 	<header>
-		<img src="../../icons/icon96.png" alt="" width="48" height="48">
-		<h1>Claude Counter</h1>
+		<img src="../../icons/icon96.png" alt="" width="44" height="44">
+		<h1>Know how much<br>Claude you have left.</h1>
+		<p class="lede">Session and weekly usage, right in the composer — with pace, so a limit never surprises you mid-thought.</p>
 	</header>
-	<p>Stop guessing how much Claude you have left.</p>
 
-	<section>
-		<h2>What you get</h2>
-		<ul>
-			<li><strong>Usage bars</strong> in the claude.ai composer: session (5h) and weekly (7d), full precision, with reset countdowns.</li>
-			<li><strong>Pace forecast:</strong> “1d 5h over pace” means you are burning the weekly window faster than the clock; the marker on each bar is even pace.</li>
-			<li><strong>Token counter + cache timer</strong> next to the chat title.</li>
-			<li><strong>Toolbar badge + popup</strong> with the same numbers on any tab, plus settings and optional 80% / 95% alerts.</li>
-			<li><strong>Local history</strong> with a trend sparkline and CSV/JSON export. It never leaves your browser, and you can clear or disable it in the popup.</li>
-			<li><strong>Conversation export:</strong> the “Export MD” button by the token count downloads the current branch as Markdown, generated locally.</li>
-		</ul>
-	</section>
+	<div class="features">
+		<div class="feature">
+			<span class="n">01</span>
+			<div>
+				<h2>Two bars, full precision</h2>
+				<p>Session (5h) and weekly (7d) with reset countdowns. The tick on each bar is even pace: fill past it and you're burning faster than the clock.</p>
+			</div>
+		</div>
+		<div class="feature">
+			<span class="n">02</span>
+			<div>
+				<h2>Context, counted</h2>
+				<p>Token count and cache timer by the chat title, plus one-click Markdown export of the conversation. The toolbar badge keeps the same numbers on any tab.</p>
+			</div>
+		</div>
+		<div class="feature">
+			<span class="n">03</span>
+			<div>
+				<h2>History that stays yours</h2>
+				<p>Local trend, forecasts and optional 80% / 95% alerts. Export or clear it any time from the popup.</p>
+			</div>
+		</div>
+	</div>
 
-	<section>
-		<h2>Privacy</h2>
-		<p>Local only. No tracking, no analytics, no external servers. Requests go only to claude.ai itself. Settings, the last usage snapshot, and history live in your browser's local extension storage.</p>
-	</section>
+	<p class="privacy"><strong>Local only.</strong> No tracking, no analytics, no external servers — requests go only to claude.ai itself. On a plan with no reported limits, the bars stay hidden instead of showing fake zeros.</p>
 
-	<section>
-		<h2>Free plan?</h2>
-		<p>If your account reports no session/weekly limits, the bars stay hidden and the popup says so instead of showing fake zeros. The token counter and export still work.</p>
-	</section>
-
-	<p><a href="https://claude.ai" target="_blank" rel="noreferrer">Open claude.ai</a> ·
-	<a href="https://github.com/pauljones0/claude-counter" target="_blank" rel="noreferrer">Source on GitHub</a></p>
+	<div class="actions">
+		<a class="primary" href="https://claude.ai" target="_blank" rel="noreferrer">Open claude.ai</a>
+		<a href="https://github.com/pauljones0/claude-counter" target="_blank" rel="noreferrer">Source on GitHub</a>
+	</div>
 </main>
 <script src="../shared/usage.js"></script>
 <script src="welcome.js"></script>
