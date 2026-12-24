@@ -130,7 +130,7 @@ test('in-page UI: progressbars, tooltips and refresh are exposed to assistive te
 	assert.equal(ui.sessionBar.getAttribute('aria-label'), 'Session');
 	assert.equal(ui.sessionBar.getAttribute('aria-valuenow'), '27');
 	assert.equal(ui.sessionBar.getAttribute('aria-valuetext'), '27% left');
-	const tipIds = body.children.map((c) => c.id);
+	const tipIds = body.children.filter((c) => c.getAttribute('role') === 'tooltip').map((c) => c.id);
 	assert.equal(new Set(tipIds).size, 4);
 	assert.ok(tipIds.includes(ui.sessionGroup.getAttribute('aria-describedby')));
 	// The row used to swallow Enter/Space meant for the buttons in it.

@@ -6,5 +6,9 @@
   "extensionDescription": {
     "message": "Límites de uso de Claude en claude.ai: barras de sesión y semana, reinicios, mensajes restantes, tokens y temporizador de caché.",
     "description": "Store/manifest description, max 132 chars."
+  },
+  "commandOpen": {
+    "message": "Abrir Claude Counter",
+    "description": "Name of the keyboard shortcut that opens the popup."
   }
 }

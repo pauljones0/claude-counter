@@ -31,7 +31,7 @@
 		--fg: #f3f0e8;
 		--muted: #c9c4b6;
 		--faint: #b3ad9e;
-		/* Track must read as a track on near-black, not vanish into it. */
+		/* Reads as a track on near-black, and stays >=3:1 under the fills. */
 		--track: #5d594c;
 		--accent: #d97757;
 		--accent-soft: #e08a6d;
@@ -235,7 +235,15 @@ h2 {
 	display: flex; height: 10px; border-radius: 999px;
 	overflow: hidden; background: var(--track);
 }
+/* Gaps, not hue, separate the segments; the legend names each one. */
+.stack { gap: 2px; }
 .stack > div { min-width: 0; }
+.part-history { background: var(--accent-text); }
+.part-tools { background: var(--fg); }
+.part-files { background: var(--control); }
+.part-project { background: var(--muted); }
+#composition-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.swatch { display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 2px; }
 .heatmap { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; }
 .heatmap > div { aspect-ratio: 1; border-radius: 2px; background: var(--hairline); }
 
@@ -337,7 +345,7 @@ select { width: 100%; }
 @media (forced-colors: active) {
 	.fill { forced-color-adjust: none; background: Highlight; }
 	.bar { border: 1px solid CanvasText; }
-	.stack > div, .heatmap > div, #sparkline { forced-color-adjust: none; }
+	.stack > div, .swatch, .heatmap > div, #sparkline { forced-color-adjust: none; }
 	button, select, input { border: 1px solid ButtonText; }
 }
 @media (prefers-contrast: more) {

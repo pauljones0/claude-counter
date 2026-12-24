@@ -6,5 +6,9 @@
   "extensionDescription": {
     "message": "See your Claude usage limits on claude.ai: session and weekly bars, reset times, messages left, token count, and cache timer.",
     "description": "Store/manifest description, max 132 chars."
+  },
+  "commandOpen": {
+    "message": "Open Claude Counter",
+    "description": "Name of the keyboard shortcut that opens the popup."
   }
 }

@@ -15,8 +15,9 @@
  * and updates bar colors accordingly. All elements use claude.ai's own
  * Tailwind utility classes where possible for visual consistency.
  *
- * Tooltips appear on hover (desktop) or long-press (touch) to explain
- * what each metric means.
+ * Tooltips appear on hover, focus, or long-press (touch) to explain
+ * what each metric means. The pointer can move onto them, and Escape
+ * closes them wherever the focus is.
  */
 (() => {
 	'use strict';
@@ -65,7 +66,10 @@
 		tooltip.id = tooltip.id || `cc-tooltip-${++tooltipSeq}`;
 		element.setAttribute('aria-describedby', tooltip.id);
 
+		let onKey;
 		const show = () => {
+			clearTimeout(hideTimer);
+			document.addEventListener?.('keydown', onKey, true);
 			const rect = element.getBoundingClientRect();
 			tooltip.style.visibility = 'visible';
 			tooltip.style.opacity = '1';
@@ -87,6 +91,14 @@
 			tooltip.style.opacity = '0';
 			tooltip.style.visibility = 'hidden';
 			clearTimeout(hideTimer);
+			document.removeEventListener?.('keydown', onKey, true);
+		};
+		onKey = (e) => { if (e.key === 'Escape') hide(); };
+		// Time to cross the gap between the trigger and its tooltip.
+		const hideSoon = (e) => {
+			if (e.pointerType !== 'mouse') return;
+			clearTimeout(hideTimer);
+			hideTimer = setTimeout(hide, 200);
 		};
 
 		element.addEventListener('pointerdown', (e) => {
@@ -108,13 +120,13 @@
 			if (e.pointerType === 'mouse') show();
 		});
 
-		element.addEventListener('pointerleave', (e) => {
-			if (e.pointerType === 'mouse') hide();
-		});
+		element.addEventListener('pointerleave', hideSoon);
+		tooltip.addEventListener('pointerenter', () => clearTimeout(hideTimer));
+		tooltip.addEventListener('pointerleave', hideSoon);
 
 		element.addEventListener('focus', show);
 		element.addEventListener('blur', hide);
-		element.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
+		element.addEventListener('keydown', onKey);
 		if (!element.hasAttribute('tabindex') && element.tabIndex < 0) {
 			element.tabIndex = 0;
 		}
@@ -194,7 +206,7 @@
 			const locale = this._locale();
 			// Our language can differ from claude.ai's own page language.
 			for (const el of [this.headerContainer, this.usageLine, this.lengthTooltip,
-				this.cacheTooltip, this.sessionTooltip, this.weeklyTooltip]) {
+				this.cacheTooltip, this.sessionTooltip, this.weeklyTooltip, this.liveSpan]) {
 				el?.setAttribute('lang', locale);
 			}
 			this.exportButton.title = this._t('exportConversation');
@@ -202,8 +214,8 @@
 			this.usageLine.setAttribute('aria-label', this._t('usageAria'));
 			this.refreshButton.title = this._t('refreshUsage');
 			this.refreshButton.setAttribute('aria-label', this._t('refreshUsage'));
-			this.sessionBar.setAttribute('aria-label', this._t('inpageSession'));
-			this.weeklyBar.setAttribute('aria-label', this._t('inpageWeekly'));
+			for (const el of [this.sessionGroup, this.sessionBar]) el.setAttribute('aria-label', this._t('inpageSession'));
+			for (const el of [this.weeklyGroup, this.weeklyBar]) el.setAttribute('aria-label', this._t('inpageWeekly'));
 			this.cacheTooltip.textContent = this._t('cacheTip');
 			this.lengthTooltip.textContent = `${this._t('tokensTip')}\n${this._t('tokensTipCompaction')}`;
 		}
@@ -312,6 +324,7 @@
 			if (!CC.domWatch || this._domScope === document.body) return;
 			this._unobserveDom?.();
 			this._domScope = document.body;
+			if (!document.contains(this.liveSpan)) document.body.appendChild(this.liveSpan);
 			this._unobserveDom = CC.domWatch.observe(document.body,
 				{ childList: true, subtree: true },
 				() => this._checkAttached(),
@@ -415,10 +428,13 @@
 			this.sponsoredLine.className = 'cc-usageText cc-sponsored cc-hidden';
 
 			// Polite live region: refresh results and a limit getting
-			// low, never the per-tick countdown text.
+			// low, never the per-tick countdown text. Lives in the body, so
+			// it still speaks while the usage row is hidden or detached.
 			this.liveSpan = document.createElement('span');
 			this.liveSpan.className = 'cc-srOnly';
 			this.liveSpan.setAttribute('role', 'status');
+			this.liveSpan.setAttribute('data-cc', 'live');
+			document.body.appendChild(this.liveSpan);
 
 			// The refresh control for keyboard and assistive tech; a mouse
 			// click anywhere on the row is a shortcut for the same thing.
@@ -439,7 +455,6 @@
 			this.usageLine.appendChild(this.staleSpan);
 			this.usageLine.appendChild(this.sponsoredLine);
 			this.usageLine.appendChild(this.refreshButton);
-			this.usageLine.appendChild(this.liveSpan);
 
 			this.refreshProgressChrome();
 
@@ -450,13 +465,19 @@
 			if (!this.onUsageRefresh || this.refreshingUsage) return;
 			this.refreshingUsage = true;
 			busyEl.classList.add(busyClass);
-			if (this.liveSpan) this.liveSpan.textContent = this._t('refreshing');
+			const before = this.usageUpdatedAtMs;
+			this.liveSpan.textContent = this._t('refreshing');
+			let ok = true;
 			try {
-				await this.onUsageRefresh();
+				ok = (await this.onUsageRefresh()) !== false;
+			} catch {
+				ok = false;
 			} finally {
 				busyEl.classList.remove(busyClass);
 				this.refreshingUsage = false;
-				if (this.liveSpan) this.liveSpan.textContent = this._usageSummary();
+				this.liveSpan.textContent = [!ok && this.usageUpdatedAtMs === before && this.lastUsage
+					? this._t('oldNumbers', { age: CC.shared.formatAge(before, Date.now(), this._locale()) }) : '',
+				this._usageSummary()].filter(Boolean).join('. ');
 			}
 		}
 
@@ -466,6 +487,8 @@
 				const pct = this.lastUsage?.[key]?.utilization;
 				if (typeof pct === 'number') bits.push(`${this._t(name)} ${this._pctLeft(pct)}`);
 			}
+			const cap = CC.shared.bindingBucket(this.lastUsage);
+			if (cap) bits.push(`${cap.label} ${this._pctLeft(cap.pct)}`);
 			return bits.join(', ');
 		}
 
@@ -542,8 +565,6 @@
 				? [this._locale(), Math.floor(Date.now() / 60000), this.lastUsage.five_hour?.utilization,
 					this.lastUsage.seven_day?.utilization, this.lastUsage.five_hour?.resets_at,
 					this.lastUsage.seven_day?.resets_at, this.settings?.showPace,
-					this.settings?.peakMode, this.settings?.peakStartHour, this.settings?.peakEndHour,
-					this.settings?.workStartHour, this.settings?.workEndHour,
 					(this.lastUsage.buckets || []).map((b) => `${b?.key}:${b?.pct}:${b?.resets_at}`).join(',')].join('|')
 				: 'none';
 			if (paceKey === this._paceKey) return;
@@ -562,20 +583,14 @@
 				window_hours: bucket.window_hours || (bucket.window === 'session' ? 5 : 168)
 			}) : null;
 			const chosen = bucketPace || (binding ? (pace[binding.key] || pace.seven_day || pace.five_hour) : null);
-			// Plain verdict + shape; precise gap in the tooltip.
+			// Plain verdict + shape.
 			const verdict = chosen && CC.shared.paceVerdict ? CC.shared.paceVerdict(chosen) : null;
 			// Warnings only, like the popup: while people work, silence
 			// means it lasts until the reset.
 			const warn = verdict?.key === 'burning' || verdict?.key === 'limit';
 			const bits = warn ? [`${verdict.shape} ${this._paceLabel(verdict, chosen)}`] : [];
-			// Working-hours / peak heuristics live in popup Details;
-			// in-page they only ride along as the pace tooltip.
-			const peak = CC.shared.pacificPeakInfo
-				? CC.shared.pacificPeakInfo(Date.now(), this.settings || {}, this.lastUsage) : null;
+			// Working-hours / peak heuristics live in popup Details.
 			this.paceSpan.textContent = bits.join(' · ');
-			// These two explanations only exist in English so far.
-			this.paceSpan.title = this._locale() !== 'en' ? '' : [chosen ? CC.shared.paceText(chosen) : '', peak?.deferAdvice || '']
-				.filter(Boolean).join(' · ');
 			this.paceSpan.classList.toggle('cc-hidden', !bits.length);
 			const severity = chosen && CC.shared.severityFor ? CC.shared.severityFor(chosen.pct, chosen) : null;
 			for (const state of ['ok', 'watch', 'risk', 'limit']) {
@@ -588,7 +603,7 @@
 			if (verdict.key === 'limit') return this._t('limitReached');
 			const fmt = CC.shared.formatDurationMs;
 			return pace.etaToLimitMs
-				? this._t('paceBurningEta', { eta: fmt(Math.max(0, pace.etaToLimitMs - Date.now())) })
+				? this._t('paceBurningEta', { eta: fmt(Math.max(0, pace.etaToLimitMs - Date.now()), this._locale()) })
 				: this._t('paceBurning');
 		}
 
@@ -634,7 +649,11 @@
 				window: this._t(cost.window === 'session' ? 'windowSession' : 'windowWeekly')
 			}) : this._t('draftPreview', { n });
 			setText(this.preSendSpan, !show ? '' : warn ? warnText : preview);
-			setTitle(this.preSendSpan, !show || warn || locale !== 'en' ? '' : forecast.label); // English only so far
+			setTitle(this.preSendSpan, !show || warn || locale !== 'en' ? '' : forecast.label);
+			// Spoken when the warning appears, not on every keystroke.
+			const spoken = show && warn;
+			if (spoken && !this._warnedDraft) this.liveSpan.textContent = warnText;
+			this._warnedDraft = spoken;
 			this.preSendSpan.classList.toggle('cc-hidden', !show);
 			this.preSendSpan.classList.toggle('cc-pace--risk', !!warn);
 		}
@@ -776,7 +795,7 @@
 
 			// Cache timer
 			const now = Date.now();
-			this.cachePenaltyText = metrics.cache?.penaltyUsd >= 0.05 ? ` ${this._t('coldCost', { amount: '$' + metrics.cache.penaltyUsd.toFixed(2) })}` : '';
+			this.cachePenaltyText = metrics.cache?.penaltyUsd >= 0.05 ? ` ${this._t('coldCost', { amount: CC.shared.formatMoney(metrics.cache.penaltyUsd, 'USD', locale) })}` : '';
 			if (typeof cachedUntil === 'number' && cachedUntil > now) {
 				this.lastCachedUntilMs = cachedUntil;
 				const secondsLeft = Math.max(0, Math.ceil((cachedUntil - now) / 1000));
@@ -951,19 +970,20 @@
 			this._renderPace();
 			this._renderStale();
 			this._renderSponsored();
-			this._announceLimit(sessionPct, weeklyPct);
+			this._announceLimit(binding);
 			if (this.floating?.isVisible()) this.floating.update(this._floatingText());
 		}
 
-		/** Speak once when the tightest window drops under 10% / runs out. */
-		_announceLimit(sessionPct, weeklyPct) {
-			if (sessionPct === null && weeklyPct === null) return;
-			const pct = Math.max(sessionPct ?? 0, weeklyPct ?? 0);
+		/** Speak once when the tightest limit, model caps included,
+		 * drops under 10% / runs out. Silent when the bars are off. */
+		_announceLimit(binding) {
+			if (!binding) return;
+			const { key, pct, label } = binding;
 			const level = pct >= 100 ? 2 : 100 - pct < 10 ? 1 : 0;
 			const before = this._alertLevel;
 			this._alertLevel = level;
-			if (before === undefined || level <= before || !this.liveSpan) return;
-			const name = this._t(pct === sessionPct ? 'inpageSession' : 'inpageWeekly');
+			if (before === undefined || level <= before || this.settings?.showUsageBars === false) return;
+			const name = key === 'five_hour' ? this._t('inpageSession') : key === 'seven_day' ? this._t('inpageWeekly') : label;
 			this.liveSpan.textContent = `${name}: ${level === 2 ? this._t('limitReached') : this._pctLeft(pct)}`;
 		}
 

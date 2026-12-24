@@ -66,6 +66,7 @@ async function openPopup({ stored = {}, permissions, sendMessage } = {}) {
 		}
 	});
 	for (const f of SHARED) vm.runInContext(read(`src/shared/${f}.js`), context);
+	vm.runInContext(read('src/popup/details-text.js'), context);
 	vm.runInContext(read('src/popup/popup.js'), context);
 	await flush();
 	return { $: (id) => byId.get(id), setting: (k) => inputs.find((i) => i.dataset.setting === k), store };

@@ -30,7 +30,7 @@
 			<p id="verdict" hidden><span id="verdict-text"></span></p>
 		</div>
 		<p id="estimate-note" class="muted small" data-i18n="estimatePending" hidden>Messages left appears after a few more messages.</p>
-		<button id="reset-alert" type="button" aria-pressed="false" hidden>Notify me at reset</button>
+		<button id="reset-alert" type="button" hidden>Notify me at reset</button>
 		<p id="reset-alert-note" class="muted small" hidden></p>
 		<!-- One permission-denied note; popup.js moves it next to
 		     whichever alert control was just used. -->
@@ -65,20 +65,20 @@
 	<details id="details">
 		<summary><span class="summary-title" data-i18n="details">Details</span></summary>
 		<div class="details-body">
-		<p id="drain" lang="en" class="small warn-text" hidden></p>
+		<p id="drain" class="small warn-text" hidden></p>
 		<p id="pre-send" class="small" hidden></p>
-		<p id="burn-split" lang="en" class="small muted" hidden></p>
-		<p id="daily-budget" lang="en" class="small muted" hidden></p>
-		<p id="reply-cost" lang="en" class="small muted" hidden></p>
-		<p id="peak-info" lang="en" class="small muted" hidden></p>
+		<p id="burn-split" class="small muted" hidden></p>
+		<p id="daily-budget" class="small muted" hidden></p>
+		<p id="reply-cost" class="small muted" hidden></p>
+		<p id="peak-info" class="small muted" hidden></p>
 		<p id="working-pace" class="small muted" hidden></p>
 		<div id="buckets" class="small" hidden></div>
 		<p id="forecast" class="small" hidden></p>
-		<p id="waste" lang="en" class="small muted" hidden></p>
-		<p id="provenance" lang="en" class="small muted" hidden></p>
+		<p id="waste" class="small muted" hidden></p>
+		<p id="provenance" class="small muted" hidden></p>
 	<section id="events-section" hidden aria-labelledby="events-title">
 		<h2 id="events-title" data-i18n="events">Events</h2>
-		<div id="events" lang="en" class="small"></div>
+		<div id="events" class="small"></div>
 	</section>
 	<section id="history" aria-labelledby="history-title">
 		<div class="row"><h2 id="history-title" tabindex="-1" data-i18n="history">History</h2><span id="history-delta" class="muted small"></span></div>
@@ -103,7 +103,7 @@
 	<section id="attribution-section" hidden aria-labelledby="attribution-title">
 		<h2 id="attribution-title" data-i18n="breakdown">Breakdown</h2>
 		<div id="attribution" class="small"></div>
-		<p id="attribution-summary" lang="en" class="small"></p>
+		<p id="attribution-summary" class="small"></p>
 		<p id="period-compare" class="small muted"></p>
 		<div class="button-row">
 			<button id="export-digest" type="button" data-i18n="weeklySummaryMd">Weekly summary (.md)</button>
@@ -112,13 +112,15 @@
 	<section id="context" hidden aria-labelledby="context-title">
 		<h2 id="context-title" data-i18n="context">Context</h2>
 		<div id="composition" class="stack" role="img" data-i18n-aria="compositionAria" aria-label="Context composition"></div>
+		<p id="composition-legend" class="small muted" aria-hidden="true"></p>
 		<p id="context-detail" class="small muted"></p>
-		<p id="advisor" lang="en" class="small" hidden></p>
+		<p id="advisor" class="small" hidden></p>
 	</section>
 	<section id="heatmap-section" hidden aria-labelledby="heatmap-title">
 		<h2 id="heatmap-title" data-i18n="whenYouUse">When you use it</h2>
-		<div id="heatmap" class="heatmap" role="img" data-i18n-aria="heatmapAria" aria-label="Usage by weekday and hour" aria-describedby="heatmap-summary"></div>
-		<p id="heatmap-summary" class="muted small" data-i18n="heatmapHint">Darker = more used that hour.</p>
+		<div id="heatmap" class="heatmap" role="img" data-i18n-aria="heatmapAria" aria-label="Usage by weekday and hour" aria-describedby="heatmap-busiest"></div>
+		<p id="heatmap-summary" class="muted small" data-i18n="heatmapHint">Stronger colour = more used that hour.</p>
+		<p id="heatmap-busiest" class="small"></p>
 	</section>
 	<section id="share-section" aria-labelledby="share-title">
 		<h2 id="share-title" data-i18n="shareBackup">Share &amp; backup</h2>
@@ -177,7 +179,7 @@
 		<h2 class="settings-group" data-i18n="alertsGroup">Alerts</h2>
 		<label><input type="checkbox" data-setting="alerts"> <span id="alerts-label">Alerts at 80% / 95%</span></label>
 		<label class="block-label" id="thresholds-label"><span data-i18n="alertThresholds">Alert me at % used (comma separated)</span>
-			<input id="alert-thresholds" type="text" placeholder="80, 95">
+			<input id="alert-thresholds" type="text" inputmode="decimal" placeholder="80, 95">
 		</label>
 		<label><input type="checkbox" data-setting="resetAlerts"> <span><span data-i18n="notifyAfterReset">Notify after any limit resets</span><span class="setting-note" data-i18n="notifyAfterResetNote">Session, weekly, or a model cap, once the reset is seen.</span></span></label>
 		<label><input type="checkbox" data-setting="queueReminder"> <span><span data-i18n="remindAtReset">Remind me at the next reset to continue</span><span class="setting-note" data-i18n="remindAtResetNote">One reminder, for the limit holding you back, then this turns off. Keep a claude.ai tab open or it may come late. Never sends a message for you.</span></span></label>
@@ -270,6 +272,7 @@
 <script src="../shared/reliability.js"></script>
 <script src="../shared/storage.js"></script>
 <script src="../shared/events.js"></script>
+<script src="details-text.js"></script>
 <script src="popup.js"></script>
 </body>
 </html>

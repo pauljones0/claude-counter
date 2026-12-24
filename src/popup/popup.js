@@ -17,8 +17,12 @@
 	const demo = globalThis.__CC_DEMO__ || null;
 	let locale = shared.resolveLocale ? shared.resolveLocale(globalThis.navigator?.language, demo?.settings?.language) : 'en';
 	let appliedLocale = null;
+	let text = shared.detailsText(locale); // Details sentences, in the current locale
+	let heatmapHistory = null; // history the heatmap grid was built from
 	function applyLocale() {
 		if (locale === appliedLocale) return; // static strings already in place
+		text = shared.detailsText(locale);
+		heatmapHistory = null; // its day names are localized
 		appliedLocale = locale;
 		if (document.documentElement) document.documentElement.lang = locale;
 		for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = shared.t(el.dataset.i18n, locale);
@@ -27,6 +31,7 @@
 		for (const el of document.querySelectorAll('[data-i18n-placeholder]')) el.placeholder = shared.t(el.dataset.i18nPlaceholder, locale);
 	}
 	const tr = (key, vars) => (shared.tf ? shared.tf(key, locale, vars) : shared.t(key, locale));
+	const money = (n, currency) => shared.formatMoney(n, currency, locale);
 	const pctLeftText = (usedPct) => tr('pctLeft', { n: Math.round(Math.max(0, 100 - usedPct)) });
 	const windowName = (w) => tr(w === 'session' ? 'windowSession' : 'windowWeekly');
 
@@ -42,7 +47,6 @@
 	let observations = demo?.observations || [];
 	let fetchStatus = demo?.fetchStatus || null; // how the last usage fetch went
 	let armedReminder = null; // the reset the reminder is waiting for
-	let heatmapHistory = null; // history the heatmap grid was built from
 	let heatmapHasData = false;
 
 	/** All popup writes go through the background single-writer store.
@@ -118,10 +122,11 @@
 		if (hasTrend) {
 			$('spark-session').setAttribute('points', sparkPoints(trend.session));
 			$('spark-weekly').setAttribute('points', sparkPoints(trend.weekly));
+			$('sparkline').setAttribute('aria-label', `${tr('sparklineAria')}. ${text.trend(trend)}`);
 		}
 		const delta = trend.sessionDelta24h;
 		$('history-delta').textContent = delta === null ? ''
-			: tr('sessionDelta', { delta: `${delta >= 0 ? '+' : ''}${delta.toFixed(1)}` });
+			: tr('sessionDelta', { delta: text.signed(delta) });
 		$('export-csv').disabled = trend.points === 0;
 		$('export-json').disabled = trend.points === 0;
 		$('clear-history').disabled = trend.points === 0;
@@ -147,11 +152,12 @@
 			// Narrow ranges collapse to their midpoint (About carries
 			// the uncertainty); wide ranges stay a range.
 			const mid = Math.round((range.low + range.high) / 2);
+			const narrow = range.high - range.low <= 2;
 			$('messages-count').textContent = range.high === 0 ? '0'
-				: range.high - range.low <= 2 ? `${shared.t('about', locale)} ${mid}` : `${shared.t('about', locale)} ${range.low}–${range.high}`;
+				: `${shared.t('about', locale)} ${narrow ? mid : `${range.low}–${range.high}`}`;
+			const one = range.high > 0 && narrow && mid === 1;
 			$('messages-label').textContent = shared.t(
-				range.high === 1
-					? (heroWeekly ? 'messageLeftWeek' : 'messageLeftSession')
+				one ? (heroWeekly ? 'messageLeftWeek' : 'messageLeftSession')
 					: (heroWeekly ? 'messagesLeftWeek' : 'messagesLeftSession'),
 				locale);
 		}
@@ -223,11 +229,10 @@
 		if (usage?.credits) {
 			const c = usage.credits;
 			const burn = shared.creditsBurn ? shared.creditsBurn(history, c) : null;
-			const money = (n) => shared.formatMoney(n, c.currency);
 			bits.push(tr('creditsLine', { details: [
-				c.balance !== undefined ? tr('creditsBalance', { amount: money(c.balance) }) : '',
-				c.spent !== undefined ? tr('creditsSpent', { amount: `${money(c.spent)}${c.limit ? ` / ${money(c.limit)}` : ''}` }) : '',
-				burn?.perDay ? tr('creditsBurn', { amount: money(burn.perDay) }) : '',
+				c.balance !== undefined ? tr('creditsBalance', { amount: money(c.balance, c.currency) }) : '',
+				c.spent !== undefined ? tr('creditsSpent', { amount: `${money(c.spent, c.currency)}${c.limit ? ` / ${money(c.limit, c.currency)}` : ''}` }) : '',
+				burn?.perDay ? tr('creditsBurn', { amount: money(burn.perDay, c.currency) }) : '',
 				burn?.perDay && burn.daysLeft ? tr('creditsDaysLeft', { n: Math.floor(burn.daysLeft) }) : '',
 				burn?.breachProjected ? tr('creditsBreach') : ''
 			].filter(Boolean).join(' · ') }));
@@ -248,7 +253,7 @@
 				n: Math.round(wf.projectedFinishPct),
 				method: tr(wf.method === 'activity-shaped' ? 'methodActivity' : 'methodStraight')
 			}));
-			if (wf.requiredPerDay) fBits.push(tr('forecastPerDay', { n: wf.requiredPerDay.toFixed(1) }));
+			if (wf.requiredPerDay) fBits.push(tr('forecastPerDay', { n: text.n(wf.requiredPerDay) }));
 			if (wf.resumeAtMs) fBits.push(tr('forecastPause', { when: new Date(wf.resumeAtMs).toLocaleString(locale, { weekday: 'short', hour: 'numeric' }) }));
 		}
 		fEl.hidden = !fBits.length || !settings.showPace;
@@ -257,11 +262,11 @@
 		const fit = shared.planFit ? shared.planFit(history) : null;
 		const wEl = $('waste');
 		wEl.hidden = !waste || waste.unusedPct < 5;
-		if (!wEl.hidden) wEl.textContent = waste.label + (fit && fit.advice !== 'fits' ? ` · ${fit.label}` : '');
+		if (!wEl.hidden) wEl.textContent = text.waste(waste, fit);
 		const drain = shared.drainAnomaly ? shared.drainAnomaly(history) : null;
 		const dEl = $('drain');
 		dEl.hidden = !drain?.alert;
-		if (drain?.alert) dEl.textContent = drain.label;
+		if (drain?.alert) dEl.textContent = text.drain(drain);
 
 		// Context composition + advisor + API-equivalent
 		const ctxEl = $('context');
@@ -269,19 +274,28 @@
 			&& Date.now() - (context.updatedAt || 0) < 24 * 3600000;
 		ctxEl.hidden = !contextFresh;
 		if (contextFresh) {
-			const colors = { history: 'var(--accent)', tools: 'var(--accent-soft)', files: 'var(--muted)', project: 'var(--fg)' };
 			const partKeys = { history: 'partHistory', tools: 'partTools', files: 'partFiles', project: 'partProject' };
 			const partName = (key) => (partKeys[key] ? tr(partKeys[key]) : key);
 			const stack = $('composition');
-			// Segment titles are mouse-only; the image label says it all.
+			// The image label and the visible legend both name every part.
 			stack.setAttribute('aria-label', `${tr('compositionAria')}: ${context.composition.parts
 				.map((part) => `${partName(part.key)} ${Math.round(part.pctOfUsed)}%`).join(', ')}`);
 			stack.replaceChildren(...context.composition.parts.map((part) => {
 				const d = document.createElement('div');
 				d.style.width = `${part.pctOfWindow}%`;
-				d.style.background = colors[part.key] || 'var(--muted)';
+				d.className = `part-${partKeys[part.key] ? part.key : 'project'}`;
 				d.title = tr('partDetail', { name: partName(part.key), tokens: part.tokens.toLocaleString(locale), pct: Math.round(part.pctOfUsed) });
 				return d;
+			}));
+			$('composition-legend').replaceChildren(...context.composition.parts.map((part) => {
+				const item = document.createElement('span');
+				const swatch = document.createElement('span');
+				swatch.className = `swatch part-${partKeys[part.key] ? part.key : 'project'}`;
+				const name = document.createElement('span');
+				name.textContent = `${partName(part.key)} ${Math.round(part.pctOfUsed)}%`;
+				item.appendChild(swatch);
+				item.appendChild(name);
+				return item;
 			}));
 			const cost = shared.apiEquivalentCost ? shared.apiEquivalentCost({ inputTokens: context.planningTokens || 0, model: context.model }) : null;
 			$('context-detail').textContent = [
@@ -289,15 +303,15 @@
 				tr('contextOf', { pct: Math.round(context.composition.pct), limit: (context.contextLimit || 200000).toLocaleString(locale) }),
 				context.turnsToFull ? tr('turnsToFull', { low: context.turnsToFull.turnsP90, high: context.turnsToFull.turnsP50 }) : '',
 				context.compaction?.compacted ? tr('compactionDetected') : '',
-				context.cache?.penaltyUsd >= 0.05 ? context.cache.label : '',
-				cost ? cost.label : ''
+				context.cache?.penaltyUsd >= 0.05 ? text.coldReturn(context.cache) : '',
+				cost ? text.apiCost(cost) : ''
 			].filter(Boolean).join(' · ');
 			const msgs = shared.messagesLeftV2 ? shared.messagesLeftV2(history, usage, { model: context.model, contextTokens: context.planningTokens }) : null;
 			const tips = settings.showAdvisor && shared.advisorTips
 				? shared.advisorTips({ composition: context.composition, cache: context.cache, usage, messages: msgs }) : [];
 			const aEl = $('advisor');
 			aEl.hidden = !tips.length;
-			aEl.textContent = tips.map((t) => `${t.text} (~${t.savingPct}% saving)`).join(' ');
+			aEl.textContent = tips.map(text.tip).join(' ');
 		}
 
 		// Heatmap
@@ -310,11 +324,13 @@
 			const grid = $('heatmap');
 			// 2023-01-01 was a Sunday, matching the grid's day 0.
 			const dayNames = Array.from({ length: 7 }, (_, i) => new Date(2023, 0, 1 + i).toLocaleDateString(locale, { weekday: 'short' }));
+			const hours = Array.from({ length: 24 }, (_, hour) => text.clock(hour));
+			$('heatmap-busiest').textContent = text.busiest(hm.grid);
 			grid.replaceChildren(...hm.grid.flatMap((row, day) => row.map((v, hour) => {
 				const d = document.createElement('div');
 				d.style.opacity = v ? String(0.15 + 0.85 * (v / hm.max)) : '1';
 				if (v) d.style.background = 'var(--accent)';
-				d.title = `${dayNames[day]} ${hour}:00 — ${v.toFixed(1)}pt`;
+				d.title = `${dayNames[day]} ${hours[hour]} — ${text.points(v)}`;
 				return d;
 			})));
 		}
@@ -325,38 +341,38 @@
 		preEl.hidden = !pre;
 		if (pre) {
 			const acc = shared.forecastAccuracy ? shared.forecastAccuracy(orgObservations()) : null;
-			preEl.textContent = tr('draftLine', { label: `${pre.label}${acc?.samples ? ` · ${acc.label}` : ''}` });
+			preEl.textContent = tr('draftLine', { label: `${text.draft(pre)}${acc?.samples ? ` · ${text.accuracy(acc)}` : ''}` });
 		}
 		const split = shared.burnRateSplit ? shared.burnRateSplit(history, { model: context?.model }) : null;
 		const splitEl = $('burn-split');
 		splitEl.hidden = !split;
-		if (split) splitEl.textContent = split.label + (split.routineAdvisor ? ` · ${split.routineAdvisor}` : '');
+		if (split) splitEl.textContent = text.burnSplit(split);
 		const budget = shared.dailyBudget ? shared.dailyBudget(usage) : null;
 		const budgetEl = $('daily-budget');
 		budgetEl.hidden = !budget;
-		if (budget) budgetEl.textContent = budget.label;
+		if (budget) budgetEl.textContent = text.budget(budget);
 		const replyCost = shared.replyCostStats ? shared.replyCostStats(orgObservations(), usage, context?.conversationId || null) : null;
 		const replyEl = $('reply-cost');
 		replyEl.hidden = !replyCost;
-		if (replyCost) replyEl.textContent = replyCost.label + (replyCost.expensiveChat ? ` · ${replyCost.expensiveChat.label}` : '');
+		if (replyCost) replyEl.textContent = text.replyCost(replyCost);
 		const peak = shared.pacificPeakInfo ? shared.pacificPeakInfo(Date.now(), settings, usage) : null;
 		const peakEl = $('peak-info');
 		peakEl.hidden = !peak;
-		if (peak) peakEl.textContent = peak.deferAdvice ? `${peak.label} · ${peak.deferAdvice}` : peak.label;
+		if (peak) peakEl.textContent = text.peak(peak);
 		const work = usage?.seven_day && shared.workingPace
 			? shared.workingPace(usage.seven_day, Date.now(), settings) : null;
 		const workEl = $('working-pace');
 		workEl.hidden = !work;
-		if (work) workEl.textContent = tr('workingPaceLine', { label: work.label });
+		if (work) workEl.textContent = tr('workingPaceLine', { label: text.workingPace(work) });
 		const provEl = $('provenance');
 		const provRows = shared.provenanceRows ? shared.provenanceRows(usage, context) : [];
 		provEl.hidden = !provRows.length;
-		if (provRows.length) provEl.textContent = provRows.map((r) => `${r.label}: ${r.provenance}`).join(' · ');
+		if (provRows.length) provEl.textContent = text.provenance(provRows);
 		// Enterprise / API spend when a payload carried it
 		if (usage?.enterprise || usage?.apiSpend) {
 			const bits2 = [];
-			if (usage.enterprise) bits2.push(tr('enterpriseLine', { amount: `${shared.formatMoney(usage.enterprise.spent, usage.enterprise.currency)}${usage.enterprise.limit ? ` / ${shared.formatMoney(usage.enterprise.limit, usage.enterprise.currency)}` : ''}` }));
-			if (usage.apiSpend) bits2.push(`${tr('apiSpendLine', { amount: shared.formatMoney(usage.apiSpend.spent, usage.apiSpend.currency) })}${usage.apiSpend.keys?.length ? ` · ${tr('topKeys', { names: usage.apiSpend.keys.slice(0, 3).map((k) => k.name).join(', ') })}` : ''}`);
+			if (usage.enterprise) bits2.push(tr('enterpriseLine', { amount: `${money(usage.enterprise.spent, usage.enterprise.currency)}${usage.enterprise.limit ? ` / ${money(usage.enterprise.limit, usage.enterprise.currency)}` : ''}` }));
+			if (usage.apiSpend) bits2.push(`${tr('apiSpendLine', { amount: money(usage.apiSpend.spent, usage.apiSpend.currency) })}${usage.apiSpend.keys?.length ? ` · ${tr('topKeys', { names: usage.apiSpend.keys.slice(0, 3).map((k) => k.name).join(', ') })}` : ''}`);
 			const extra = document.createElement('div');
 			extra.className = 'row';
 			extra.textContent = bits2.join(' · ');
@@ -388,16 +404,16 @@
 			$('attribution').replaceChildren(...attr.rows.slice(0, 6).map((r) => {
 				const d = document.createElement('div');
 				d.className = 'row';
-				d.textContent = `${r.key}: ${r.points.toFixed(1)}pt (${Math.round(r.share * 100)}%)`;
+				d.textContent = text.attributionRow(r);
 				return d;
 			}));
-			const summary = shared.attributionSummary ? shared.attributionSummary(attr.rows.map((r) => ({ label: r.key, points: r.points }))) : null;
-		$('attribution-summary').textContent = summary ? summary.text : '';
-		const cmp = shared.periodComparison ? shared.periodComparison(history) : null;
+			const summary = shared.attributionSummary(attr.rows.map((r) => ({
+				label: r.key === 'unknown model' ? tr('unknownModel') : r.key, points: r.points
+			})), 5, locale);
+			$('attribution-summary').textContent = summary.text;
+			const cmp = shared.periodComparison ? shared.periodComparison(history) : null;
 			$('period-compare').textContent = cmp ? cmp.windows
-				.filter((w) => w.current > 0 || w.hasPrevious)
-				.map((w) => `${w.days}d: ${w.current.toFixed(1)}pt${w.hasPrevious ? ` ${tr('periodChange', { pct: `${w.changePct >= 0 ? '+' : ''}${w.changePct.toFixed(0)}` })}` : ''}`)
-				.join(' · ') : '';
+				.filter((w) => w.current > 0 || w.hasPrevious).map(text.period).join(' · ') : '';
 		}
 
 	}
@@ -451,7 +467,7 @@
 		if (fetchStatus?.state === 'signed-out') return tr('signedOut');
 		if (fetchStatus?.state !== 'error') return '';
 		const waitMs = (fetchStatus.retryAtMs || 0) - Date.now();
-		return waitMs > 0 ? tr('fetchFailedRetry', { duration: shared.formatDurationMs(waitMs) }) : tr('fetchFailed');
+		return waitMs > 0 ? tr('fetchFailedRetry', { duration: shared.formatDurationMs(waitMs, locale) }) : tr('fetchFailed');
 	}
 
 	// Freshness is a tiny muted line under the bars, always shown
@@ -588,7 +604,7 @@
 		}
 		renderClear();
 		renderReset();
-		const evts = demo?.events || (shared.detectEvents && snapshot?.previousUsage ? shared.detectEvents(snapshot.previousUsage, usage, Date.now(), { currAt: snapshot.updatedAt || null, prevAt: snapshot.previousUsageAt || null }) : []);
+		const evts = demo?.events || (shared.detectEvents && snapshot?.previousUsage ? shared.detectEvents(snapshot.previousUsage, usage, Date.now(), { locale, currAt: snapshot.updatedAt || null, prevAt: snapshot.previousUsageAt || null }) : []);
 		$('events-section').hidden = !evts.length;
 		if (evts.length) $('events').replaceChildren(...evts.map((e) => { const d = document.createElement('p'); d.textContent = e.text; if (e.severity === 'warn') d.className = 'warn-text'; return d; }));
 		// A window with no reading gets no row: dashes beside an empty
@@ -868,12 +884,17 @@
 	$('plan-price').addEventListener('change', savePrice);
 	$('plan-currency').addEventListener('change', savePrice);
 	$('alert-thresholds').addEventListener('change', async () => {
-		const th = $('alert-thresholds').value.split(',').map((x) => parseFloat(x)).filter((n) => n > 0 && n <= 100);
-		// Nothing usable typed: keep the thresholds already in force.
-		if (th.length) {
-			settings = shared.normalizeSettings({ ...settings, alertThresholds: th });
+		const typed = $('alert-thresholds').value.split(',').map((x) => x.trim().replace(/%$/, '')).filter(Boolean).map(Number);
+		// Anything unusable: keep the thresholds in force, and say so.
+		const ok = typed.length > 0 && typed.every((n) => n > 0 && n <= 100);
+		if (ok) {
+			settings = shared.normalizeSettings({ ...settings, alertThresholds: typed });
 			await saveSettings();
+		} else {
+			$('thresholds-label').after?.($('hours-status'));
+			announce(tr('thresholdsInvalid'));
 		}
+		setStatus('hours-status', ok ? '' : tr('thresholdsInvalid'));
 		$('alert-thresholds').value = settings.alertThresholds.join(', ');
 		render();
 	});
@@ -891,7 +912,10 @@
 		const save = async () => {
 			const values = ids.map((id) => parseFloat($(id).value));
 			const ok = values.every(Number.isFinite) && valid(...values);
-			for (const id of ids) { if (ok) unsaved.delete(id); else unsaved.add(id); }
+			for (const id of ids) {
+				if (ok) unsaved.delete(id); else unsaved.add(id);
+				$(id).setAttribute('aria-invalid', String(!ok));
+			}
 			if (!ok) $(ids[ids.length - 1]).closest?.('.block-label')?.after($('hours-status'));
 			setStatus('hours-status', ok ? '' : tr(errorKey));
 			if (!ok) { announce(tr(errorKey)); return; }
@@ -917,8 +941,8 @@
 		(start, end) => ({ workStartHour: start, workEndHour: end }));
 	$('export-digest').addEventListener('click', () => {
 		if (!shared.weeklyDigest) return;
-		const digest = shared.weeklyDigest(history, snapshot?.usage || null);
-		download(`claude-counter-digest-${digest.weekKey}.md`, digest.markdown, 'text/markdown');
+		const digest = shared.weeklyDigest(history);
+		download(`claude-counter-digest-${digest.weekKey}.md`, text.digestMarkdown(digest, snapshot?.usage || null), 'text/markdown');
 	});
 	$('export-snapshot').addEventListener('click', () => {
 		if (!shared.snapshotExport) return;
@@ -951,7 +975,7 @@
 		}
 	}
 	$('copy-summary').addEventListener('click', () => {
-		if (shared.summaryText) copyText(shared.summaryText({ snapshot, settings }), tr('summaryCopied'));
+		copyText(shared.summaryText({ snapshot, settings }, Date.now(), locale), tr('summaryCopied'));
 	});
 	$('copy-diagnostics').addEventListener('click', () => {
 		if (!shared.diagnosticsText) return;
