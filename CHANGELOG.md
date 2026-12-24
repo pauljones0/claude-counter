@@ -57,6 +57,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   cap's own pace instead of the weekly window's.
 
 ### Distribution
+- Packages now include THIRD_PARTY_NOTICES.md, which names the exact
+  version, download and checksum of the bundled tokenizer.
+- CI runs Mozilla's add-on linter on the Firefox package. A release stops
+  if changelog entries are still under Unreleased, and `bump-version.sh`
+  refuses to reuse a version that would leave them there.
+- `build.sh` checks that the Chrome package has both Portuguese locales.
+- Store listings: draft descriptions in five more languages, proposed
+  Chrome data-use answers, Firefox categories and screenshot captions.
 - Store summary now leads with usage limits, in all six languages.
 - Chrome and Edge packages carry the Portuguese summary as pt_BR and
   pt_PT, the names Chrome supports, and declare Chrome 105 as the

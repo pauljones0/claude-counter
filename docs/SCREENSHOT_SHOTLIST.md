@@ -32,7 +32,7 @@ state cannot be reached honestly, skip the shot.
 4. Start a scratch chat with harmless text, such as "Explain how tides
    work". Do not put it in a project.
 5. Leave the extension settings at their defaults unless a shot says
-   otherwise. Do not touch the sponsored slot; it stays disabled.
+   otherwise.
 
 **Capture method.** Size the whole browser window to 1280x800 and use the
 operating system's window capture. The popup closes when it loses focus,
@@ -86,8 +86,8 @@ Save as 1280x800 PNG, no transparency, in `store/chrome/assets/`.
 - **State:** Settings open, Details closed, scrolled so the Settings
   heading is near the top. Alerts off (the default).
 - **Must show:** the Settings heading with its Show and Alerts groups.
-  Theme, language, and badge controls are one level down in Advanced; leave
-  that closed.
+  Theme and language are in Show. Badge controls are one level down in
+  Advanced; leave that closed.
 - **Reject if:** Settings is closed, or the view could pass for shot 2.
 - **Caption:** Choose what to show. Settings stay in your browser.
 
@@ -95,7 +95,7 @@ Save as 1280x800 PNG, no transparency, in `store/chrome/assets/`.
 
 - **File:** `screenshot-5-1280x800.png`
 - **State:** straight after shot 2: claude.ai set to dark, popup theme set
-  to Dark (Settings → Advanced → Theme; it does not follow claude.ai).
+  to Dark (Settings → Show → Theme; it does not follow claude.ai).
   Popup open over the chat without covering the bars.
 - **Must show:** the in-page bars and the popup in one frame, both dark.
 - **Reject if:** the two disagree on a percentage or reset time.

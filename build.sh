@@ -74,6 +74,7 @@ COMMON_FILES=(
   src/styles.css
   src/vendor/o200k_base.js
   LICENSE
+  THIRD_PARTY_NOTICES.md
 )
 
 # Write a reproducible archive straight from the working tree. Everything
@@ -170,6 +171,10 @@ for war in manifest.get("web_accessible_resources", []):
 # Beyond manifest refs: locales, welcome page, popup subresources.
 for loc in sorted(os.listdir("_locales")):
     refs.append(f"_locales/{loc}/messages.json")
+# Chrome has no plain "pt" locale; its package needs both regional copies.
+if "browser_specific_settings" not in manifest:
+    refs += [f"_locales/{loc}/messages.json" for loc in ("pt_BR", "pt_PT")]
+refs += ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 refs += ["src/welcome/welcome.html", "src/welcome/welcome.js", "src/welcome/welcome.css"]
 import re
 popup = popup_html
@@ -177,8 +182,8 @@ for src in re.findall(r'<script src="([^"]+)"', popup):
     refs.append("src/popup/" + src if not src.startswith("../") else "src/" + src[3:])
 missing = [r for r in refs if r not in names]
 if missing:
-    sys.exit(f"{archive}: manifest references missing from package: {missing}")
-print(f"  verified {archive}: {len(names)} files, all {len(refs)} manifest refs present")
+    sys.exit(f"{archive}: required files missing from package: {missing}")
+print(f"  verified {archive}: {len(names)} files, all {len(refs)} required refs present")
 PY
 }
 

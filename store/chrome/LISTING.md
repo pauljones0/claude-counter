@@ -16,6 +16,10 @@ Not typed into the dashboard: it comes from `extensionDescription` in
 - Category: Productivity / Tools
 - Language: English. The package also localizes the name and summary in
   German, French, Spanish, Portuguese (pt_BR, pt_PT), and Japanese.
+- Localized descriptions: pick each language in the dashboard and paste
+  `store/locales/description.<de|fr|es|pt|ja>.txt` (`pt` for both
+  Portuguese entries). They are drafts: have a fluent speaker read each
+  one before it goes live.
 - Homepage: https://github.com/pauljones0/claude-counter
 - Support: https://github.com/pauljones0/claude-counter/issues
 - Privacy policy: https://github.com/pauljones0/claude-counter/blob/main/PRIVACY.md
@@ -74,10 +78,27 @@ claude.ai and the toolbar popup.
 
 - Nothing is sent to the developer or any third party. No sale, no ads, no
   analytics.
-- Handled on the device: chat and draft text (in memory only), usage
-  numbers, account and chat IDs, and project names. Do not describe this
-  as "accesses no user data". Read the form's current definitions before
-  answering, and match `PRIVACY.md`.
+- Chrome's user data FAQ requires disclosure "even when data is processed
+  or stored locally", so do not leave every box empty or say the extension
+  "accesses no user data".
+
+Proposed answers. The form's wording can change, so read its current
+definitions first, and match `PRIVACY.md`:
+
+| Data type | Answer | Why |
+|---|---|---|
+| Website content | Yes | Open chat and draft text, in memory only; project names |
+| Personal communications | Yes | The open chat is a message thread |
+| Personally identifiable information | Yes | Claude account ID codes are saved on the device |
+| Financial and payment information | Yes | Plan name, credits, and API spending, when the account reports them |
+| User activity | Yes | Usage history, up to 90 days, on the device |
+| Authentication information | No | Uses the existing login; reads only `lastActiveOrg`, not the session cookie |
+| Health, location, web history | No | Never read |
+
+Certifications: data is not sold or passed to third parties, not used for
+anything beyond the single purpose, and not used for credit or lending.
+All three are true of the current code.
+
 - No ads or sponsored content are shown in the extension.
 
 ## Reviewer notes
@@ -92,4 +113,6 @@ account that reports no limits shows a "no limits" message by design.
       token count, floating fallback
 - [ ] All seven images replaced and the shot list's final checks passed
 - [ ] Privacy answers match `PRIVACY.md`; its public URL loads
+- [ ] Owner has added Chrome's Limited Use statement to `PRIVACY.md` (the
+      user data FAQ asks for it on the homepage or one click away)
 - [ ] Test message to the support email arrives

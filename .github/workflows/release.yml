@@ -3,7 +3,7 @@ name: Release
 # Tag-triggered release: pushing a version tag (e.g. v0.6.0) runs the
 # full test/lint gate, verifies the tag matches every manifest, builds
 # the Chrome .zip and Firefox .xpi, and publishes a GitHub Release with
-# both packages plus SHA256SUMS.txt.
+# both packages plus SHA256SUMS.txt. Edge uses the Chrome .zip.
 #
 # This does NOT publish to the Chrome Web Store or Firefox AMO, and needs
 # no secrets beyond the built-in GITHUB_TOKEN. Store submission stays a
@@ -28,7 +28,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Separate read-only job: the linter's dependencies never run next to
+  # the files being released.
+  firefox-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: bash build.sh firefox
+      - name: addons-linter (the validator AMO runs on upload)
+        run: npx --yes --ignore-scripts addons-linter@10.18.0 dist/*-firefox.xpi
+
   release:
+    needs: firefox-lint
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -66,9 +85,14 @@ jobs:
           if bad:
               sys.exit(f"tag v{version} disagrees with: {bad} "
                        "(run scripts/bump-version.sh and re-tag)")
-          if not re.search(rf"^## \[{re.escape(version)}\]",
-                           open("CHANGELOG.md").read(), re.M):
+          changelog = open("CHANGELOG.md").read()
+          if not re.search(rf"^## \[{re.escape(version)}\]", changelog, re.M):
               sys.exit(f"CHANGELOG.md has no ## [{version}] section")
+          pending = re.search(r"^## \[Unreleased\][^\n]*\n(.*?)(?=^## \[|\Z)",
+                              changelog, re.M | re.S)
+          if pending and pending.group(1).strip():
+              sys.exit("CHANGELOG.md still has [Unreleased] entries, which would "
+                       "ship without release notes (run scripts/bump-version.sh)")
           print(f"tag, manifests, package.json, CHANGELOG all at {version}")
           PY
 
@@ -118,8 +142,10 @@ jobs:
           body = m.group(1).strip() if m else ""
           print(body or f"Claude Counter v{version}.")
           print()
-          print("Packages: Chrome `.zip` (Chrome Web Store / load unpacked) "
-                "and Firefox `.xpi` (AMO / temporary add-on). "
+          print("Packages: Chrome and Edge share the `.zip` (unzip, then "
+                "load unpacked). The Firefox `.xpi` is not signed by Mozilla: "
+                "load it as a temporary add-on, or install from "
+                "[Firefox Add-ons](https://addons.mozilla.org/firefox/addon/claude-counter/). "
                 "Verify downloads against `SHA256SUMS.txt`.")
           PY
           cat release-notes.md

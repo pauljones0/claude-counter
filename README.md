@@ -59,7 +59,8 @@ pick the file. It is removed when Firefox restarts.
   Clear it in Details, or turn it off in Settings → Advanced.
 - Notifications are an optional permission, requested only if you turn
   on an alert toggle.
-- The code is open source and unminified. See [PRIVACY.md](./PRIVACY.md).
+- The code is open source and, apart from the bundled tokenizer library,
+  unminified. See [PRIVACY.md](./PRIVACY.md).
 
 ## How the estimate works, and its limits
 
@@ -105,9 +106,8 @@ pick the file. It is removed when Firefox restarts.
 - **Details:** usage history trend (local only, capped at 90 days),
   forecasts, breakdowns, and copy/export tools, including redacted
   diagnostics for bug reports and a one-file settings/history backup.
-- **Settings:** eight common controls up front (what to show, and
-  alerts), with Forecast and Advanced collapsed below. Popup theme
-  (auto/light/dark) and language are in Advanced.
+- **Settings:** the common controls up front (what to show, popup theme,
+  language, and alerts), with Forecast and Advanced collapsed below.
 - **Languages:** English, German, French, Spanish, Portuguese, and
   Japanese. Some longer estimate sentences in Details are still English
   only.
@@ -160,8 +160,8 @@ State ownership, trust boundary, and failure contract:
 ```bash
 npm test          # node --test
 npm run lint      # eslint
-./build.sh        # package for both stores into dist/
-./build.sh chrome # or: ./build.sh firefox
+./build.sh        # both packages into dist/: Chrome/Edge .zip, Firefox .xpi
+./build.sh chrome # or: ./build.sh edge (same .zip), ./build.sh firefox
 ```
 
 ## Permissions

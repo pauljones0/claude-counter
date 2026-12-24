@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 
 const root = new URL('../', import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, root), 'utf8');
@@ -53,6 +54,43 @@ test('store descriptions: same facts, disclosures present, no unsupported markup
 	const extra = bullets(firefox).filter((l) => !bullets(chrome).includes(l));
 	assert.deepEqual(extra, ['- A background page updates the toolbar badge and optional alerts']);
 	assert.equal(bullets(firefox).length, bullets(chrome).length + 1);
+});
+
+test('localized descriptions: every packaged language, same structure as English', () => {
+	const shape = (text) => text.trim().split('\n').map((l) => (l === '' ? '' : l.startsWith('- ') ? '-' : 'text'));
+	const english = read('store/chrome/description.txt');
+	const languages = readdirSync(new URL('_locales/', root)).filter((l) => l !== 'en');
+	assert.deepEqual(readdirSync(new URL('store/locales/', root)).sort(),
+		languages.map((l) => `description.${l}.txt`).sort());
+	for (const lang of languages) {
+		const text = read(`store/locales/description.${lang}.txt`);
+		assert.deepEqual(shape(text), shape(english), lang);
+		assert.ok(text.length >= 250 && text.length <= 10000, `${lang}: Edge length limits`);
+		assert.doesNotMatch(text, /\*\*|^#/m, lang);
+		for (const fact of ['https://claude.ai', 'https://github.com/pauljones0/claude-counter',
+			'claudecounter@pauljones0.uk', 'Alt+Shift+C', '90']) {
+			assert.ok(text.includes(fact), `${lang}: ${fact}`);
+		}
+		assert.equal(text.match(/Anthropic/g).length, english.match(/Anthropic/g).length, `${lang}: disclaimers`);
+	}
+});
+
+test('vendored tokenizer: notices and AMO reviewer notes identify the exact file', () => {
+	const hash = createHash('sha256').update(readFileSync(new URL('src/vendor/o200k_base.js', root))).digest('hex');
+	for (const file of ['THIRD_PARTY_NOTICES.md', 'store/firefox/LISTING.md']) {
+		assert.ok(read(file).includes(hash), file);
+		assert.match(read(file), /gpt-tokenizer@\d+\.\d+\.\d+\/dist\/o200k_base\.js/, file);
+	}
+});
+
+test('Firefox listing: screenshots exist and captions match the shot list', () => {
+	const rows = [...read('store/firefox/LISTING.md').matchAll(/^\| `(screenshot-[^`]+)` \| (.+) \|$/gm)];
+	assert.equal(rows.length, 5);
+	const shots = read('docs/SCREENSHOT_SHOTLIST.md');
+	for (const [, file, caption] of rows) {
+		assert.ok(existsSync(new URL(`store/chrome/assets/${file}`, root)), file);
+		assert.ok(shots.includes(`**Caption:** ${caption}\n`), caption);
+	}
 });
 
 test('Edge search terms stay within the store limits', () => {

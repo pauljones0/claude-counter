@@ -4,6 +4,8 @@
 # CHANGELOG ([Unreleased] becomes [X.Y.Z] - <date>).
 #
 # Usage: scripts/bump-version.sh 0.5.0
+# Refuses to run if X.Y.Z already has a CHANGELOG section while
+# [Unreleased] has entries: those would ship without release notes.
 # Does not commit, tag, or publish anything.
 set -euo pipefail
 
@@ -20,6 +22,14 @@ import json, re, sys
 from datetime import date
 
 version = sys.argv[1]
+
+# Check before writing anything, so a refusal leaves the tree untouched.
+with open("CHANGELOG.md") as f:
+    changelog = f.read()
+pending = re.search(r"^## \[Unreleased\][^\n]*\n(.*?)(?=^## \[|\Z)", changelog, re.M | re.S)
+if f"## [{version}]" in changelog and pending and pending.group(1).strip():
+    sys.exit(f"CHANGELOG.md already has [{version}] but [Unreleased] is not empty: "
+             "pick a new version, or move those entries first")
 
 for name in ["manifest.json", "manifest_chrome.json", "manifest_firefox.json", "package.json"]:
     with open(name) as f:
@@ -49,8 +59,6 @@ with open("companion/lib.mjs", "w") as f:
     f.write(lib)
 print(f"companion/lib.mjs: {version}")
 
-with open("CHANGELOG.md") as f:
-    changelog = f.read()
 if f"## [{version}]" in changelog:
     print("CHANGELOG.md: entry already present, left as-is")
 elif "## [Unreleased]" in changelog:

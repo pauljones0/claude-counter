@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const INPUTS = ['src', 'icons', '_locales', 'companion', 'scripts', 'LICENSE', 'CHANGELOG.md', 'build.sh',
+const INPUTS = ['src', 'icons', '_locales', 'companion', 'scripts', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md', 'build.sh',
 	'manifest.json', 'manifest_chrome.json', 'manifest_firefox.json', 'package.json', 'package-lock.json'];
 const json = (dir, name) => JSON.parse(readFileSync(join(dir, name), 'utf8'));
 const { version } = json(root, 'manifest.json');
@@ -78,7 +78,7 @@ test('build: checksums ignore umask, timezone and mtimes; entries are normalized
 				.filter((e) => e.isFile() && !e.name.startsWith('.') && e.name !== 'icon.svg')
 				.map((e) => join(e.parentPath ?? e.path, e.name).slice(a.length + 1).replaceAll('\\', '/')));
 		const extra = name === CHROME ? ['_locales/pt_BR/messages.json', '_locales/pt_PT/messages.json'] : [];
-		assert.deepEqual(names, [...onDisk, ...extra, 'LICENSE', 'manifest.json'].sort(), `${name}: inventory`);
+		assert.deepEqual(names, [...onDisk, ...extra, 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'manifest.json'].sort(), `${name}: inventory`);
 	}
 });
 
@@ -96,6 +96,30 @@ test('build: missing input or unknown target fails', (t) => {
 	rmSync(join(dir, 'src/styles.css'));
 	assert.notEqual(sh(dir, 'bash build.sh chrome').status, 0);
 	assert.equal(existsSync(join(dir, 'dist/SHA256SUMS.txt')), false);
+});
+
+test('build: a Chrome package without the regional Portuguese locales fails', (t) => {
+	const dir = sandbox(t);
+	const script = readFileSync(join(dir, 'build.sh'), 'utf8');
+	const broken = script.replace('for loc in ("pt_BR", "pt_PT"):', 'for loc in ("pt_BR",):');
+	assert.notEqual(broken, script);
+	writeFileSync(join(dir, 'build.sh'), broken);
+	const result = sh(dir, 'bash build.sh chrome');
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /pt_PT/);
+	ok(sh(dir, 'bash build.sh firefox'));
+});
+
+test('bump-version: refuses a used version while Unreleased has entries', (t) => {
+	const dir = sandbox(t);
+	const log = '# Changelog\n\n## [Unreleased]\n\n- New.\n\n## [98.76.54] - 2026-01-01\n\n- Old.\n';
+	writeFileSync(join(dir, 'CHANGELOG.md'), log);
+	const result = sh(dir, 'bash scripts/bump-version.sh 98.76.54');
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /Unreleased/);
+	assert.equal(json(dir, 'manifest.json').version, version, 'nothing written');
+	writeFileSync(join(dir, 'CHANGELOG.md'), log.replace('- New.\n\n', ''));
+	ok(sh(dir, 'bash scripts/bump-version.sh 98.76.54'));
 });
 
 test('bump-version: syncs every version, changes nothing else, rejects bad input', (t) => {
