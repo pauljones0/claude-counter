@@ -121,6 +121,7 @@ h1 { margin: 0; font-size: 38px; font-weight: 650; letter-spacing: -.025em; line
 
 .privacy { margin: 0; font-size: 13.5px; font-weight: 550; color: var(--muted); }
 .actions { margin: 0; }
+.steps .shortcut { font-size: 13.5px; }
 .actions a {
 	display: inline-block; padding: 11px 22px; border-radius: 999px;
 	font-size: 15px; font-weight: 600; text-decoration: none;

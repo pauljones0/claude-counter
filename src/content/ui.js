@@ -90,6 +90,7 @@
 
 		element.addEventListener('focus', show);
 		element.addEventListener('blur', hide);
+		element.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
 		if (!element.hasAttribute('tabindex') && element.tabIndex < 0) {
 			element.tabIndex = 0;
 		}
@@ -214,7 +215,6 @@
 			this.exportButton.type = 'button';
 			this.exportButton.className = 'cc-exportButton cc-hidden';
 			this.exportButton.textContent = '↓ MD';
-				this.exportButton.title = 'Export conversation as Markdown';
 			this.exportButton.title = 'Download this conversation as Markdown (generated locally)';
 			this.exportButton.setAttribute('aria-label', 'Export conversation as Markdown');
 			this.exportButton.addEventListener('click', (e) => {
@@ -272,21 +272,35 @@
 
 		_showFloating() {
 			if (!CC.floating) return;
+			// Bars turned off, or nothing to say: no pill either.
+			const text = this._floatingText();
+			if (!text || this.settings?.showUsageBars === false) {
+				this.floating?.hide();
+				return;
+			}
 			if (!this.floating) {
 				this.floating = CC.floating.createFloatingPill({
 					onRetry: () => { if (this.attach()) this.floating.hide(); }
 				});
 			}
-			this.floating.show(this._floatingText());
+			this.floating.show(text, CC.shared?.t ? `Claude Counter: ${CC.shared.t('pillRetry', this._locale())}` : undefined);
 		}
 
 		_floatingText() {
 			const bits = [];
-			const session = this.lastUsage?.five_hour?.utilization;
-			const weekly = this.lastUsage?.seven_day?.utilization;
-			if (typeof session === 'number') bits.push(`Session ${Math.round(100 - session)}% left`);
-			if (typeof weekly === 'number') bits.push(`Weekly ${Math.round(100 - weekly)}% left`);
-			return bits.length ? `Claude · ${bits.join(' · ')}` : 'Claude Counter';
+			const locale = this._locale();
+			const used = this.settings?.usageDisplay === 'used';
+			for (const [key, label] of [['five_hour', 'inpageSession'], ['seven_day', 'inpageWeekly']]) {
+				const pct = this.lastUsage?.[key]?.utilization;
+				if (typeof pct !== 'number' || !CC.shared?.tf) continue;
+				bits.push(`${CC.shared.t(label, locale)} ${CC.shared.tf(used ? 'pctUsed' : 'pctLeft', locale, { n: Math.round(used ? pct : 100 - pct) })}`);
+			}
+			return bits.length ? `Claude · ${bits.join(' · ')}` : '';
+		}
+
+		_locale() {
+			return CC.shared?.resolveLocale
+				? CC.shared.resolveLocale(globalThis.navigator?.language, this.settings?.language) : 'en';
 		}
 
 		_initUsageLine() {
@@ -380,6 +394,8 @@
 			};
 			this.usageLine.addEventListener('click', refreshFromRow);
 			this.usageLine.addEventListener('keydown', (e) => {
+				// Buttons and links inside the row handle their own keys.
+				if (e.target?.closest?.('button, a')) return;
 				if (e.key === 'Enter' || e.key === ' ') {
 					e.preventDefault();
 					refreshFromRow();
@@ -417,6 +433,7 @@
 			this.setPreSend(this.lastPreSend);
 			if (this.usageLine && this.settings && !this.settings.showUsageBars) {
 				this.usageLine.classList.add('cc-hidden');
+				this.floating?.hide();
 			} else if (this.lastUsage) {
 				this.setUsage(this.lastUsage, this.usageUpdatedAtMs);
 			}
@@ -497,7 +514,9 @@
 			const stale = this.lastUsage && CC.shared.isStale(this.usageUpdatedAtMs);
 			this.staleSpan.classList.toggle('cc-hidden', !stale);
 			if (stale) {
-				this.staleSpan.textContent = `old numbers \u00b7 updated ${CC.shared.formatAge(this.usageUpdatedAtMs)}`;
+				const locale = this._locale();
+				this.staleSpan.textContent = CC.shared.tf('oldNumbers', locale,
+					{ age: CC.shared.formatAge(this.usageUpdatedAtMs, Date.now(), locale) });
 			}
 		}
 
@@ -707,8 +726,7 @@
 			const binding = CC.shared?.bindingUsage ? CC.shared.bindingUsage(usage) : null;
 			const paceAll = CC.shared?.paceForecast ? CC.shared.paceForecast(usage) : {};
 			const leadLeft = !this.settings || this.settings.usageDisplay !== 'used';
-			const locale = CC.shared?.resolveLocale
-				? CC.shared.resolveLocale(globalThis.navigator?.language, this.settings?.language) : 'en';
+			const locale = this._locale();
 			const plainPct = (raw) => leadLeft
 				? (CC.shared?.tf ? CC.shared.tf('pctLeft', locale, { n: Math.round(100 - raw) }) : `${Math.round(100 - raw)}% left`)
 				: (CC.shared?.tf ? CC.shared.tf('pctUsed', locale, { n: Math.round(raw) }) : `${Math.round(raw)}% used`);

@@ -34,7 +34,6 @@
 			textEl = document.createElement('button');
 			textEl.type = 'button';
 			textEl.className = 'pill';
-			textEl.title = 'Claude Counter (floating fallback — composer anchor not found; click to retry)';
 			textEl.addEventListener('click', () => { if (onRetry) onRetry(); });
 			shadow.appendChild(style);
 			shadow.appendChild(textEl);
@@ -42,8 +41,9 @@
 		}
 
 		return {
-			show(text) {
+			show(text, title = 'Claude Counter') {
 				ensureHost();
+				textEl.title = title;
 				if (text) textEl.textContent = text;
 				host.style.display = '';
 				if (onRetry && !retryTimer) {
