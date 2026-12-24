@@ -16,7 +16,10 @@
 	// window.__CC_DEMO__ = { snapshot, settings, history } first.
 	const demo = globalThis.__CC_DEMO__ || null;
 	let locale = shared.resolveLocale ? shared.resolveLocale(globalThis.navigator?.language, demo?.settings?.language) : 'en';
+	let appliedLocale = null;
 	function applyLocale() {
+		if (locale === appliedLocale) return; // static strings already in place
+		appliedLocale = locale;
 		if (document.documentElement) document.documentElement.lang = locale;
 		for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = shared.t(el.dataset.i18n, locale);
 		for (const el of document.querySelectorAll('[data-i18n-aria]')) el.setAttribute('aria-label', shared.t(el.dataset.i18nAria, locale));
@@ -30,6 +33,8 @@
 	let profiles = demo?.profiles || null;
 	let draft = demo?.draft || null;
 	let observations = demo?.observations || [];
+	let heatmapHistory = null; // history the heatmap grid was built from
+	let heatmapHasData = false;
 
 	/** All popup writes go through the background single-writer store
 	 * (merge + serialization across origins); direct set is fallback. */
@@ -261,8 +266,11 @@
 		}
 
 		// Heatmap
-		const hm = settings.showHeatmap && shared.usageHeatmap ? shared.usageHeatmap(history) : null;
-		$('heatmap-section').hidden = !hm?.hasData;
+		// 168 cells: rebuild only for new history, not on every 30s refresh.
+		const wantHeatmap = settings.showHeatmap && !!shared.usageHeatmap;
+		const hm = wantHeatmap && history !== heatmapHistory ? shared.usageHeatmap(history) : null;
+		if (hm) { heatmapHistory = history; heatmapHasData = hm.hasData; }
+		$('heatmap-section').hidden = !(wantHeatmap && heatmapHasData);
 		if (hm?.hasData) {
 			const grid = $('heatmap');
 			grid.replaceChildren(...hm.grid.flatMap((row, day) => row.map((v, hour) => {
@@ -406,6 +414,9 @@
 
 	function render() {
 		const usage = snapshot?.usage || null;
+		// Locale first: every label below uses it.
+		if (shared.resolveLocale) locale = shared.resolveLocale(globalThis.navigator?.language, settings.language);
+		applyLocale();
 		// Theme: auto follows the system (no attribute), light/dark pin it.
 		if (document.documentElement) {
 			if (settings.theme === 'light' || settings.theme === 'dark') {
@@ -439,7 +450,6 @@
 				{ utilization: binding.pct, resets_at: binding.resets_at }, label,
 				tightest?.prefix === 'binding');
 		}
-		locale = shared.resolveLocale ? shared.resolveLocale(globalThis.navigator?.language, settings.language) : locale; applyLocale();
 		const evts = demo?.events || (shared.detectEvents && snapshot?.previousUsage ? shared.detectEvents(snapshot.previousUsage, usage, Date.now(), { currAt: snapshot.updatedAt || null, prevAt: snapshot.previousUsageAt || null }) : []);
 		$('events-section').hidden = !evts.length;
 		if (evts.length) $('events').replaceChildren(...evts.map((e) => { const d = document.createElement('p'); d.textContent = e.text; if (e.severity === 'warn') d.className = 'warn-text'; return d; }));

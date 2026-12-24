@@ -37,6 +37,14 @@
 		return `${minutes}:${String(seconds).padStart(2, '0')}`;
 	}
 
+	/** Write text/title only when changed: equal writes still dirty the DOM. */
+	function setText(el, text) {
+		if (el.textContent !== text) el.textContent = text;
+	}
+	function setTitle(el, title) {
+		if (el.title !== title) el.title = title;
+	}
+
 	function setupTooltip(element, tooltip, { topOffset = 10 } = {}) {
 		if (!element || !tooltip) return;
 		if (element.hasAttribute('data-tooltip-setup')) return;
@@ -148,7 +156,8 @@
 			this.exportButton = null;
 			this.hasConversation = false;
 
-			this.domObserver = null;
+			this._chromeApplied = new WeakMap(); // element -> theme last written
+			this._headerKey = null;
 		}
 
 		getProgressChrome() {
@@ -174,8 +183,10 @@
 			const chrome = this.getProgressChrome();
 			const { strokeColor, fillColor } = chrome;
 
-			const applyBarChrome = (bar, { fillWarn } = {}) => {
-				if (!bar) return;
+			const applyBarChrome = (bar, { fillWarn, quiet } = {}) => {
+				if (!bar || this._chromeApplied.get(bar) === chrome.isDark) return;
+				this._chromeApplied.set(bar, chrome.isDark);
+				if (quiet) bar.style.setProperty('--cc-quiet', quiet);
 				bar.style.setProperty('--cc-stroke', strokeColor);
 				bar.style.setProperty('--cc-fill', fillColor);
 				bar.style.setProperty('--cc-fill-warn', fillWarn ?? fillColor);
@@ -183,21 +194,16 @@
 				bar.style.setProperty('--cc-sev-watch', chrome.sevWatch);
 				bar.style.setProperty('--cc-sev-risk', chrome.sevRisk);
 			};
-			if (this.usageLine) {
+			if (this.usageLine && this._chromeApplied.get(this.usageLine) !== chrome.isDark) {
+				this._chromeApplied.set(this.usageLine, chrome.isDark);
 				this.usageLine.style.setProperty('--cc-ok-text', chrome.isDark ? '#9cc7a6' : '#38603f');
 				this.usageLine.style.setProperty('--cc-risk-text', chrome.isDark ? '#f08a80' : '#b3261e');
 				this.usageLine.style.setProperty('--cc-watch-text', chrome.isDark ? '#e0a458' : '#8a5a00');
 			}
 
-			applyBarChrome(this.lengthBar, { fillWarn: fillColor });
-			applyBarChrome(this.sessionBar, { fillWarn: CC.COLORS.RED_WARNING });
-			applyBarChrome(this.weeklyBar, { fillWarn: CC.COLORS.RED_WARNING });
-			// Accent is reserved for the tightest usage bar; context
-			// length and the other window stay charcoal.
-			const quiet = chrome.boldColor;
-			if (this.lengthBar) this.lengthBar.style.setProperty('--cc-quiet', quiet);
-			if (this.sessionBar) this.sessionBar.style.setProperty('--cc-quiet', quiet);
-			if (this.weeklyBar) this.weeklyBar.style.setProperty('--cc-quiet', quiet);
+			applyBarChrome(this.lengthBar, { fillWarn: fillColor, quiet: chrome.boldColor });
+			applyBarChrome(this.sessionBar, { fillWarn: CC.COLORS.RED_WARNING, quiet: chrome.boldColor });
+			applyBarChrome(this.weeklyBar, { fillWarn: CC.COLORS.RED_WARNING, quiet: chrome.boldColor });
 			this.floating?.setDark(chrome.isDark);
 		}
 
@@ -237,7 +243,7 @@
 		}
 
 		/**
-		 * One shared, throttled MutationObserver (dom-watch.js) for
+		 * Shared, throttled DOM watching (dom-watch.js) for
 		 * theme + re-attach. Scoped to the main/composer container
 		 * when found (narrow), document.body only while searching;
 		 * own-UI ([data-cc]) mutations are ignored there, and anchor
@@ -261,6 +267,16 @@
 				{ childList: true, subtree: true },
 				() => this._checkAttached(),
 				{ anchorSearch: true });
+		}
+
+		/**
+		 * An observer on a removed scope never fires again (and pins
+		 * the old subtree in memory), so re-scope once it detaches.
+		 */
+		ensureDomScope() {
+			if (!this._domScope || this._domScope.isConnected !== false) return;
+			this._scopeDomWatch();
+			this._checkAttached();
 		}
 
 		_checkAttached() {
@@ -503,7 +519,7 @@
 			const stale = this.lastUsage && CC.shared.isStale(this.usageUpdatedAtMs);
 			this.staleSpan.classList.toggle('cc-hidden', !stale);
 			if (stale) {
-				this.staleSpan.textContent = `old numbers \u00b7 updated ${CC.shared.formatAge(this.usageUpdatedAtMs)}`;
+				setText(this.staleSpan, `old numbers \u00b7 updated ${CC.shared.formatAge(this.usageUpdatedAtMs)}`);
 			}
 		}
 
@@ -512,7 +528,7 @@
 			if (!this.preSendSpan) return;
 			const warn = forecast && ((forecast.session && forecast.session.fits === false) ||
 				(forecast.weekly && forecast.weekly.fits === false));
-			// Full forecast when the draft won't fit; otherwise a quiet
+// Full forecast when the draft won't fit; otherwise a quiet
 			// size preview for drafts big enough to matter. Short
 			// messages stay silent. Full forecast is in the tooltip.
 			const size = forecast ? (forecast.draftTokens || 0) + (forecast.attachmentTokens || 0) : 0;
@@ -521,8 +537,8 @@
 			const cost = forecast?.session || forecast?.weekly;
 			const preview = `draft ~${size.toLocaleString()} tokens`
 				+ (cost ? ` \u00b7 ~${cost.pct.toFixed(1)}% of ${cost.window}` : '');
-			this.preSendSpan.textContent = !show ? '' : warn ? forecast.label : preview;
-			this.preSendSpan.title = !show ? '' : warn ? 'Pre-send forecast (estimated).' : forecast.label;
+			setText(this.preSendSpan, !show ? '' : warn ? forecast.label : preview);
+			setTitle(this.preSendSpan, !show ? '' : warn ? 'Pre-send forecast (estimated).' : forecast.label);
 			this.preSendSpan.classList.toggle('cc-hidden', !show);
 			this.preSendSpan.classList.toggle('cc-pace--risk', !!warn);
 		}
@@ -680,14 +696,18 @@
 		}
 
 		_renderHeader() {
-			this.headerContainer.replaceChildren();
-
 			const showTokens = !this.settings || this.settings.showTokens;
 			const showCache = !this.settings || this.settings.showCacheTimer;
 			const hasTokens = showTokens && !!this.lengthDisplay.textContent;
 			const hasCache = showCache && !!this.cachedDisplay.textContent;
 			const showExport = this.hasConversation && (!this.settings || this.settings.showExport !== false);
 			this.exportButton?.classList.toggle('cc-hidden', !showExport);
+
+			// Children update in place; rebuild only when the layout changes.
+			const headerKey = [hasTokens, hasCache, showExport, !!this.lengthBar].join('|');
+			if (headerKey === this._headerKey) return;
+			this._headerKey = headerKey;
+			this.headerContainer.replaceChildren();
 
 			if (!hasTokens && !hasCache && !showExport) return;
 			if (!hasTokens && !hasCache) {
@@ -743,20 +763,21 @@
 			const applyWindow = (span, fill, tip, label, win, pace, isBinding, isTightest) => {
 				const rawPct = win.utilization;
 				const reset = CC.shared?.resetLabel ? CC.shared.resetLabel(win, Date.now(), locale) : '';
-				span.textContent = `${label} ${plainPct(rawPct)}${reset ? ` · ${reset}` : ''}`;
+				setText(span, `${label} ${plainPct(rawPct)}${reset ? ` · ${reset}` : ''}`);
 				span.classList.toggle('cc-binding', !!isBinding);
-				span.title = isBinding ? 'Runs out first' : '';
+				setTitle(span, isBinding ? 'Runs out first' : '');
 				// Fill IS the headline number (% left by default), never its opposite.
 				const shown = leadLeft ? 100 - rawPct : rawPct;
 				fill.style.width = `${Math.round(Math.max(0, Math.min(100, shown)) * 10) / 10}%`;
 				// Same colour rule as the popup: tightest bar accent,
 				// any bar under 10% left red, the rest charcoal.
 				const low = 100 - rawPct < 10;
-				fill.className = `cc-bar__fill${isTightest ? ' binding' : ''}${low ? ' low' : ''}`;
+				const fillClass = `cc-bar__fill${isTightest ? ' binding' : ''}${low ? ' low' : ''}`;
+				if (fill.className !== fillClass) fill.className = fillClass;
 				if (tip) {
-					tip.textContent = `${label} · ${Math.round(shown)}% ${leadLeft ? 'left' : 'used'}`
+					setText(tip, `${label} · ${Math.round(shown)}% ${leadLeft ? 'left' : 'used'}`
 						+ `${isBinding ? ' · runs out first' : ''}`
-						+ `${reset ? `\n${reset}` : ''}`;
+						+ `${reset ? `\n${reset}` : ''}`);
 				}
 			};
 
@@ -811,7 +832,7 @@
 				for (const [label, v] of [['credits', usage?.credits?.pct], ['routines', usage?.routines?.pct], ['enterprise', usage?.enterprise?.pct], ['API', usage?.apiSpend?.pct]]) {
 					if (typeof v === 'number' && v >= 80) bits.push(`${label} ${Math.round(100 - v)}% left`);
 				}
-				this.bucketSpan.textContent = bits.join(' · ');
+				setText(this.bucketSpan, bits.join(' · '));
 				this.bucketSpan.classList.toggle('cc-hidden', !bits.length);
 			}
 			this._renderPace();
@@ -836,6 +857,7 @@
 			// Time markers + pace verdict (reset lives in the tooltip).
 			this._renderPace();
 			this._renderStale();
+			this.ensureDomScope();
 		}
 	}
 
