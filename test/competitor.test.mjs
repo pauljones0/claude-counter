@@ -10,6 +10,7 @@ import * as lib from '../companion/lib.mjs';
 const require = createRequire(import.meta.url);
 require('../src/shared/core.js');
 require('../src/shared/usage.js');
+require('../src/shared/events.js');
 require('../src/shared/i18n.js');
 require('../src/shared/analytics.js');
 require('../src/shared/advanced.js');

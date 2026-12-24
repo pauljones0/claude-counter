@@ -342,7 +342,8 @@
 			}
 			if (!this.floating) {
 				this.floating = CC.floating.createFloatingPill({
-					onRetry: () => { if (this.attach()) this.floating.hide(); }
+					onRetry: () => { if (this.attach()) this.floating.hide(); },
+					hideLabel: () => this._t('pillHide')
 				});
 			}
 			this.floating.show(text, CC.shared?.t ? `Claude Counter: ${CC.shared.t('pillRetry', this._locale())}` : this._t('floatingTip'));
@@ -563,7 +564,10 @@
 			const chosen = bucketPace || (binding ? (pace[binding.key] || pace.seven_day || pace.five_hour) : null);
 			// Plain verdict + shape; precise gap in the tooltip.
 			const verdict = chosen && CC.shared.paceVerdict ? CC.shared.paceVerdict(chosen) : null;
-			const bits = verdict ? [`${verdict.shape} ${this._paceLabel(verdict, chosen)}`] : [];
+			// Warnings only, like the popup: while people work, silence
+			// means it lasts until the reset.
+			const warn = verdict?.key === 'burning' || verdict?.key === 'limit';
+			const bits = warn ? [`${verdict.shape} ${this._paceLabel(verdict, chosen)}`] : [];
 			// Working-hours / peak heuristics live in popup Details;
 			// in-page they only ride along as the pace tooltip.
 			const peak = CC.shared.pacificPeakInfo
@@ -579,17 +583,13 @@
 			}
 		}
 
-		/** Localized twin of paceVerdict().label. */
+		/** Localized twin of paceVerdict().label, warnings only. */
 		_paceLabel(verdict, pace) {
 			if (verdict.key === 'limit') return this._t('limitReached');
 			const fmt = CC.shared.formatDurationMs;
-			if (verdict.key === 'burning') {
-				return pace.etaToLimitMs
-					? this._t('paceBurningEta', { eta: fmt(Math.max(0, pace.etaToLimitMs - Date.now())) })
-					: this._t('paceBurning');
-			}
-			const spare = pace.status === 'under' ? fmt(Math.abs(pace.timeOverMs || 0)) : '';
-			return spare && spare !== '0s' ? this._t('paceSpare', { spare }) : this._t('paceOnTrack');
+			return pace.etaToLimitMs
+				? this._t('paceBurningEta', { eta: fmt(Math.max(0, pace.etaToLimitMs - Date.now())) })
+				: this._t('paceBurning');
 		}
 
 		_renderStale() {
@@ -615,10 +615,14 @@
 				window: this._t(over === forecast.session ? 'windowSession' : 'windowWeekly'),
 				pct: Math.round(over.pct)
 			}) : '';
-			const preview = `draft ~${size.toLocaleString()} tokens`
-				+ (cost ? ` \u00b7 ~${cost.pct.toFixed(1)}% of ${cost.window}` : '');
+			const locale = this._locale();
+			const n = size.toLocaleString(locale);
+			const preview = cost ? this._t('draftPreviewCost', {
+				n, pct: cost.pct.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+				window: this._t(cost.window === 'session' ? 'windowSession' : 'windowWeekly')
+			}) : this._t('draftPreview', { n });
 			setText(this.preSendSpan, !show ? '' : warn ? warnText : preview);
-			setTitle(this.preSendSpan, !show ? '' : warn ? '' : forecast.label);
+			setTitle(this.preSendSpan, !show || warn || locale !== 'en' ? '' : forecast.label); // English only so far
 			this.preSendSpan.classList.toggle('cc-hidden', !show);
 			this.preSendSpan.classList.toggle('cc-pace--risk', !!warn);
 		}
@@ -791,7 +795,7 @@
 			this.cacheTimeSpan = null;
 			this.pendingCache = false;
 			setText(this.cachedDisplay, hadCache && this.cachePenaltyText
-				? `cache expired${this.cachePenaltyText}` : '');
+				? `${this._t('cacheExpired')}${this.cachePenaltyText}` : '');
 		}
 
 		_renderHeader() {
@@ -861,7 +865,10 @@
 			const applyWindow = (span, bar, fill, tip, label, win, pace, isBinding, isTightest) => {
 				const rawPct = win.utilization;
 				const reset = CC.shared?.resetLabel ? CC.shared.resetLabel(win, Date.now(), locale) : '';
-				const changed = setText(span, `${label} ${plainPct(rawPct)}${reset ? ` · ${reset}` : ''}`);
+				// One reset on the row: the tightest window's, or any that
+				// is nearly out. The other stays one hover/focus away.
+				const showReset = reset && (isTightest || 100 - rawPct < 10);
+				const changed = setText(span, `${label} ${plainPct(rawPct)}${showReset ? ` · ${reset}` : ''}`);
 				span.classList.toggle('cc-binding', !!isBinding);
 				setTitle(span, isBinding ? this._t('runsOutFirst') : '');
 				// Fill IS the headline number (% left by default), never its opposite.

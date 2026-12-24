@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const shared = require('../src/shared/core.js');
 require('../src/shared/usage.js');
+require('../src/shared/events.js');
 require('../src/shared/i18n.js');
 
 const usage = (session, weekly) => ({

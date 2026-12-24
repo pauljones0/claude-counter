@@ -102,6 +102,8 @@
 	let pendingForecast = null;
 	let nextUsageRetryMs = 0;
 	let queueArmed = null;
+	let fetchState = null; // last ccFetchStatus state this tab reported
+	let fetchAnswerDue = false; // the popup asked and is waiting
 	let lastProfileWriteMs = 0;
 	let tickTimer = null;
 	let conversationSeq = 0;
@@ -141,6 +143,7 @@
 			if (!historyState.length) historyState = CC.shared.applyClearTombstone(CC.shared.normalizeHistory(stored.ccHistory), stored.ccHistoryClearedAt);
 			if (!Object.keys(profilesState).length) profilesState = stored.ccProfiles || {};
 			if (!observationsState.length) observationsState = CC.shared.normalizeObservations ? CC.shared.normalizeObservations(stored.ccForecastLog) : [];
+			scheduleTick(); // a hidden tab wakes only for an armed reminder
 			const cookieOrg = getOrgIdFromCookie();
 			const contextOrg = stored.ccContext?.orgId;
 			if (!contextState && isCurrentOrg(contextOrg) && (!contextOrg || !cookieOrg || contextOrg === cookieOrg)) {
@@ -206,6 +209,7 @@
 			const ctx = changes.ccContext?.newValue;
 			if (ctx && isCurrentOrg(ctx.orgId) && (ctx.updatedAt || 0) > (contextState?.updatedAt || 0)) contextState = ctx;
 			if (changes.ccQueueReminder) queueArmed = changes.ccQueueReminder.newValue || null;
+			if (changes.ccQueueReminder || changes.ccSettings) scheduleTick();
 			// Popup refresh button: storage flag, no extra permission.
 			// Backoff inside refreshUsage still applies.
 			if (typeof changes.ccRefreshRequest?.newValue === 'number') {
@@ -213,9 +217,9 @@
 				// lock winner fetches (no thundering herd on /usage).
 				if (navigator.locks?.request) {
 					navigator.locks.request('claude-counter-refresh', { ifAvailable: true },
-						(lock) => (lock ? refreshUsage({ force: true }) : undefined)).catch(() => {});
+						(lock) => (lock ? answerRefresh() : undefined)).catch(() => {});
 				} else {
-					refreshUsage({ force: true });
+					answerRefresh();
 				}
 			}
 		});
@@ -548,6 +552,22 @@
 		}
 	}
 
+	/** Tell the popup how the last fetch went. Written when the state
+	 * changes or the popup is waiting, not on every poll. */
+	function reportFetch(state, retryAtMs = null) {
+		if (!ext?.storage?.local || (state === fetchState && !fetchAnswerDue)) return;
+		fetchState = state;
+		if (state !== 'checking') fetchAnswerDue = false;
+		persistWrite({ ccFetchStatus: { state, at: Date.now(), retryAtMs } });
+	}
+
+	/** Popup refresh: say at once that a tab heard it, then the result. */
+	function answerRefresh() {
+		fetchAnswerDue = true;
+		reportFetch('checking');
+		return refreshUsage({ force: true });
+	}
+
 	/** Resolves true once this org's refresh got a final answer; false
 	 * when skipped, superseded, or failed in a way worth retrying. */
 	async function refreshUsage({ force = false } = {}) {
@@ -555,14 +575,14 @@
 		await bridgeReady;
 		// Cookie first, so a switch without navigation is noticed.
 		const orgId = getOrgIdFromCookie() || currentOrgId;
-		if (!orgId) return false;
+		if (!orgId) { reportFetch('signed-out'); return false; }
 		updateOrgIdIfNeeded(orgId);
 
 		if (usageFetchInFlight) return false;
 		// Backoff always applies (even with no snapshot — otherwise a
 		// persistent 429 gets hammered every tick/click). The poll
 		// interval is bypassed only by explicit force (rollover/click).
-		if (Date.now() < nextUsageRetryMs) return false;
+		if (Date.now() < nextUsageRetryMs) { reportFetch('error', nextUsageRetryMs); return false; }
 		if (!force && CC.shared && !CC.shared.shouldPoll('usage', lastUsageFetchMs, Date.now(), usageFailures)) return false;
 		usageFetchInFlight = true;
 		const seq = ++usageFetchSeq;
@@ -585,10 +605,11 @@
 			if (handOverIfSwitched()) return false;
 			// Bridge rate-limit/replay guard is not an upstream failure:
 			// don't count it toward 429 backoff.
-			if (/Rate limited or replayed/.test(e?.message || '')) return false;
+			if (/Rate limited or replayed/.test(e?.message || '')) { if (fetchAnswerDue) reportFetch('error'); return false; }
 			usageFailures++;
 			nextUsageRetryMs = Date.now() + (CC.shared?.retryDelayMs
 				? CC.shared.retryDelayMs(usageFailures, { status: 503 }) : 30000);
+			reportFetch('error', nextUsageRetryMs);
 			if (usageState) ui.setUsage(usageState, lastUsageUpdateMs); // stale, not zero
 			return false;
 		} finally {
@@ -605,11 +626,16 @@
 		if (handOverIfSwitched()) return false;
 		// A slow fetch must not overwrite a newer SSE update, and an
 		// org switch mid-fetch must not mislabel old-org data.
-		if (seq !== usageFetchSeq || lastUsageSseMs > sseAtStart) return false;
+		if (seq !== usageFetchSeq || lastUsageSseMs > sseAtStart) { reportFetch('ok'); return false; }
 		// Bridge returns {status, body} so 429s can back off (older shape tolerated).
 		if (raw && typeof raw === 'object' && 'status' in raw && 'body' in raw) {
 			if (raw.status >= 400) {
-				// Failed refresh never overwrites a good snapshot.
+				// Failed refresh never overwrites a good snapshot. A 429
+				// here throttles this poll; it says nothing about the
+				// user's own limit, so it is never "Limit reached".
+				reportFetch(raw.status === 401 ? 'signed-out' : 'error', retryable ? nextUsageRetryMs : null);
+				// A refusal that means the user's own limit is reached is
+				// still recorded as such (Retry-After backoff is kept).
 				const refused = CC.shared?.parseLimitRefused
 					? CC.shared.parseLimitRefused(raw.body, raw.status) : null;
 				if (refused?.refused) handleLimitRefused({ error: raw.body, status: raw.status, resetsAtMs: refused.resetsAtMs });
@@ -622,6 +648,7 @@
 		nextUsageRetryMs = 0;
 		const parsed = parseUsageFromUsageEndpoint(raw);
 		applyUsageUpdate(parsed, 'usage', raw);
+		reportFetch(parsed || CC.shared?.classifyUsage(raw, null) === 'no-limits' ? 'ok' : 'error');
 		return true;
 	}
 
@@ -1003,7 +1030,8 @@
 			? CC.shared.nextTickDelayMs({
 				hidden: document.hidden,
 				cacheUntilMs: ui.lastCachedUntilMs,
-				resetMsList: [usageResetMs.five_hour, usageResetMs.seven_day]
+				resetMsList: [usageResetMs.five_hour, usageResetMs.seven_day],
+				reminderMs: currentSettings?.queueReminder ? queueArmed?.resetMs : null
 			})
 			: (document.hidden ? null : 1000);
 		if (delay === null) return; // hidden: visibilitychange re-arms

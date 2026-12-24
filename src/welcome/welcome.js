@@ -1,7 +1,7 @@
 'use strict';
 // Welcome/guide page: static content plus a storage-aware checklist.
-// Reads storage.local only (no writes, no network): a step ticks
-// itself, live, when the extension can tell it is already done.
+// A step ticks itself, live, when the extension can tell it is already
+// done. The only write is the alerts setting, when its button is used.
 (() => {
 	const shared = globalThis.ClaudeCounter?.shared;
 	const ext = globalThis.browser || globalThis.chrome;
@@ -79,6 +79,28 @@
 		// A plan that reports no limits has still connected.
 		setStep('open', !!stored?.ccSnapshot?.usage || stored?.ccSnapshot?.state === 'no-limits');
 		setStep('alerts', !!(s.alerts || s.resetAlerts || s.queueReminder || s.weeklyDigest));
+		const button = document.getElementById('enable-alerts');
+		if (button) button.hidden = !!s.alerts || !ext.permissions?.request;
+	}
+
+	async function enableAlerts() {
+		const status = document.getElementById('alerts-status');
+		const say = (key) => {
+			status.textContent = key ? shared.t(key, document.documentElement.lang) : '';
+			status.hidden = !key;
+		};
+		say('');
+		// First, while the click still counts as a user gesture.
+		const granted = await ext.permissions.request({ permissions: ['notifications'] }).catch(() => false);
+		if (!granted) { say('notifyDenied'); return; }
+		try {
+			const { ccSettings } = await ext.storage.local.get(['ccSettings']);
+			const res = await ext.runtime.sendMessage({
+				type: 'cc:storage-write',
+				write: { ccSettings: { ...shared.normalizeSettings(ccSettings), alerts: true } }
+			});
+			if (!res?.ok) throw new Error(res?.error);
+		} catch { say('saveFailed'); }
 	}
 	// Pin state is only observable where action.getUserSettings
 	// exists (Chrome); elsewhere the step simply stays unticked.
@@ -96,6 +118,7 @@
 
 	applyLanguage(null);
 	if (!ext?.storage?.local) return;
+	document.getElementById('enable-alerts')?.addEventListener('click', enableAlerts);
 	const quiet = () => { /* not observable here */ };
 	loadShortcut().catch(quiet).then(refresh).catch(quiet);
 	refreshPin().catch(quiet);

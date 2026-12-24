@@ -40,6 +40,8 @@
 	let profiles = demo?.profiles || null;
 	let draft = demo?.draft || null;
 	let observations = demo?.observations || [];
+	let fetchStatus = demo?.fetchStatus || null; // how the last usage fetch went
+	let armedReminder = null; // the reset the reminder is waiting for
 	let heatmapHistory = null; // history the heatmap grid was built from
 	let heatmapHasData = false;
 
@@ -180,12 +182,25 @@
 			: low ? shared.t('shorterOrWait', locale)
 			: shared.t('usualLength', locale);
 		$('hero-sub').hidden = !range && !binding;
+		// The estimate is the promised headline: say why it is missing.
+		$('estimate-note').hidden = !!range || !settings.showPace || !settings.recordHistory
+			|| (weeklyPct === null && !Number.isFinite(usage?.five_hour?.utilization));
 		// One contextual action under the hero (and still there when
 		// the hero has no estimate to show), only when a model
 		// cap binds or things are low: arm the reset reminder
 		// (same queueReminder setting as the Settings toggle).
 		const alertBtn = $('reset-alert');
+		// Offered only when there is a known reset to wait for.
+		const target = (settings.queueReminder && armedReminder?.window ? armedReminder : null)
+			|| shared.reminderTarget(usage);
 		alertBtn.hidden = !(binding || low);
+		const alertNote = $('reset-alert-note');
+		alertNote.hidden = alertBtn.hidden || !settings.queueReminder || !target;
+		if (!alertNote.hidden) {
+			alertNote.textContent = tr('reminderArmed', {
+				window: ['session', 'weekly'].includes(target.window) ? windowName(target.window) : target.window
+			});
+		}
 		alertBtn.textContent = settings.queueReminder ? shared.t('resetAlertOn', locale) : shared.t('notifyReset', locale);
 		alertBtn.setAttribute('aria-pressed', String(!!settings.queueReminder));
 		alertBtn.classList.toggle('on', !!settings.queueReminder);
@@ -394,9 +409,11 @@
 		$('alert-thresholds').disabled = !settings.alerts;
 		$('badge-mode').disabled = !settings.showBadge;
 		$('peak-mode').disabled = !settings.showPeak;
-		for (const id of ['peak-start', 'peak-end', 'peak-multiplier']) {
-			$(id).disabled = !settings.showPeak || settings.peakMode === 'off';
-		}
+		const peakOff = !settings.showPeak || settings.peakMode === 'off';
+		$('peak-multiplier').disabled = peakOff;
+		// Pacific hours are fixed; show the ones in force, not the
+		// local ones that are not being used.
+		for (const id of ['peak-start', 'peak-end']) $(id).disabled = peakOff || settings.peakMode !== 'local';
 		$('theme-mode').value = settings.theme;
 		$('badge-mode').value = settings.badgeMode;
 		$('language').value = settings.language;
@@ -416,23 +433,42 @@
 		if (document.activeElement !== $('alert-thresholds')) $('alert-thresholds').value = settings.alertThresholds.join(', ');
 		$('usage-display').value = settings.usageDisplay;
 		$('effort-level').value = settings.effortLevel;
-		if (document.activeElement !== $('peak-start')) $('peak-start').value = settings.peakStartHour;
-		if (document.activeElement !== $('peak-end')) $('peak-end').value = settings.peakEndHour;
-		if (document.activeElement !== $('peak-multiplier')) $('peak-multiplier').value = settings.peakMultiplier;
+		const peakHours = shared.peakWindow(settings);
+		showNumber('peak-start', peakHours.start);
+		showNumber('peak-end', peakHours.end);
+		showNumber('peak-multiplier', settings.peakMultiplier);
 		$('peak-mode').value = settings.peakMode;
-		if (document.activeElement !== $('work-start')) $('work-start').value = settings.workStartHour;
-		if (document.activeElement !== $('work-end')) $('work-end').value = settings.workEndHour;
+		showNumber('work-start', settings.workStartHour);
+		showNumber('work-end', settings.workEndHour);
+	}
+	/** Fields holding a value that was refused: left as typed. */
+	const unsaved = new Set();
+	function showNumber(id, value) {
+		if (document.activeElement !== $(id) && !unsaved.has(id)) $(id).value = value;
+	}
+
+	/** Why the last fetch brought nothing, or '' when it worked. */
+	function fetchProblem() {
+		if (fetchStatus?.state === 'signed-out') return tr('signedOut');
+		if (fetchStatus?.state !== 'error') return '';
+		const waitMs = (fetchStatus.retryAtMs || 0) - Date.now();
+		return waitMs > 0 ? tr('fetchFailedRetry', { duration: shared.formatDurationMs(waitMs) }) : tr('fetchFailed');
 	}
 
 	// Freshness is a tiny muted line under the bars, always shown
 	// when a snapshot exists so the numbers carry their age; the
 	// header is title + refresh only. Stale is bold, not a colour.
+	let refreshTimer = null;
+	let refreshHint = ''; // outcome of a refresh nobody answered
+	let refreshAsked = false;
 	function renderFreshness() {
+		if (refreshTimer) { setFreshness(tr('refreshing')); return; }
+		if (refreshHint) { setFreshness(refreshHint, { stale: true, link: true }); return; }
 		const staleInfo = shared.snapshotStaleInfo ? shared.snapshotStaleInfo(snapshot) : null;
 		let text = '';
 		let stale = false;
 		if (snapshot?.state === 'limit-refused') {
-			text = `${shared.t('limitReached', locale)}${snapshot.resetsAtMs ? ` · ${shared.resetLabel(snapshot.resetsAtMs, Date.now(), locale)}` : ''}${staleInfo ? ` · ${tr('updated', { age: shared.formatAge(snapshot.updatedAt, Date.now(), locale) })}` : ''}`;
+			text = `${shared.t('limitReached', locale)}${snapshot.resetsAtMs ? ` · ${shared.resetLabel(snapshot.resetsAtMs, Date.now(), locale)}` : ''}${staleInfo && snapshot.usage ? ` · ${tr('updated', { age: shared.formatAge(snapshot.usageUpdatedAt || snapshot.updatedAt, Date.now(), locale) })}` : ''}`;
 			stale = true;
 		} else if (staleInfo) {
 			const age = shared.formatAge(snapshot.updatedAt, Date.now(), locale);
@@ -440,6 +476,10 @@
 				? tr('openToRefresh', { age })
 				: tr('updated', { age });
 			stale = staleInfo.stale;
+			// "Open claude.ai" is wrong advice when it is open but
+			// failing. One blip on fresh numbers is not worth a line.
+			const problem = snapshot.usage && fetchStatus?.at > snapshot.updatedAt && (stale || refreshAsked) ? fetchProblem() : '';
+			if (problem) text = `${tr('updated', { age })} · ${problem}`;
 		}
 		setFreshness(text, { stale, link: !!staleInfo?.stale });
 	}
@@ -460,15 +500,45 @@
 		el.appendChild(a);
 	}
 
-	/** Clear is two-step: the first click only arms this label. */
-	let clearArmed = null;
-	function renderClear() {
-		$('clear-history').textContent = shared.t(clearArmed ? 'clearConfirm' : 'clear', locale);
+	/** A destructive button: the first click only arms its label, a
+	 * later one runs it. The second half of a double-click (detail > 1)
+	 * never confirms. */
+	function twoStep(id, idleKey, confirmKey, { warn = () => {}, run }) {
+		const button = $(id);
+		let armed = null;
+		const label = () => { button.textContent = shared.t(armed ? confirmKey : idleKey, locale); };
+		const disarm = () => {
+			if (!armed) return;
+			clearTimeout(armed);
+			armed = null;
+			label();
+			warn(false);
+		};
+		button.addEventListener('blur', disarm);
+		button.addEventListener('click', async (e) => {
+			if (e?.detail > 1) return;
+			if (armed) { disarm(); await run(); return; }
+			armed = setTimeout(disarm, 8000);
+			label();
+			warn(true);
+		});
+		return label;
 	}
-	function disarmClear() {
-		clearTimeout(clearArmed);
-		clearArmed = null;
-		renderClear();
+	const renderClear = twoStep('clear-history', 'clear', 'clearConfirm', {
+		warn: (on) => { setStatus('history-status', on ? tr('clearWarn') : ''); if (on) announce(tr('clearWarn')); },
+		run: clearHistory
+	});
+	const renderReset = twoStep('reset-settings', 'resetSettings', 'resetSettingsConfirm', {
+		run: () => replaceSettings(shared.normalizeSettings(null), $('reset-settings'))
+	});
+
+	/** Accounts that report only model caps: show the tightest one. */
+	function loneBucket(usage) {
+		if ([usage?.five_hour, usage?.seven_day].some((w) => Number.isFinite(w?.utilization))) return null;
+		const best = (Array.isArray(usage?.buckets) ? usage.buckets : [])
+			.filter((b) => Number.isFinite(b?.pct))
+			.reduce((a, b) => (!a || b.pct > a.pct ? b : a), null);
+		return best && { ...best, label: best.label || best.key || tr('limitGeneric'), window: best.window_hours <= 6 ? 'session' : 'weekly' };
 	}
 
 	let lastAlertLevel = null;
@@ -493,6 +563,9 @@
 		// bar + reset, same shape as the main windows. No separate
 		// callout line, and Details skips it (see renderExtras).
 		const binding = shared.bindingBucket ? shared.bindingBucket(usage) : null;
+		const readable = shared.hasUsableUsage(usage);
+		const lone = binding ? null : loneBucket(usage);
+		const bucket = binding || lone;
 		// The tightest bar (lowest % left among the bars shown) is
 		// the one accent bar; ties keep the earlier window, the
 		// same winner bindingUsage/badge pick. A binding bucket
@@ -501,26 +574,27 @@
 		for (const [prefix, pct] of [
 			['session', usage?.five_hour?.utilization],
 			['weekly', usage?.seven_day?.utilization],
-			['binding', binding?.pct]
+			['binding', bucket?.pct]
 		]) {
 			if (typeof pct !== 'number' || !Number.isFinite(pct)) continue;
 			if (!tightest || pct > tightest.pct) tightest = { prefix, pct };
 		}
-		$('binding-block').hidden = !binding;
-		if (binding) {
-			const label = `${binding.label} ${windowName(binding.window)} · ${shared.t('runsOutFirst', locale)}`;
+		$('binding-block').hidden = !bucket;
+		if (bucket) {
+			const label = `${bucket.label} ${windowName(bucket.window)}${binding ? ` · ${shared.t('runsOutFirst', locale)}` : ''}`;
 			$('binding-label').textContent = label;
 			renderWindow('binding',
-				{ utilization: binding.pct, resets_at: binding.resets_at }, label,
+				{ utilization: bucket.pct, resets_at: bucket.resets_at }, label,
 				tightest?.prefix === 'binding');
 		}
 		renderClear();
+		renderReset();
 		const evts = demo?.events || (shared.detectEvents && snapshot?.previousUsage ? shared.detectEvents(snapshot.previousUsage, usage, Date.now(), { currAt: snapshot.updatedAt || null, prevAt: snapshot.previousUsageAt || null }) : []);
 		$('events-section').hidden = !evts.length;
 		if (evts.length) $('events').replaceChildren(...evts.map((e) => { const d = document.createElement('p'); d.textContent = e.text; if (e.severity === 'warn') d.className = 'warn-text'; return d; }));
 		// A window with no reading gets no row: dashes beside an empty
 		// track read as broken, not as "nothing here".
-		const absent = (w) => !usage || (!!tightest && !Number.isFinite(w?.utilization));
+		const absent = (w) => !Number.isFinite(w?.utilization);
 		$('session-block').hidden = absent(usage?.five_hour);
 		$('weekly-block').hidden = absent(usage?.seven_day);
 		renderWindow('session', usage?.five_hour, null, tightest?.prefix === 'session');
@@ -530,12 +604,13 @@
 		// reached) while the popup is open, never on every re-render.
 		const alertLevel = !tightest ? 0 : tightest.pct >= 100 ? 2 : 100 - tightest.pct < 10 ? 1 : 0;
 		if (lastAlertLevel !== null && alertLevel > lastAlertLevel) {
-			const name = tightest.prefix === 'binding' ? `${binding.label} ${windowName(binding.window)}`
+			const name = tightest.prefix === 'binding' ? `${bucket.label} ${windowName(bucket.window)}`
 				: tr(tightest.prefix === 'session' ? 'sessionShort' : 'weeklyShort');
 			announce(`${name}: ${alertLevel === 2 ? tr('limitReached') : pctLeftText(tightest.pct)}`);
 		}
 		lastAlertLevel = alertLevel;
-		$('empty').hidden = !!usage || snapshot?.state === 'no-limits';
+		$('empty').hidden = readable || snapshot?.state === 'no-limits';
+		$('empty').textContent = fetchProblem() || `${tr('noUsage')} ${tr('noUsageReload')}`;
 		$('open-claude').hidden = $('empty').hidden;
 		const noLimits = $('no-limits');
 		noLimits.hidden = snapshot?.state !== 'no-limits';
@@ -560,6 +635,7 @@
 	$('details').addEventListener('toggle', () => renderExtras(snapshot?.usage || null));
 
 	async function saveSettings(opts) {
+		$('settings-undo').hidden = true; // undo covers only the last replacement
 		if (demo) return;
 		try {
 			await storeWrite({ ccSettings: settings }, opts);
@@ -591,40 +667,62 @@
 		el.textContent = text;
 		el.hidden = !text;
 	}
-	$('clear-history').addEventListener('blur', disarmClear);
-	$('clear-history').addEventListener('click', async () => {
-		if (!clearArmed) {
-			setStatus('history-status', '');
-			clearArmed = setTimeout(disarmClear, 4000);
-			renderClear();
-			return;
-		}
-		disarmClear();
-		const clearedProfiles = Object.fromEntries(Object.entries(profiles || {})
+	async function clearHistory() {
+		const emptied = Object.fromEntries(Object.entries(profiles || {})
 			.map(([id, p]) => [id, p && { ...p, history: [], context: null }]));
 		// Clear means clear: history, forecast, profile histories,
 		// context and draft go; snapshot/settings stay (live state,
 		// not history). Tombstone stops stale tabs resurrecting it.
 		try {
 			await storeWrite({
-				ccHistory: [], ccForecastLog: [], ccProfiles: clearedProfiles,
+				ccHistory: [], ccForecastLog: [], ccProfiles: emptied,
 				ccContext: null, ccDraft: null,
 				ccHistoryClearedAt: Date.now()
 			}, { replace: true });
-		} catch (err) {
-			// Never claim "cleared" for data that is still stored.
-			console.warn('Claude Counter: history not cleared', err);
+		} catch {
+			setStatus('history-status', tr('clearFailed'));
+			announce(tr('clearFailed'));
 			return;
 		}
 		history = [];
 		observations = [];
-		profiles = clearedProfiles;
+		if (profiles) profiles = emptied;
 		context = null;
 		draft = null;
 		render();
 		setStatus('history-status', tr('historyCleared'));
 		announce(tr('historyCleared'));
 		$('history-title').focus?.();
+	}
+
+	/** Replace every setting at once, with a way back beside the control. */
+	let settingsBefore = null;
+	async function replaceSettings(next, control) {
+		const before = settings;
+		try {
+			if (!demo) await storeWrite({ ccSettings: next });
+		} catch {
+			setStatus('details-status', tr('saveFailed'));
+			announce(tr('saveFailed'));
+			return;
+		}
+		settings = next;
+		offerUndo(before, control);
+		render();
+	}
+	function offerUndo(before, control) {
+		settingsBefore = before;
+		unsaved.clear();
+		setStatus('hours-status', '');
+		control.after?.($('settings-undo'));
+		$('settings-undo').hidden = false;
+	}
+	$('settings-undo').addEventListener('click', async () => {
+		if (!settingsBefore) return;
+		settings = settingsBefore;
+		settingsBefore = null;
+		await saveSettings();
+		render();
 	});
 	const NOTIFY_KEYS = ['alerts', 'queueReminder', 'resetAlerts', 'weeklyDigest'];
 	/** Ask for the optional notifications permission. Never throws:
@@ -685,28 +783,43 @@
 	// the content script watches — no new permission) to re-fetch usage.
 	// The spinner clears when a newer snapshot lands, or after a timeout
 	// with a plain hint if no tab answered.
-	let refreshTimer = null;
 	function stopRefreshing(hint) {
 		clearTimeout(refreshTimer);
 		refreshTimer = null;
 		const btn = $('refresh');
 		btn.classList.remove('spinning');
 		btn.setAttribute('aria-disabled', 'false');
-		if (hint) { setFreshness(hint, { stale: true, link: true }); announce(hint); }
+		refreshHint = hint || '';
+		if (hint) { renderFreshness(); announce(hint); }
 	}
 	$('refresh').addEventListener('click', async () => {
 		const btn = $('refresh');
 		// aria-disabled, not disabled: disabling would drop focus.
 		if (refreshTimer) return;
+		refreshHint = '';
+		refreshAsked = true;
 		btn.setAttribute('aria-disabled', 'true');
 		btn.classList.add('spinning');
 		setFreshness(shared.t('refreshing', locale));
 		announce(shared.t('refreshing', locale));
 		if (demo) { refreshTimer = setTimeout(() => { stopRefreshing(); renderFreshness(); }, 600); return; }
 		// Timer first: it is also the re-entry guard across the await.
-		refreshTimer = setTimeout(() => stopRefreshing(shared.t('openClaudeRefresh', locale)), 5000);
+		refreshTimer = setTimeout(() => stopRefreshing(tr('noTabAnswered')), 5000);
 		await ext.storage.local.set({ ccRefreshRequest: Date.now() });
 	});
+	/** A claude.ai tab reported on the fetch. */
+	function onFetchStatus() {
+		if (!refreshTimer) return;
+		if (fetchStatus?.state === 'checking') {
+			// A tab is on it: give the request its own full timeout.
+			clearTimeout(refreshTimer);
+			refreshTimer = setTimeout(() => stopRefreshing(tr('fetchFailed')), 25000);
+			return;
+		}
+		stopRefreshing();
+		const age = tr('updated', { age: shared.formatAge(snapshot?.updatedAt, Date.now(), locale) });
+		announce(fetchProblem() || age);
+	}
 
 	$('import-history').addEventListener('change', async (e) => {
 		const file = e.target.files?.[0];
@@ -732,7 +845,7 @@
 			merged = (await storeWrite(write)) || write;
 		} catch {
 			setStatus(statusId, shared.t('importFailed', locale));
-			return;
+			return false;
 		}
 		if (merged.ccSettings) settings = shared.normalizeSettings(merged.ccSettings);
 		if (merged.ccHistory) history = shared.normalizeHistory(merged.ccHistory);
@@ -741,6 +854,7 @@
 		const skipped = (imported || []).some((pt) => pt.t <= (merged.ccHistoryClearedAt || 0));
 		setStatus(statusId, [shared.t(doneKey, locale),
 			skipped ? shared.t('importSkipped', locale) : '', extra].filter(Boolean).join(' '));
+		return true;
 	}
 	$('language').addEventListener('change', async () => { settings = { ...settings, language: $('language').value }; await saveSettings(); render(); });
 	$('badge-mode').addEventListener('change', async () => {
@@ -773,25 +887,35 @@
 		settings = { ...settings, effortLevel: $('effort-level').value };
 		await saveSettings(); render();
 	});
-	const savePeak = async () => {
-		settings = shared.normalizeSettings({ ...settings,
-			peakStartHour: parseFloat($('peak-start').value),
-			peakEndHour: parseFloat($('peak-end').value),
-			peakMultiplier: parseFloat($('peak-multiplier').value) });
-		await saveSettings(); render();
-	};
-	for (const id of ['peak-start', 'peak-end', 'peak-multiplier']) $(id).addEventListener('change', savePeak);
+	/** Save number fields together, or keep them as typed and say why. */
+	function numberGroup(ids, valid, errorKey, patch) {
+		const save = async () => {
+			const values = ids.map((id) => parseFloat($(id).value));
+			const ok = values.every(Number.isFinite) && valid(...values);
+			for (const id of ids) { if (ok) unsaved.delete(id); else unsaved.add(id); }
+			if (!ok) $(ids[ids.length - 1]).closest?.('.block-label')?.after($('hours-status'));
+			setStatus('hours-status', ok ? '' : tr(errorKey));
+			if (!ok) { announce(tr(errorKey)); return; }
+			settings = shared.normalizeSettings({ ...settings, ...patch(...values) });
+			await saveSettings(); render();
+		};
+		for (const id of ids) $(id).addEventListener('change', save);
+	}
+	const validHours = (start, end) => start >= 0 && end <= 24 && start < end;
+	numberGroup(['peak-start', 'peak-end'], validHours, 'hoursInvalid',
+		(start, end) => ({ peakStartHour: start, peakEndHour: end }));
+	numberGroup(['peak-multiplier'], (n) => n >= 1 && n <= 3, 'multiplierInvalid', (n) => ({ peakMultiplier: n }));
 	$('peak-mode').addEventListener('change', async () => {
-		settings = shared.normalizeSettings({ ...settings, peakMode: $('peak-mode').value });
+		const mode = $('peak-mode').value;
+		unsaved.delete('peak-start');
+		unsaved.delete('peak-end');
+		// Choosing "5–11 Pacific" means exactly that: drop custom hours.
+		const { peakStartHour, peakEndHour } = mode === 'pacific' ? shared.DEFAULT_SETTINGS : settings;
+		settings = shared.normalizeSettings({ ...settings, peakMode: mode, peakStartHour, peakEndHour });
 		await saveSettings(); render();
 	});
-	const saveWork = async () => {
-		settings = shared.normalizeSettings({ ...settings,
-			workStartHour: parseFloat($('work-start').value),
-			workEndHour: parseFloat($('work-end').value) });
-		await saveSettings(); render();
-	};
-	for (const id of ['work-start', 'work-end']) $(id).addEventListener('change', saveWork);
+	numberGroup(['work-start', 'work-end'], validHours, 'hoursInvalid',
+		(start, end) => ({ workStartHour: start, workEndHour: end }));
 	$('export-digest').addEventListener('click', () => {
 		if (!shared.weeklyDigest) return;
 		const digest = shared.weeklyDigest(history, snapshot?.usage || null);
@@ -841,10 +965,16 @@
 		download('claude-counter-backup.json', JSON.stringify(backup, null, 2) + '\n', 'application/json');
 		detailsStatus(tr('backupExported'));
 	});
+	function showBackupPreview(parsed) {
+		$('import-preview').hidden = !parsed;
+	}
+	$('import-cancel').addEventListener('click', () => showBackupPreview(null));
 	$('import-backup').addEventListener('change', async (e) => {
 		const file = e.target.files?.[0];
 		e.target.value = ''; // allow re-importing the same file
 		if (!file || !shared.parseBackup) return;
+		showBackupPreview(null);
+		detailsStatus('');
 		if (file.size > (shared.BACKUP_MAX_BYTES || 2 * 1024 * 1024)) {
 			detailsStatus(shared.t('importTooLarge', locale));
 			return;
@@ -854,6 +984,12 @@
 			detailsStatus(shared.t('backupBad', locale));
 			return;
 		}
+		// Say what the file holds, then merge it (one step, as before).
+		const date = parsed.exportedAtMs ? new Date(parsed.exportedAtMs).toLocaleDateString(locale) : file.name || 'JSON';
+		$('import-summary').textContent = tr('importPreview', { date, points: parsed.history?.length || 0 });
+		$('import-preview').hidden = false;
+		$('import-confirm').hidden = true;
+		$('import-cancel').hidden = true;
 		// Merge, never blind-replace: history/profiles union through
 		// the same storage contract as every other write.
 		const write = {};
@@ -861,8 +997,7 @@
 		if (parsed.settings) {
 			write.ccSettings = parsed.settings;
 			// Notification toggles arriving via backup still need the
-			// optional permission. Check before asking: reading the
-			// file may have used up the click a prompt requires.
+			// optional permission, asked for only when not already held.
 			if (!demo && ext?.permissions && NOTIFY_KEYS.some((k) => parsed.settings[k])) {
 				const held = await ext.permissions.contains({ permissions: ['notifications'] }).catch(() => false);
 				if (!held && !(await requestNotifications())) {
@@ -873,7 +1008,9 @@
 		}
 		if (parsed.history) write.ccHistory = shared.mergeHistory(history, parsed.history);
 		if (parsed.profiles) write.ccProfiles = shared.mergeProfiles(profiles || {}, parsed.profiles);
-		await finishImport('details-status', 'backupImported', write, parsed.history, alertsNote);
+		const before = settings;
+		const saved = await finishImport('details-status', 'backupImported', write, parsed.history, alertsNote);
+		if (saved && parsed.settings) { offerUndo(before, $('details-status')); render(); }
 	});
 
 	if (demo) {
@@ -882,7 +1019,7 @@
 	}
 
 	$('version').textContent = `v${ext.runtime.getManifest().version} · `;
-	ext.storage.local.get(['ccSnapshot', 'ccSettings', 'ccHistory', 'ccContext', 'ccProfiles', 'ccDraft', 'ccForecastLog']).then((stored) => {
+	ext.storage.local.get(['ccSnapshot', 'ccSettings', 'ccHistory', 'ccContext', 'ccProfiles', 'ccDraft', 'ccForecastLog', 'ccFetchStatus', 'ccQueueReminder']).then((stored) => {
 		snapshot = stored.ccSnapshot || null;
 		settings = shared.normalizeSettings(stored.ccSettings);
 		history = shared.normalizeHistory(stored.ccHistory);
@@ -890,6 +1027,8 @@
 		profiles = stored.ccProfiles || null;
 		draft = stored.ccDraft || null;
 		observations = stored.ccForecastLog || [];
+		fetchStatus = stored.ccFetchStatus || null;
+		armedReminder = stored.ccQueueReminder || null;
 		render();
 	});
 	let renderQueued = false;
@@ -900,15 +1039,17 @@
 	};
 	ext.storage.onChanged.addListener((changes, area) => {
 		if (area !== 'local') return;
-		if (!['ccSnapshot', 'ccSettings', 'ccHistory', 'ccContext', 'ccProfiles', 'ccDraft', 'ccForecastLog']
+		if (!['ccSnapshot', 'ccSettings', 'ccHistory', 'ccContext', 'ccProfiles', 'ccDraft', 'ccForecastLog', 'ccFetchStatus', 'ccQueueReminder']
 			.some((k) => changes[k])) return;
-		if (changes.ccSnapshot) { snapshot = changes.ccSnapshot.newValue || null; if (refreshTimer) { stopRefreshing(); announce(tr('updated', { age: shared.formatAge(snapshot?.updatedAt, Date.now(), locale) })); } }
+		if (changes.ccSnapshot) { snapshot = changes.ccSnapshot.newValue || null; refreshHint = ''; if (refreshTimer) { stopRefreshing(); announce(tr('updated', { age: shared.formatAge(snapshot?.updatedAt, Date.now(), locale) })); } }
 		if (changes.ccSettings) settings = shared.normalizeSettings(changes.ccSettings.newValue);
 		if (changes.ccHistory) history = shared.normalizeHistory(changes.ccHistory.newValue);
 		if (changes.ccContext) context = changes.ccContext.newValue || null;
 		if (changes.ccProfiles) profiles = changes.ccProfiles.newValue || null;
 		if (changes.ccDraft) draft = changes.ccDraft.newValue || null;
 		if (changes.ccForecastLog) observations = changes.ccForecastLog.newValue || [];
+		if (changes.ccQueueReminder) armedReminder = changes.ccQueueReminder.newValue || null;
+		if (changes.ccFetchStatus) { fetchStatus = changes.ccFetchStatus.newValue || null; onFetchStatus(); }
 		queueRender();
 	});
 	// Countdowns/freshness/peak must not freeze while popup is open.

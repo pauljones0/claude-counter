@@ -243,6 +243,18 @@
 		}
 	}
 
+	/** Busy hours really in force. Pacific defaults to 5-11; local mode
+	 * uses the configured hours as-is. Explicit non-default hours
+	 * override either zone. */
+	function peakWindow(settings = {}) {
+		const s = base.normalizeSettings ? base.normalizeSettings(settings) : settings;
+		const pacific = s.peakMode !== 'local';
+		return {
+			start: pacific && s.peakStartHour === 9 ? 5 : (num(s.peakStartHour) ?? 5),
+			end: pacific && s.peakEndHour === 17 ? 11 : (num(s.peakEndHour) ?? 11)
+		};
+	}
+
 	/**
 	 * Peak model: weekday 05:00-11:00 America/Los_Angeles by default
 	 * (settings peakMode 'pacific' | 'local' | 'off'; peakStartHour /
@@ -259,10 +271,7 @@
 		if (usage && base.isNoFiveHourPlan && base.isNoFiveHourPlan(usage)) return null;
 		if (usage && typeof usage.plan === 'string' && /ultra/i.test(usage.plan)) return null;
 		const pacific = s.peakMode !== 'local';
-		// Pacific defaults 5-11; local mode keeps the user's configured
-		// hours as-is. Explicit non-default hours override either zone.
-		const start = pacific && s.peakStartHour === 9 ? 5 : (num(s.peakStartHour) ?? 5);
-		const end = pacific && s.peakEndHour === 17 ? 11 : (num(s.peakEndHour) ?? 11);
+		const { start, end } = peakWindow(s);
 		const multiplier = num(s.peakMultiplier) ?? 1.25;
 		let weekday, hourFloat;
 		if (pacific) {
@@ -360,41 +369,82 @@
 	}
 
 	// ---------- Queue-at-reset reminder (local only, no auto-send) ----------
+	const REMINDER_LATE_MS = 24 * 3600000;
+
+	/** Every window with a known percentage, main windows first. */
+	function limitWindows(usage) {
+		const resetOf = (w) => (base.parseResetMs ? base.parseResetMs(w?.resets_at) : null);
+		const out = [];
+		for (const [key, name] of [['five_hour', 'session'], ['seven_day', 'weekly']]) {
+			const pct = num(usage?.[key]?.utilization);
+			if (pct !== null) out.push({ window: name, pct, resetMs: resetOf(usage[key]), main: true });
+		}
+		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
+			const pct = num(b?.pct);
+			if (pct === null) continue;
+			const label = String(b.label || b.key || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 40);
+			if (label) out.push({ window: label, pct, resetMs: resetOf(b), main: false });
+		}
+		return out;
+	}
+
+	/** The reset that ends a full stop: with the session and the week
+	 * both used up, only the later one lets work continue. */
+	function blockingReset(windows, nowMs) {
+		const blocked = windows.filter((w) => w.main && w.pct >= 100 && w.resetMs > nowMs);
+		return blocked.length ? blocked.reduce((a, b) => (b.resetMs > a.resetMs ? b : a)) : null;
+	}
+
 	/**
-	 * Pure state for "remind me when the binding limit resets".
-	 * armed: {resetMs, notifiedForMs} persisted by the caller.
-	 * Returns {nextResetMs, shouldNotify, armed} — notify exactly
-	 * once per reset, never sends anything itself.
+	 * The reset worth waiting for: the last exhausted main window, or
+	 * else the tightest limit (a model cap included). Null when that
+	 * limit has no known future reset; naming another one would mislead.
+	 * @returns {{resetMs: number, window: string}|null} window is
+	 *   'session', 'weekly', or a model label.
+	 */
+	function reminderTarget(usage, nowMs = Date.now()) {
+		const windows = limitWindows(usage);
+		const target = blockingReset(windows, nowMs)
+			|| windows.reduce((best, w) => (!best || w.pct > best.pct ? w : best), null);
+		return target?.resetMs > nowMs ? { resetMs: target.resetMs, window: target.window } : null;
+	}
+
+	/**
+	 * Pure state for the one-shot "remind me at the reset". `armed` is
+	 * {resetMs, window, notifiedForMs}, persisted by the caller, which
+	 * turns the setting off once the reminder has fired. An armed reset
+	 * is kept even if another limit becomes tighter, and moves only
+	 * when work would still be blocked at that time. A reset missed
+	 * while nothing was running is announced late, up to a day.
 	 */
 	function queueReminderState(usage, settings = {}, armed = null, nowMs = Date.now(), orgId = null) {
 		const s = base.normalizeSettings ? base.normalizeSettings(settings) : settings;
 		if (!s.queueReminder) return { nextResetMs: null, shouldNotify: false, armed: null };
-		const resets = [usage?.five_hour, usage?.seven_day]
-			.map((w) => (base.parseResetMs ? base.parseResetMs(w?.resets_at) : null))
-			.filter((ms) => ms && ms > nowMs);
-		const nextResetMs = resets.length ? Math.min(...resets) : null;
+		const windows = limitWindows(usage);
 		// A reminder armed for another account says nothing about this
 		// one. Arms carry their org; untagged ones predate the tag.
 		const foreign = !!(armed?.orgId && orgId && armed.orgId !== orgId);
-		const prevArmed = !foreign && armed && num(armed.resetMs) ? armed : null;
-		const owner = orgId || prevArmed?.orgId;
+		const prev = !foreign && armed && num(armed.resetMs) ? armed : null;
+		const owner = orgId || prev?.orgId;
 		const tag = owner ? { orgId: owner } : {};
-		// Expire stale arms: re-enabling weeks later must not fire for
-		// a long-past reset.
-		if (prevArmed && nowMs > prevArmed.resetMs + 3600000) {
-			return { nextResetMs, shouldNotify: false,
-				armed: nextResetMs ? { resetMs: nextResetMs, notifiedForMs: prevArmed.resetMs, ...tag } : null };
+		const wait = (target, notifiedForMs = null) => ({
+			nextResetMs: target?.resetMs ?? null, shouldNotify: false,
+			armed: target ? { resetMs: target.resetMs, window: target.window ?? null, notifiedForMs, ...tag } : null
+		});
+		const pending = prev && prev.notifiedForMs !== prev.resetMs;
+		if (pending) {
+			const blocking = blockingReset(windows, nowMs);
+			if (blocking && blocking.resetMs > prev.resetMs + 60000) return wait(blocking);
+			if (nowMs >= prev.resetMs && nowMs <= prev.resetMs + REMINDER_LATE_MS) {
+				return { nextResetMs: null, shouldNotify: true, armed: { ...prev, notifiedForMs: prev.resetMs, ...tag } };
+			}
+			// Reported reset times wobble slightly; same window, same reset.
+			if (nowMs < prev.resetMs && (!windows.length
+				|| windows.some((w) => w.resetMs && Math.abs(w.resetMs - prev.resetMs) < 60000))) return wait(prev);
 		}
-		if (prevArmed && nowMs >= prevArmed.resetMs && prevArmed.notifiedForMs !== prevArmed.resetMs) {
-			return {
-				nextResetMs, shouldNotify: true,
-				armed: { resetMs: nextResetMs || prevArmed.resetMs, notifiedForMs: prevArmed.resetMs, ...tag }
-			};
-		}
-		return {
-			nextResetMs, shouldNotify: false,
-			armed: nextResetMs ? { resetMs: nextResetMs, notifiedForMs: prevArmed?.notifiedForMs ?? null, ...tag } : prevArmed
-		};
+		const target = reminderTarget(usage, nowMs);
+		return target ? wait(target, prev?.notifiedForMs ?? null)
+			: { nextResetMs: null, shouldNotify: false, armed: foreign ? null : prev };
 	}
 
 	// ---------- Tick scheduling (event-driven timers) ----------
@@ -403,10 +453,12 @@
 	 * while a per-second countdown is live (cache timer, reset <60s),
 	 * otherwise wake at the next minute boundary (pace/markers are
 	 * minute-granular) — and never tick while hidden (caller pauses
-	 * and re-arms on visibilitychange). Returns ms or null = pause.
+	 * and re-arms on visibilitychange), except once at an armed
+	 * reminder's reset. Returns ms or null = pause.
 	 */
-	function nextTickDelayMs({ nowMs = Date.now(), hidden = false, cacheUntilMs = null, resetMsList = [] } = {}) {
-		if (hidden) return null;
+	function nextTickDelayMs({ nowMs = Date.now(), hidden = false, cacheUntilMs = null, resetMsList = [], reminderMs = null } = {}) {
+		// setTimeout overflows past 2^31 ms and would fire at once.
+		if (hidden) return reminderMs > nowMs ? Math.min(reminderMs - nowMs + 1000, 2 ** 31 - 1) : null;
 		const perSecond = (cacheUntilMs && cacheUntilMs > nowMs)
 			|| resetMsList.some((ms) => ms && ms > nowMs && ms - nowMs < 60000);
 		const period = perSecond ? 1000 : 60000;
@@ -531,7 +583,7 @@
 		makeSnapshot, mergeSnapshot, snapshotStaleInfo, hasUsableUsage, isAllZeroUsage,
 		isRetryableStatus, retryDelayMs,
 		parseLimitRefused, extractStreamLimit, applyUsageFloor,
-		pacificPeakInfo, workingPace, queueReminderState, nextTickDelayMs,
+		pacificPeakInfo, peakWindow, workingPace, reminderTarget, queueReminderState, nextTickDelayMs,
 		validateBridgeRequest, validateBridgeEvent, BRIDGE_KINDS, BRIDGE_EVENT_TYPES,
 	});
 	CC.shared = base;
