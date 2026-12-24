@@ -10,8 +10,8 @@
   "name": "claude-counter",
   "private": true,
   "scripts": {
-    "lint": "eslint src test companion eslint.config.mjs",
-    "test": "node --test \"test/*.test.mjs\""
+    "lint": "eslint --max-warnings 0 src test companion scripts eslint.config.mjs",
+    "test": "node --test test/*.test.mjs"
   },
   "version": "0.6.0"
 }

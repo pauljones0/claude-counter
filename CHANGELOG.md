@@ -6,6 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed (build and release)
+- Package checksums no longer depend on the builder's umask or on whether
+  `zip` is installed; single-target builds no longer checksum old archives.
+- `bump-version.sh` also syncs `package-lock.json` (was stuck at 0.5.0).
+- `npm test` works on Node 20, the declared minimum; CI covers 20, 22, 24.
+
 ### Added (power-user gaps)
 - Claude Code statusline: `companion/statusline.mjs -` reads the live
   limits and context Claude Code pipes in, with reset countdowns.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bump-version.sh — Sync a new version across every place it lives:
-# the three manifests, package.json, companion/lib.mjs, and the
+# the three manifests, package.json, package-lock.json, companion/lib.mjs, and the
 # CHANGELOG ([Unreleased] becomes [X.Y.Z] - <date>).
 #
 # Usage: scripts/bump-version.sh 0.5.0
@@ -26,9 +26,18 @@ for name in ["manifest.json", "manifest_chrome.json", "manifest_firefox.json", "
         data = json.load(f)
     data["version"] = version
     with open(name, "w") as f:
-        json.dump(data, f, indent=2)
+        json.dump(data, f, indent=2, ensure_ascii=False)
         f.write("\n")
     print(f"{name}: {version}")
+
+# The lockfile repeats the version at the top level and for the root package.
+with open("package-lock.json") as f:
+    lock = json.load(f)
+lock["version"] = lock["packages"][""]["version"] = version
+with open("package-lock.json", "w") as f:
+    json.dump(lock, f, indent=2, ensure_ascii=False)
+    f.write("\n")
+print(f"package-lock.json: {version}")
 
 with open("companion/lib.mjs") as f:
     lib = f.read()
