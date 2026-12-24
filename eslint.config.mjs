@@ -7,7 +7,10 @@ export default [
 		ignores: ['src/vendor/**', 'dist/**', 'userscript/**']
 	},
 	{
-		files: ['src/**/*.js', 'test/**/*.mjs', 'companion/**/*.mjs', 'eslint.config.mjs'],
+		linterOptions: { reportUnusedDisableDirectives: 'error' }
+	},
+	{
+		files: ['src/**/*.js', 'test/**/*.mjs', 'companion/**/*.mjs', 'scripts/**/*.mjs', 'eslint.config.mjs'],
 		languageOptions: {
 			ecmaVersion: 2022,
 			sourceType: 'script',
@@ -22,7 +25,8 @@ export default [
 				TextEncoder: 'readonly', TextDecoder: 'readonly',
 				crypto: 'readonly', fetch: 'readonly', Request: 'readonly',
 				AbortController: 'readonly', importScripts: 'readonly',
-				module: 'readonly', process: 'readonly'
+				module: 'readonly', process: 'readonly', performance: 'readonly',
+				Buffer: 'readonly'
 			}
 		},
 		rules: {
@@ -37,11 +41,28 @@ export default [
 			'no-unreachable': 'error',
 			'no-constant-condition': ['error', { checkLoops: false }],
 			'no-unsafe-optional-chaining': 'error',
+			'no-var': 'error',
+			'no-redeclare': 'error',
+			'no-dupe-args': 'error',
+			'no-dupe-else-if': 'error',
+			'no-duplicate-case': 'error',
+			'no-fallthrough': 'error',
+			'no-const-assign': 'error',
+			'no-self-assign': 'error',
+			'no-self-compare': 'error',
+			'no-unsafe-finally': 'error',
+			'no-unsafe-negation': 'error',
+			'no-async-promise-executor': 'error',
+			'no-constant-binary-expression': 'error',
+			'no-throw-literal': 'error',
+			'array-callback-return': 'error',
+			'use-isnan': 'error',
+			'valid-typeof': 'error',
 			eqeqeq: ['error', 'smart']
 		}
 	},
 	{
-		files: ['test/**/*.mjs', 'companion/**/*.mjs', 'eslint.config.mjs'],
+		files: ['test/**/*.mjs', 'companion/**/*.mjs', 'scripts/**/*.mjs', 'eslint.config.mjs'],
 		languageOptions: { sourceType: 'module' }
 	}
 ];

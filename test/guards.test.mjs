@@ -74,6 +74,9 @@ test('version consistency: manifests, package.json, companion, CHANGELOG agree',
 	assert.equal(new Set(versions).size, 1, `manifest versions disagree: ${versions}`);
 	const pkg = JSON.parse(read('package.json'));
 	assert.equal(pkg.version, versions[0], 'package.json version');
+	const lock = JSON.parse(read('package-lock.json'));
+	assert.equal(lock.version, versions[0], 'package-lock.json version');
+	assert.equal(lock.packages[''].version, versions[0], 'package-lock.json root package version');
 	assert.match(read('companion/lib.mjs'), new RegExp(`version: '${versions[0].replace(/\./g, '\\.')}'`), 'companion version');
 	assert.match(read('CHANGELOG.md'), new RegExp(`## \\[${versions[0].replace(/\./g, '\\.')}\\]`), 'CHANGELOG entry');
 });

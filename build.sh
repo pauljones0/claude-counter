@@ -73,79 +73,51 @@ COMMON_FILES=(
   LICENSE
 )
 
-# Create a zip archive with forward-slash paths (required by Firefox addon linter).
-# Uses zip if available, otherwise falls back to Python (cross-platform).
-# PowerShell's Compress-Archive writes backslash paths on Windows, which Firefox rejects.
+# Write a reproducible archive straight from the working tree. Everything
+# that varies between machines is pinned: entry order (byte-sorted),
+# timestamps, permissions (so umask cannot leak in), host OS and
+# compression level. There is one writer on purpose: Info-ZIP and Python
+# compress differently, so a fallback would change SHA256SUMS.
+# (A Python linked against a different zlib may still compress differently.)
 create_archive() {
-  local staging_dir="$1"
+  local manifest="$1"
   local output_path="$2"
-  # Reproducible archives: normalize mtimes so SHA256SUMS attests
-  # content, not build time.
-  find "$staging_dir" -exec touch -t 202001010000 {} +
-
-  if command -v zip &>/dev/null; then
-    (cd "$staging_dir" && find . -type f | LC_ALL=C sort | zip -X -q "$(cd "$SCRIPT_DIR" && pwd)/$output_path" -@)
-  else
-    # Cross-platform fallback using Python's zipfile (guarantees forward slashes)
-    python3 -c "
-import zipfile, os, sys
-staging = sys.argv[1]
-output = sys.argv[2]
-with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as zf:
-    for root, dirs, files in os.walk(staging):
-        dirs.sort()
-        for f in sorted(files):
-            abs_path = os.path.join(root, f)
-            arc_name = os.path.relpath(abs_path, staging).replace(os.sep, '/')
-            zf.write(abs_path, arc_name)
-" "$staging_dir" "$SCRIPT_DIR/$output_path"
-  fi
+  rm -f "$output_path"
+  python3 - "$manifest" "$output_path" "${COMMON_FILES[@]}" <<'PY'
+import sys, zipfile
+manifest, output, *files = sys.argv[1:]
+entries = {name: name for name in files}
+if len(entries) != len(files):
+    sys.exit("build.sh: duplicate entry in COMMON_FILES")
+entries["manifest.json"] = manifest
+with zipfile.ZipFile(output, "w") as zf:
+    for name in sorted(entries):
+        info = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
+        info.create_system = 3  # Unix, even when built on Windows
+        info.external_attr = 0o100644 << 16
+        info.compress_type = zipfile.ZIP_DEFLATED
+        with open(entries[name], "rb") as f:
+            zf.writestr(info, f.read(), compresslevel=9)
+PY
 }
+
+BUILT=()
 
 build_chrome() {
   local OUT="${DIST_DIR}/claude-counter-${VERSION}-chrome.zip"
-  local STAGING="${DIST_DIR}/_chrome_staging"
-
   echo "  Packaging Chrome extension..."
-  rm -rf "$STAGING"
-  mkdir -p "$STAGING"
-
-  for f in "${COMMON_FILES[@]}"; do
-    mkdir -p "$STAGING/$(dirname "$f")"
-    cp "$f" "$STAGING/$f"
-  done
-
-  # Use Chrome-specific manifest (no gecko settings)
-  cp manifest_chrome.json "$STAGING/manifest.json"
-
-  rm -f "$OUT"
-  create_archive "$STAGING" "$OUT"
-
-  rm -rf "$STAGING"
+  # Chrome-specific manifest (service worker, no gecko settings)
+  create_archive manifest_chrome.json "$OUT"
+  BUILT+=("$OUT")
   echo "  -> $OUT"
 }
 
 build_firefox() {
-  local OUT="${DIST_DIR}/claude-counter-${VERSION}-firefox.xpi"
-  local STAGING="${DIST_DIR}/_firefox_staging"
-
-  echo "  Packaging Firefox extension..."
-  rm -rf "$STAGING"
-  mkdir -p "$STAGING"
-
-  for f in "${COMMON_FILES[@]}"; do
-    mkdir -p "$STAGING/$(dirname "$f")"
-    cp "$f" "$STAGING/$f"
-  done
-
-  # Use Firefox-specific manifest (with gecko settings)
-  cp manifest_firefox.json "$STAGING/manifest.json"
-
   # Firefox .xpi is just a zip with a different extension
-  rm -f "$OUT"
-  create_archive "$STAGING" "$OUT"
-
-  rm -rf "$STAGING"
+  local OUT="${DIST_DIR}/claude-counter-${VERSION}-firefox.xpi"
+  echo "  Packaging Firefox extension..."
+  create_archive manifest_firefox.json "$OUT"
+  BUILT+=("$OUT")
   echo "  -> $OUT"
 }
 
@@ -205,14 +177,13 @@ PY
 
 CHECKSUMS="${DIST_DIR}/SHA256SUMS.txt"
 : > "$CHECKSUMS"
-for archive in "${DIST_DIR}/claude-counter-${VERSION}-chrome.zip" "${DIST_DIR}/claude-counter-${VERSION}-firefox.xpi"; do
-  if [ -f "$archive" ]; then
-    verify_archive "$archive"
-    if command -v sha256sum &>/dev/null; then
-      (cd "$DIST_DIR" && sha256sum "$(basename "$archive")") >> "$CHECKSUMS"
-    else
-      (cd "$DIST_DIR" && shasum -a 256 "$(basename "$archive")") >> "$CHECKSUMS"
-    fi
+# Only what this run built: a leftover archive must not be re-attested.
+for archive in "${BUILT[@]}"; do
+  verify_archive "$archive"
+  if command -v sha256sum &>/dev/null; then
+    (cd "$DIST_DIR" && sha256sum "$(basename "$archive")") >> "$CHECKSUMS"
+  else
+    (cd "$DIST_DIR" && shasum -a 256 "$(basename "$archive")") >> "$CHECKSUMS"
   fi
 done
 echo "  -> $CHECKSUMS"

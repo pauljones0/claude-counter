@@ -30,11 +30,13 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout (full history for changelog)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -57,6 +59,10 @@ jobs:
                    "manifest_firefox.json", "package.json"]
           bad = {f: json.load(open(f))["version"] for f in files
                  if json.load(open(f))["version"] != version}
+          lock = json.load(open("package-lock.json"))
+          for v in (lock["version"], lock["packages"][""]["version"]):
+              if v != version:
+                  bad["package-lock.json"] = v
           if bad:
               sys.exit(f"tag v{version} disagrees with: {bad} "
                        "(run scripts/bump-version.sh and re-tag)")
@@ -70,22 +76,22 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Test gate
-        run: node --test "test/*.test.mjs"
+        run: npm test
 
       - name: Lint gate
         run: npm run lint
 
       - name: Syntax check
         run: |
-          for f in src/shared/*.js companion/*.mjs src/background.js \
-                   src/popup/popup.js src/welcome/welcome.js \
-                   src/content/*.js src/injected/bridge.js \
-                   eslint.config.mjs; do
-            node --check "$f"
-          done
+          git ls-files -z '*.js' '*.mjs' ':!userscript' \
+            | xargs -0 -n 1 node --check
 
-      - name: Build Chrome zip + Firefox xpi (verifies contents, emits checksums)
-        run: bash build.sh
+      - name: Build Chrome zip + Firefox xpi twice; checksums must match
+        run: |
+          bash build.sh
+          cp dist/SHA256SUMS.txt "$RUNNER_TEMP/first.txt"
+          (umask 077 && TZ=Asia/Tokyo bash build.sh)
+          diff "$RUNNER_TEMP/first.txt" dist/SHA256SUMS.txt
 
       - name: Verify artifacts and checksums
         env:

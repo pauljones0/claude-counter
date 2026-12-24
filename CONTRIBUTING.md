@@ -18,7 +18,7 @@ devDependency is ESLint; if you install it, use
 ## Before you open a PR
 
 ```bash
-node --test "test/*.test.mjs"   # unit + DOM-shim + security-guard tests
+npm test                        # unit + DOM-shim + security-guard tests
 npm run lint                    # ESLint flat config (if installed)
 bash build.sh                   # packages + content verification + SHA256SUMS
 ```
