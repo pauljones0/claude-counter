@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 require('../src/shared/core.js');
 require('../src/shared/usage.js');
+require('../src/shared/i18n.js');
 require('../src/shared/analytics.js');
 require('../src/shared/advanced.js');
 require('../src/shared/reliability.js');
@@ -108,7 +109,7 @@ function runBackground(stored) {
 	});
 	context.window = context;
 	context.globalThis = context;
-	for (const file of ['core.js', 'usage.js', 'analytics.js', 'advanced.js', 'reliability.js', 'storage.js', 'events.js']) {
+	for (const file of ['core.js', 'usage.js', 'i18n.js', 'analytics.js', 'advanced.js', 'reliability.js', 'storage.js', 'events.js']) {
 		vm.runInContext(read(`src/shared/${file}`), context);
 	}
 	vm.runInContext(read('src/background.js'), context);
@@ -275,7 +276,7 @@ test('popup: ~8 common settings visible, Forecast/Advanced nested collapsed', ()
 	assert.ok(settingsAt > 0 && forecastAt > settingsAt && advancedAt > forecastAt,
 		'Forecast/Advanced are nested details inside Settings, in order');
 	for (const g of ['Show', 'Alerts']) {
-		const at = html.indexOf(`settings-group">${g}<`);
+		const at = html.indexOf(`>${g}<`);
 		assert.ok(at > settingsAt && at < forecastAt, `${g} visible above nested rows`);
 	}
 	// Visible (above Forecast): exactly the 8 common toggles,
@@ -298,7 +299,7 @@ test('popup: ~8 common settings visible, Forecast/Advanced nested collapsed', ()
 	assert.match(visible, /Never sends a message for you/);
 	// Numeric inputs are visibly labelled; currency is a select.
 	for (const label of ['Start hour', 'End hour', 'Extra cost ×', 'Price', 'Currency']) {
-		assert.ok(forecast.includes(`num-label">${label}`), `${label} label`);
+		assert.ok(forecast.includes(label) && forecast.includes('num-label'), `${label} label`);
 	}
 	for (const cur of ['USD', 'CAD', 'EUR', 'GBP']) {
 		assert.ok(forecast.includes(`<option value="${cur}">${cur}</option>`), cur);

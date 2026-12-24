@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const shared = require('../src/shared/core.js');
 require('../src/shared/usage.js');
+require('../src/shared/i18n.js');
 const popupHtml = readFileSync(new URL('../src/popup/popup.html', import.meta.url), 'utf8');
 const popupJs = readFileSync(new URL('../src/popup/popup.js', import.meta.url), 'utf8');
 
@@ -91,7 +92,7 @@ function runPopup(demo) {
 	});
 	context.window = context;
 	context.globalThis = context;
-	for (const file of ['core.js', 'usage.js', 'analytics.js', 'advanced.js', 'reliability.js', 'storage.js', 'events.js']) {
+	for (const file of ['core.js', 'usage.js', 'i18n.js', 'analytics.js', 'advanced.js', 'reliability.js', 'storage.js', 'events.js']) {
 		vm.runInContext(readFileSync(new URL(`../src/shared/${file}`, import.meta.url), 'utf8'), context);
 	}
 	vm.runInContext(popupJs, context);
@@ -230,7 +231,7 @@ test('tokens smoke: computeConversationMetrics runs (TDZ regression)', async () 
 	const context = vm.createContext({ console, setTimeout, clearTimeout, Date, Math, JSON, Intl, URL });
 	context.window = context;
 	context.globalThis = context;
-	for (const file of ['core.js', 'usage.js', 'analytics.js', 'advanced.js', 'reliability.js', 'storage.js', 'events.js']) {
+	for (const file of ['core.js', 'usage.js', 'i18n.js', 'analytics.js', 'advanced.js', 'reliability.js', 'storage.js', 'events.js']) {
 		vm.runInContext(readFileSync(new URL(`../src/shared/${file}`, import.meta.url), 'utf8'), context);
 	}
 	vm.runInContext(readFileSync(new URL('../src/content/constants.js', import.meta.url), 'utf8'), context);
@@ -326,7 +327,7 @@ test('welcome: single column, steps + CTA near top, Example mock, badge visual',
 	// Example-labelled popup mock + toolbar badge visual; no composer
 	// row, no recommendation.
 	assert.match(welcome, /mock-popup/);
-	assert.match(welcome, /example-label">Example</);
+	assert.match(welcome, /example-label"[^>]*>Example</);
 	assert.match(welcome, /toolbar-visual/);
 	assert.match(welcome, /toolbar-badge">27</);
 	assert.doesNotMatch(welcome, /mock-composer|mock-recommendation|mock-runs-out/);

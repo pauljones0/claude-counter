@@ -23,7 +23,7 @@ jobs:
           npm run lint
       - name: Syntax check
         run: |
-          for f in src/shared/core.js src/shared/usage.js src/shared/analytics.js src/shared/advanced.js src/shared/reliability.js src/shared/storage.js src/shared/events.js companion/lib.mjs companion/mcp-server.mjs companion/statusline.mjs src/background.js src/popup/popup.js src/welcome/welcome.js src/content/*.js src/injected/bridge.js eslint.config.mjs; do
+          for f in src/shared/core.js src/shared/usage.js src/shared/i18n.js src/shared/analytics.js src/shared/advanced.js src/shared/reliability.js src/shared/storage.js src/shared/events.js companion/lib.mjs companion/mcp-server.mjs companion/statusline.mjs src/background.js src/popup/popup.js src/welcome/welcome.js src/content/*.js src/injected/bridge.js eslint.config.mjs; do
             node --check "$f"
           done
       - name: Manifests valid, files exist, version consistent
@@ -51,5 +51,7 @@ jobs:
               sys.exit(f"version disagreement: {versions}")
           print("version consistent:", versions.pop())
           PY
+      - name: Page payload budget
+        run: node scripts/profile.mjs
       - name: Build packages (verifies contents, emits SHA256SUMS.txt)
         run: bash build.sh

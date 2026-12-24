@@ -2,7 +2,17 @@
 // Welcome/guide page: static content plus a storage-aware checklist.
 // Reads storage.local only (no writes, no network): a step ticks
 // itself when the extension can tell it is already done.
-document.documentElement.lang = (navigator.language || 'en').slice(0, 2);
+(() => {
+	const shared = globalThis.ClaudeCounter?.shared;
+	const locale = shared?.resolveLocale
+		? shared.resolveLocale(navigator.language, null) : (navigator.language || 'en').slice(0, 2);
+	document.documentElement.lang = locale;
+	if (shared?.t) {
+		for (const el of document.querySelectorAll('[data-i18n]')) {
+			el.textContent = shared.t(el.dataset.i18n, locale);
+		}
+	}
+})();
 
 (() => {
 	const ext = globalThis.browser || globalThis.chrome;

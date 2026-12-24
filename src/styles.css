@@ -73,7 +73,8 @@
 .cc-bar__fill {
 	width: 0%;
 	height: 100%;
-	background: var(--cc-fill);
+	background: var(--cc-quiet, var(--cc-fill));
+	opacity: .72;
 	/* No width transition: the fill must always match its label. */
 	border-radius: var(--cc-radius);
 }
@@ -81,7 +82,10 @@
 
 
 .cc-bar__fill.cc-warn { background: var(--cc-fill-warn); }
-/* Severity encoding: same states as the popup bars. */
+/* Same colour rule as the popup: charcoal by default, accent on the
+   tightest bar, red only under 10% left. */
+.cc-bar__fill.binding { background: var(--cc-fill); opacity: 1; }
+.cc-bar__fill.low { background: var(--cc-sev-risk, var(--cc-fill-warn)); opacity: 1; }
 .cc-bar__fill.sev-ok { background: var(--cc-sev-ok, var(--cc-fill)); }
 .cc-bar__fill.sev-watch { background: var(--cc-sev-watch, var(--cc-fill)); }
 .cc-bar__fill.sev-risk, .cc-bar__fill.sev-limit { background: var(--cc-sev-risk, var(--cc-fill-warn)); }

@@ -47,7 +47,7 @@ git push origin main vX.Y.Z
   no remote code. New permissions need a strong reason and a README +
   PRIVACY.md update in the same PR.
 - Pure logic goes in the matching `src/shared/` module with a test
-  (load order: core -> usage -> analytics -> advanced -> reliability
+  (load order: core -> usage -> i18n -> analytics -> advanced -> reliability
   -> storage -> events; see ARCHITECTURE.md). DOM work stays in
   `src/content/ui.js`; storage merge semantics belong in
   `src/shared/storage.js`, never inline at a call site.

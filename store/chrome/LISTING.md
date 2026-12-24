@@ -9,7 +9,7 @@ Independent tool, not affiliated with Anthropic. Do not use Anthropic logos.
 - Regenerate screenshots after UI changes; verify dimensions before upload.
 
 ## Summary (<=132 chars)
-Shows token count, cache timer, pace forecast, and session/weekly usage bars on claude.ai. Local only.
+Shows messages left, session/weekly usage bars, token count, and cache timer on claude.ai. Local only.
 
 ## Single purpose
 Show Claude usage limits, pace, and token/context estimates inside claude.ai and the toolbar popup.

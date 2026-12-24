@@ -87,12 +87,19 @@
 		element.addEventListener('pointerleave', (e) => {
 			if (e.pointerType === 'mouse') hide();
 		});
+
+		element.addEventListener('focus', show);
+		element.addEventListener('blur', hide);
+		if (!element.hasAttribute('tabindex') && element.tabIndex < 0) {
+			element.tabIndex = 0;
+		}
 	}
 
 	function makeTooltip(text) {
 		const tip = document.createElement('div');
 		tip.className = 'bg-bg-500 text-text-000 cc-tooltip';
 		tip.setAttribute('data-cc', 'tooltip');
+		tip.setAttribute('role', 'tooltip');
 		tip.textContent = text;
 		document.body.appendChild(tip);
 		return tip;
@@ -181,6 +188,9 @@
 			applyBarChrome(this.lengthBar, { fillWarn: fillColor });
 			applyBarChrome(this.sessionBar, { fillWarn: CC.COLORS.RED_WARNING });
 			applyBarChrome(this.weeklyBar, { fillWarn: CC.COLORS.RED_WARNING });
+			const quiet = chrome.boldColor;
+			if (this.sessionBar) this.sessionBar.style.setProperty('--cc-quiet', quiet);
+			if (this.weeklyBar) this.weeklyBar.style.setProperty('--cc-quiet', quiet);
 		}
 
 		initialize() {
@@ -284,6 +294,8 @@
 			this.usageLine.className =
 				'text-text-400 text-[12px] cc-usageRow cc-hidden flex flex-row items-center gap-3 w-full';
 			this.usageLine.setAttribute('data-cc', 'usage');
+			this.usageLine.setAttribute('role', 'group');
+			this.usageLine.setAttribute('aria-label', 'Claude usage');
 
 			this.sessionUsageSpan = document.createElement('span');
 			this.sessionUsageSpan.className = 'cc-usageText';
@@ -355,7 +367,7 @@
 
 			this.refreshProgressChrome();
 
-			this.usageLine.addEventListener('click', async () => {
+			const refreshFromRow = async () => {
 				if (!this.onUsageRefresh || this.refreshingUsage) return;
 				this.refreshingUsage = true;
 				this.usageLine.classList.add('cc-usageRow--dim');
@@ -365,7 +377,15 @@
 					this.usageLine.classList.remove('cc-usageRow--dim');
 					this.refreshingUsage = false;
 				}
+			};
+			this.usageLine.addEventListener('click', refreshFromRow);
+			this.usageLine.addEventListener('keydown', (e) => {
+				if (e.key === 'Enter' || e.key === ' ') {
+					e.preventDefault();
+					refreshFromRow();
+				}
 			});
+			this.usageLine.tabIndex = 0;
 		}
 
 		_setupTooltips() {
@@ -687,22 +707,33 @@
 			const binding = CC.shared?.bindingUsage ? CC.shared.bindingUsage(usage) : null;
 			const paceAll = CC.shared?.paceForecast ? CC.shared.paceForecast(usage) : {};
 			const leadLeft = !this.settings || this.settings.usageDisplay !== 'used';
+			const locale = CC.shared?.resolveLocale
+				? CC.shared.resolveLocale(globalThis.navigator?.language, this.settings?.language) : 'en';
 			const plainPct = (raw) => leadLeft
-				? `${Math.round(100 - raw)}% left` : `${Math.round(raw)}% used`;
-			const applyWindow = (span, fill, tip, label, win, pace, isBinding) => {
+				? (CC.shared?.tf ? CC.shared.tf('pctLeft', locale, { n: Math.round(100 - raw) }) : `${Math.round(100 - raw)}% left`)
+				: (CC.shared?.tf ? CC.shared.tf('pctUsed', locale, { n: Math.round(raw) }) : `${Math.round(raw)}% used`);
+			const sessionPct = session && typeof session.utilization === 'number' ? session.utilization : null;
+			const weeklyPct = weekly && typeof weekly.utilization === 'number' ? weekly.utilization : null;
+			let tightestKey = null;
+			if (sessionPct !== null) tightestKey = 'five_hour';
+			if (weeklyPct !== null && (sessionPct === null || weeklyPct > sessionPct)) tightestKey = 'seven_day';
+			const applyWindow = (span, fill, tip, label, win, pace, isBinding, isTightest) => {
 				const rawPct = win.utilization;
-				span.textContent = `${label} ${plainPct(rawPct)}`;
+				const reset = CC.shared?.resetLabel ? CC.shared.resetLabel(win, Date.now(), locale) : '';
+				span.textContent = `${label} ${plainPct(rawPct)}${reset ? ` · ${reset}` : ''}`;
 				span.classList.toggle('cc-binding', !!isBinding);
 				span.title = isBinding ? 'Runs out first' : '';
 				// Fill IS the headline number (% left by default), never its opposite.
 				const shown = leadLeft ? 100 - rawPct : rawPct;
 				fill.style.width = `${Math.round(Math.max(0, Math.min(100, shown)) * 10) / 10}%`;
-				const severity = CC.shared?.severityFor ? CC.shared.severityFor(rawPct, pace) : null;
-				fill.className = `cc-bar__fill${severity ? ` sev-${severity}` : ''}`;
+				// Same colour rule as the popup: tightest bar accent,
+				// any bar under 10% left red, the rest charcoal.
+				const low = 100 - rawPct < 10;
+				fill.className = `cc-bar__fill${isTightest ? ' binding' : ''}${low ? ' low' : ''}`;
 				if (tip) {
 					tip.textContent = `${label} · ${Math.round(shown)}% ${leadLeft ? 'left' : 'used'}`
 						+ `${isBinding ? ' · runs out first' : ''}`
-						+ `${CC.shared?.resetLabel ? `\n${CC.shared.resetLabel(win)}` : ''}`;
+						+ `${reset ? `\n${reset}` : ''}`;
 				}
 			};
 
@@ -710,7 +741,7 @@
 				this.sessionResetMs = session.resets_at ? Date.parse(session.resets_at) : null;
 				this.sessionWindowStartMs = this.sessionResetMs ? this.sessionResetMs - 5 * 60 * 60 * 1000 : null;
 				applyWindow(this.sessionUsageSpan, this.sessionBarFill, this.sessionTooltip,
-					'Session', session, paceAll.five_hour, binding?.key === 'five_hour');
+					CC.shared?.t ? CC.shared.t('inpageSession', locale) : 'Session', session, paceAll.five_hour, binding?.key === 'five_hour', tightestKey === 'five_hour');
 			} else {
 				this.sessionUsageSpan.textContent = '';
 				this.sessionBarFill.style.width = '0%';
@@ -732,7 +763,7 @@
 				this.weeklyResetMs = weekly.resets_at ? Date.parse(weekly.resets_at) : null;
 				this.weeklyWindowStartMs = this.weeklyResetMs ? this.weeklyResetMs - 7 * 24 * 60 * 60 * 1000 : null;
 				applyWindow(this.weeklyUsageSpan, this.weeklyBarFill, this.weeklyTooltip,
-					'Weekly', weekly, paceAll.seven_day, binding?.key === 'seven_day');
+					CC.shared?.t ? CC.shared.t('inpageWeekly', locale) : 'Weekly', weekly, paceAll.seven_day, binding?.key === 'seven_day', tightestKey === 'seven_day');
 			} else {
 				this.weeklyUsageSpan.classList.add('cc-hidden');
 				this.weeklyBar.classList.add('cc-hidden');
@@ -744,9 +775,16 @@
 			// Per-model/extra buckets + credits/routines, only when present.
 			if (this.bucketSpan) {
 				const bits = [];
-				// Less is more: in-page only a bucket near its cap earns
-				// pixels; the full list lives in the popup's Details.
-				for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) { if (b && typeof b.pct === 'number' && b.pct >= 80) bits.push(`${b.label || b.key || 'Limit'} ${Math.round(100 - b.pct)}% left`); }
+				// In-page: a model cap that runs out first always earns a
+				// mention; other buckets only when near the cap. Full list
+				// lives in the popup's Details.
+				const modelBind = CC.shared?.bindingBucket ? CC.shared.bindingBucket(usage) : null;
+				if (modelBind) bits.push(`${modelBind.label} ${Math.round(100 - modelBind.pct)}% left · runs out first`);
+				for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
+					if (!b || typeof b.pct !== 'number' || b.pct < 80) continue;
+					if (modelBind && b.key === modelBind.key) continue;
+					bits.push(`${b.label || b.key || 'Limit'} ${Math.round(100 - b.pct)}% left`);
+				}
 				for (const [label, v] of [['credits', usage?.credits?.pct], ['routines', usage?.routines?.pct], ['enterprise', usage?.enterprise?.pct], ['API', usage?.apiSpend?.pct]]) {
 					if (typeof v === 'number' && v >= 80) bits.push(`${label} ${Math.round(100 - v)}% left`);
 				}

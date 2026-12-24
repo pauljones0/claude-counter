@@ -16,7 +16,12 @@
 	// window.__CC_DEMO__ = { snapshot, settings, history } first.
 	const demo = globalThis.__CC_DEMO__ || null;
 	let locale = shared.resolveLocale ? shared.resolveLocale(globalThis.navigator?.language, demo?.settings?.language) : 'en';
-	function applyLocale() { if (document.documentElement) document.documentElement.lang = locale; for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = shared.t(el.dataset.i18n, locale); }
+	function applyLocale() {
+		if (document.documentElement) document.documentElement.lang = locale;
+		for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = shared.t(el.dataset.i18n, locale);
+		for (const el of document.querySelectorAll('[data-i18n-aria]')) el.setAttribute('aria-label', shared.t(el.dataset.i18nAria, locale));
+	}
+	const tr = (key, vars) => (shared.tf ? shared.tf(key, locale, vars) : shared.t(key, locale));
 
 	let settings = shared.normalizeSettings(demo?.settings);
 	let snapshot = demo?.snapshot || null;
@@ -48,7 +53,7 @@
 	applyLocale();
 
 	function resetText(w) {
-		return shared.resetLabel ? shared.resetLabel(w) : '';
+		return shared.resetLabel ? shared.resetLabel(w, Date.now(), locale) : '';
 	}
 
 	function renderWindow(prefix, w, label, tightest = false) {
@@ -65,7 +70,7 @@
 			pctEl.textContent = `${Math.round(shown)}%`;
 			const unit = document.createElement('span');
 			unit.className = 'pct-unit';
-			unit.textContent = leadLeft ? ' left' : ' used';
+			unit.textContent = leadLeft ? ` ${shared.t('left', locale)}` : ` ${shared.t('used', locale)}`;
 			pctEl.appendChild(unit);
 		}
 		const fill = $(`${prefix}-fill`);
@@ -77,13 +82,13 @@
 		fill.className = `fill${tightest ? ' binding' : ''}${pct !== null && 100 - pct < 10 ? ' low' : ''}`;
 		const reset = resetText(w);
 		const bar = $(`${prefix}-bar`);
-		const name = label || (prefix === 'session' ? 'Session' : 'Weekly');
-		bar.setAttribute('aria-label', `${name}, percent ${leadLeft ? 'left' : 'used'}`);
+		const name = label || (prefix === 'session' ? shared.t('sessionShort', locale) : shared.t('weeklyShort', locale));
+		bar.setAttribute('aria-label', `${name}, percent ${leadLeft ? shared.t('left', locale) : shared.t('used', locale)}`);
 		if (pct === null) { bar.removeAttribute('aria-valuenow'); bar.removeAttribute('aria-valuetext'); }
 		else {
 			bar.setAttribute('aria-valuenow', String(Math.round(shown)));
 			bar.setAttribute('aria-valuetext',
-				`${name}: ${Math.round(shown)}% ${leadLeft ? 'left' : 'used'}${reset ? ', ' + reset : ''}`);
+				`${name}: ${Math.round(shown)}% ${leadLeft ? shared.t('left', locale) : shared.t('used', locale)}${reset ? ', ' + reset : ''}`);
 		}
 		$(`${prefix}-reset`).textContent = reset;
 		$(`${prefix}-meta`).hidden = !reset;
@@ -137,9 +142,12 @@
 			// the uncertainty); wide ranges stay a range.
 			const mid = Math.round((range.low + range.high) / 2);
 			$('messages-count').textContent = range.high === 0 ? '0'
-				: range.high - range.low <= 2 ? `About ${mid}` : `About ${range.low}–${range.high}`;
-			$('messages-label').textContent =
-				`message${range.high === 1 ? '' : 's'} left ${heroWeekly ? 'this week' : 'this session'}.`;
+				: range.high - range.low <= 2 ? `${shared.t('about', locale)} ${mid}` : `${shared.t('about', locale)} ${range.low}–${range.high}`;
+			$('messages-label').textContent = shared.t(
+				range.high === 1
+					? (heroWeekly ? 'messageLeftWeek' : 'messageLeftSession')
+					: (heroWeekly ? 'messagesLeftWeek' : 'messagesLeftSession'),
+				locale);
 		}
 		// The one verdict, warning only: silence means it lasts
 		// until reset (a reassurance next to a low hero number
@@ -148,7 +156,8 @@
 		vEl.hidden = !verdict || verdict === 'On pace';
 		if (!vEl.hidden) {
 			$('verdict-text').textContent = verdict === 'Burning too fast'
-				? 'May run out before reset' : verdict;
+				? shared.t('mayRunOut', locale)
+				: verdict === 'Limit reached' ? shared.t('limitReached', locale) : verdict;
 			vEl.className = verdict === 'Burning too fast' ? 'burning'
 				: verdict === 'Limit reached' ? 'limit' : '';
 		}
@@ -162,16 +171,16 @@
 		const low = (bindingAll && 100 - bindingAll.pct <= 20)
 			|| verdict === 'Burning too fast' || verdict === 'Limit reached';
 		$('hero-sub').textContent = binding
-			? `${binding.label} ${binding.window} is the tighter limit. Switch model to keep going.`
-			: !range ? 'At your usual length.'
-			: low ? 'Shorter messages, or wait for the reset. Estimate from your recent messages.'
-			: 'At your usual length.';
+			? tr('switchModel', { label: binding.label, window: binding.window })
+			: !range ? shared.t('usualLength', locale)
+			: low ? shared.t('shorterOrWait', locale)
+			: shared.t('usualLength', locale);
 		// One contextual action under the hero, only when a model
 		// cap binds or things are low: arm the reset reminder
 		// (same queueReminder setting as the Settings toggle).
 		const alertBtn = $('reset-alert');
 		alertBtn.hidden = !(binding || low);
-		alertBtn.textContent = settings.queueReminder ? 'Reset alert on' : 'Notify me at reset';
+		alertBtn.textContent = settings.queueReminder ? shared.t('resetAlertOn', locale) : shared.t('notifyReset', locale);
 		alertBtn.setAttribute('aria-pressed', String(!!settings.queueReminder));
 		alertBtn.classList.toggle('on', !!settings.queueReminder);
 	}
@@ -343,7 +352,7 @@
 		}
 
 		// Settings inputs (non-checkbox)
-		$('alerts-label').textContent = `Alerts at ${settings.alertThresholds.map((t) => `${t}%`).join(' / ')}`;
+		$('alerts-label').textContent = tr('alertsAt', { thresholds: settings.alertThresholds.map((t) => `${t}%`).join(' / ') });
 		$('alert-thresholds').disabled = !settings.alerts;
 		$('theme-mode').value = settings.theme;
 		$('badge-mode').value = settings.badgeMode;
@@ -381,12 +390,13 @@
 		let text = '';
 		let stale = false;
 		if (snapshot?.state === 'limit-refused') {
-			text = `Limit reached${snapshot.resetsAtMs ? ` · resets in ${shared.formatDurationMs(snapshot.resetsAtMs - Date.now())}` : ''}${staleInfo ? ` · Updated ${shared.formatAge(snapshot.updatedAt)}` : ''}`;
+			text = `${shared.t('limitReached', locale)}${snapshot.resetsAtMs ? ` · resets in ${shared.formatDurationMs(snapshot.resetsAtMs - Date.now())}` : ''}${staleInfo ? ` · ${tr('updated', { age: shared.formatAge(snapshot.updatedAt, Date.now(), locale) })}` : ''}`;
 			stale = true;
 		} else if (staleInfo) {
+			const age = shared.formatAge(snapshot.updatedAt, Date.now(), locale);
 			text = staleInfo.stale
-				? `Updated ${shared.formatAge(snapshot.updatedAt)} — open claude.ai to refresh`
-				: `Updated ${shared.formatAge(snapshot.updatedAt)}`;
+				? tr('openToRefresh', { age })
+				: tr('updated', { age });
 			stale = staleInfo.stale;
 		}
 		el.textContent = text;
@@ -423,7 +433,7 @@
 		}
 		$('binding-block').hidden = !binding;
 		if (binding) {
-			const label = `${binding.label} ${binding.window} · runs out first`;
+			const label = `${binding.label} ${binding.window} · ${shared.t('runsOutFirst', locale)}`;
 			$('binding-label').textContent = label;
 			renderWindow('binding',
 				{ utilization: binding.pct, resets_at: binding.resets_at }, label,
@@ -461,7 +471,9 @@
 				body.textContent = shared.SPONSORED.text;
 			}
 		}
-		$('sponsored-reset').hidden = !settings.sponsoredDismissed;
+		$('sponsored-reset').hidden = !settings.sponsoredDismissed || !shared.SPONSORED?.enabled;
+		const sponsoredSetting = $('sponsored-setting');
+		if (sponsoredSetting) sponsoredSetting.hidden = !shared.SPONSORED?.enabled;
 
 		for (const input of document.querySelectorAll('[data-setting]')) {
 			input.checked = !!settings[input.dataset.setting];
@@ -568,10 +580,10 @@
 		if (btn.disabled) return;
 		btn.disabled = true;
 		btn.classList.add('spinning');
-		{ const el = $('freshness'); el.textContent = 'Refreshing…'; el.hidden = false; }
+		{ const el = $('freshness'); el.textContent = shared.t('refreshing', locale); el.hidden = false; }
 		if (demo) { refreshTimer = setTimeout(() => { stopRefreshing(); renderFreshness(); }, 600); return; }
 		await ext.storage.local.set({ ccRefreshRequest: Date.now() });
-		refreshTimer = setTimeout(() => stopRefreshing('Open claude.ai to refresh'), 5000);
+		refreshTimer = setTimeout(() => stopRefreshing(shared.t('openClaudeRefresh', locale)), 5000);
 	});
 
 	$('import-history').addEventListener('change', async (e) => {

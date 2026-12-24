@@ -53,6 +53,7 @@ COMMON_FILES=(
   src/popup/popup.js
   src/shared/core.js
   src/shared/usage.js
+  src/shared/i18n.js
   src/shared/analytics.js
   src/shared/advanced.js
   src/shared/reliability.js

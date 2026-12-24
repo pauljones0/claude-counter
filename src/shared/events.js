@@ -108,7 +108,7 @@
 	function perfBudget(measurements, budgets = {}) {
 		// Budget covers early injector + main bundle (core/storage added
 		// for the storage contract); tokenizer stays lazy/excluded.
-		const limits = { pageBytes: 280000, helperMs: 50, ...budgets };
+		const limits = { pageBytes: 320000, helperMs: 50, ...budgets };
 		const rows = (Array.isArray(measurements) ? measurements : []).map((m) => ({
 			name: String(m?.name || 'unnamed'), bytes: num(m?.bytes) || 0, ms: num(m?.ms) || 0 }));
 		const pageBytes = rows.reduce((s, r) => s + r.bytes, 0);

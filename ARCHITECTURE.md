@@ -75,7 +75,7 @@ Shared pure logic loads in one fixed order everywhere (manifests,
 popup, background `importScripts`, tests):
 
 ```
-core -> usage -> analytics -> advanced -> reliability -> storage -> events
+core -> usage -> i18n -> analytics -> advanced -> reliability -> storage -> events
 ```
 
 `core.js` owns the primitives (`num`, `clamp100`, `median`,

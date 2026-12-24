@@ -18,19 +18,21 @@ token count and a cache timer.
 **Firefox:** install from
 [Firefox Add-ons](https://addons.mozilla.org/en-CA/firefox/addon/claude-counter/).
 
-**Chrome / Edge / Chromium:** a Chrome Web Store listing is coming. Until
-then, install manually:
+**Chrome / Edge / Chromium:** install from a store listing when one is
+published. Until then, install manually. Edge uses the same Chrome
+package:
 
 1. Download the latest `claude-counter-*-chrome.zip` from
    [GitHub Releases](https://github.com/pauljones0/claude-counter/releases/latest)
-2. Go to `chrome://extensions` and enable **Developer mode**
+2. Chrome: go to `chrome://extensions`. Edge: go to `edge://extensions`.
+   Enable **Developer mode**
 3. Drag and drop the zip onto the page
 
 Firefox manual install works the same way with the
 `claude-counter-*-firefox.xpi` file from Releases: drag it into any
 Firefox window and click **Add**.
 
-![Claude Counter on claude.ai](./screenshot.png)
+![Claude Counter usage row under the claude.ai composer (layout mock with demo numbers)](./screenshot.png)
 
 ## Privacy: local only
 

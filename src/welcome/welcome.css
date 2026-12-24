@@ -46,7 +46,7 @@ h1 { margin: 0; font-size: 38px; font-weight: 650; letter-spacing: -.025em; line
 }
 .mock-head { display: flex; align-items: center; gap: 8px; }
 .mock-head img { width: 20px; height: 20px; border-radius: 5px; }
-.mock-title { font-size: 14.5px; font-weight: 600; flex: 1; }
+.mock-title { font-size: 11px; font-weight: 650; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); flex: 1; }
 .mock-refresh {
 	width: 26px; height: 26px; flex: none; border-radius: 999px;
 	border: 1px solid var(--line); background: var(--surface);
@@ -55,8 +55,7 @@ h1 { margin: 0; font-size: 38px; font-weight: 650; letter-spacing: -.025em; line
 .mock-metric { display: grid; gap: 7px; }
 .mock-row { display: flex; align-items: baseline; gap: 8px; }
 .mock-label {
-	font-size: 12px; font-weight: 650; letter-spacing: .09em;
-	text-transform: uppercase; color: var(--muted);
+	font-size: 14px; font-weight: 600; color: var(--fg);
 }
 .mock-pct { margin-left: auto; font-size: 19px; font-weight: 650; line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .mock-unit { font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--muted); }

@@ -11,7 +11,7 @@
 'use strict';
 
 if (typeof importScripts === 'function' && !globalThis.ClaudeCounter?.shared) {
-	importScripts('shared/core.js', 'shared/usage.js', 'shared/analytics.js', 'shared/advanced.js', 'shared/reliability.js', 'shared/storage.js', 'shared/events.js');
+	importScripts('shared/core.js', 'shared/usage.js', 'shared/i18n.js', 'shared/analytics.js', 'shared/advanced.js', 'shared/reliability.js', 'shared/storage.js', 'shared/events.js');
 }
 
 const shared = globalThis.ClaudeCounter.shared;
@@ -43,8 +43,18 @@ function lockedWrite(values) {
 }
 const swallow = (label) => (err) => console.warn(`Claude Counter ${label}`, err);
 
+function trustedSender(sender) {
+	if (sender?.id !== ext.runtime.id) return false;
+	const url = String(sender.url || sender.origin || '');
+	// Popup/welcome/background have an extension URL; the content
+	// script reports the claude.ai page. Anything else is refused.
+	if (!url) return true; // some Firefox paths omit url for the worker
+	return /^(chrome|moz|ms-browser)-extension:\/\//.test(url)
+		|| url.startsWith('https://claude.ai/');
+}
+
 ext.runtime.onMessage?.addListener((message, sender, sendResponse) => {
-	if (message?.type !== 'cc:storage-write' || sender?.id !== ext.runtime.id) return undefined;
+	if (message?.type !== 'cc:storage-write' || !trustedSender(sender)) return undefined;
 	const write = message.write;
 	if (!write || typeof write !== 'object' || Array.isArray(write)) return undefined;
 	const keys = Object.keys(write);
@@ -108,6 +118,10 @@ async function maybeAlert(prevSnapshot, nextSnapshot) {
 	if (prevSnapshot?.orgId && nextSnapshot.orgId && prevSnapshot.orgId !== nextSnapshot.orgId) return;
 	const stored = await ext.storage.local.get(['ccSettings']);
 	const settings = shared.normalizeSettings(stored.ccSettings);
+	const locale = shared.resolveLocale
+		? shared.resolveLocale(globalThis.navigator?.language, settings.language) : 'en';
+	const windowName = (key) => key === 'seven_day' ? shared.t('weeklyShort', locale)
+		: key === 'five_hour' ? shared.t('sessionShort', locale) : key;
 	// Each notification kind gates on its own toggle: reset alerts
 	// must work for someone who never turned threshold alerts on.
 	if (!settings.alerts && !settings.resetAlerts) return;
@@ -119,15 +133,16 @@ async function maybeAlert(prevSnapshot, nextSnapshot) {
 		await ext.notifications.create(`cc-${key}-${threshold}`, {
 			type: 'basic',
 			iconUrl: ext.runtime.getURL('icons/icon128.png'),
-			title: `Claude ${key} usage at ${Math.round(pct)}%`,
-			message: `Crossed ${threshold}% of your ${key} limit.`
+			title: shared.tf('notifyTitle', locale, { window: windowName(key), pct: Math.round(pct) }),
+			message: shared.tf('notifyBody', locale, { threshold, window: windowName(key) })
 		});
 	}
 	if (settings.resetAlerts && shared.detectResets) {
 		for (const { key } of shared.detectResets(prevSnapshot?.usage, nextSnapshot.usage)) {
 			await ext.notifications.create(`cc-reset-${key}-${nextSnapshot.usage?.[key]?.resets_at || 'x'}`, {
 				type: 'basic', iconUrl: ext.runtime.getURL('icons/icon128.png'),
-				title: `Claude ${key} limit reset`, message: 'Usage window reset detected.'
+				title: shared.tf('resetNotifyTitle', locale, { window: windowName(key) }),
+				message: shared.t('resetNotifyBody', locale)
 			});
 		}
 	}
@@ -195,7 +210,7 @@ async function maybeQueueResetNotify() {
 }
 ext.runtime.onMessage?.addListener((message, sender) => {
 	// Only our own content script (same extension id) may trigger this.
-	if (message?.type === 'cc:queue-reset' && sender?.id === ext.runtime.id) {
+	if (message?.type === 'cc:queue-reset' && trustedSender(sender)) {
 		maybeQueueResetNotify().catch(swallow('queue'));
 	}
 });

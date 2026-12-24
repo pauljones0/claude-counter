@@ -1,40 +1,33 @@
-Stop guessing how much Claude you have left.
+See how much Claude you have left, without leaving the chat.
 
-Claude Counter adds real-time usage tracking directly into claude.ai — no extra tabs, no guesswork. It lives right in the composer so you always know where you stand.
+Claude Counter is an independent browser extension for claude.ai. It is not affiliated with Anthropic.
 
-## What You Get
+The toolbar popup leads with roughly how many messages you have left, then quiet session (5-hour) and weekly (7-day) bars showing percent left and when each limit resets. If a per-model cap runs out first, it gets its own bar. On claude.ai the same numbers sit under the message box, with an approximate token count and a cache timer.
 
-**Token Counter**
-See an approximate token count for your current conversation, with a mini progress bar against Claude's 200k context limit. Know exactly when you're running long before Claude starts compacting your context.
+## What you get
 
-**Cache Timer**
-A live countdown showing how long your conversation stays cached. Messages sent while cached are significantly cheaper on your plan — this timer tells you the optimal window to keep chatting.
+- Messages-left estimate from your own recent usage (labelled as an estimate)
+- Session and weekly bars with reset times
+- Per-model caps when Claude reports them
+- Approximate token count and cache countdown in the chat
+- Optional alerts (off until you turn them on)
+- Local history, export, and backup
+- English, German, French, Spanish, Portuguese, and Japanese
 
-**Usage Bars**
-Full-precision session (5-hour) and weekly (7-day) usage bars with reset countdowns. These are *more accurate* than Claude's own /usage page because they use the unrounded utilization fractions from Claude's live SSE stream rather than the rounded percentages on the usage page.
+## How the numbers work
 
-## Why This Matters
+Usage bars use the percentages claude.ai already sends your browser. Token counts use a packaged general-purpose tokenizer, not Anthropic's, and are marked as approximate. Messages-left, pace, and busy-hours notes are local estimates. They can be wrong when chats are long, attachments are large, or the model changes.
 
-Claude subscriptions use a credit-based system under the hood. Your plan has both a 5-hour session limit and a 7-day weekly limit. Without visibility into these, you hit walls unexpectedly. Claude Counter makes both limits visible at a glance.
+## Privacy
 
-The cache timer is especially valuable: cache reads are free on subscription plans. If you send a message while the cache is still warm (within 5 minutes of the last assistant response), your entire conversation history counts as a cache read — dramatically reducing the credits consumed. The timer lets you take advantage of this.
+- Runs only on https://claude.ai
+- Talks only to claude.ai, using the session you already have
+- No Claude Counter servers, no tracking, no ads network
+- Settings and history stay in the browser (`storage` permission)
+- A background page updates the toolbar badge and optional alerts
+- Notifications are optional and requested only if you turn an alert on
+- Open source: https://github.com/pauljones0/claude-counter
 
-## How It Works
+Sponsored line: none is active. A disabled slot exists in the code and stays off.
 
-- Intercepts Claude's API responses (read-only) to extract conversation data and usage info
-- Uses a vendored tokenizer (o200k_base) for approximate token counting
-- Combines Claude's /usage endpoint with live SSE message_limit data for maximum accuracy
-- Seamlessly injects UI elements as you navigate between conversations
-
-## Privacy First
-
-- All processing happens locally in your browser — zero external servers, zero tracking
-- Reads only the `lastActiveOrg` cookie to query Claude's own usage endpoint
-- Makes requests only to claude.ai — never to any third-party server
-- No data collection whatsoever
-- Open source: inspect every line of code on GitHub
-
-## Permissions
-
-- claude.ai only — the extension has no access to any other website
-- No background scripts, no storage permissions, no network requests beyond claude.ai
+Independent tool, not affiliated with Anthropic.

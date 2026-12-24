@@ -123,7 +123,7 @@ test('guard: background scripts load shared modules before background.js in ever
 });
 
 test('guard: shared load order identical in every inventory', () => {
-	const order = ['core', 'usage', 'analytics', 'advanced', 'reliability', 'storage', 'events']
+	const order = ['core', 'usage', 'i18n', 'analytics', 'advanced', 'reliability', 'storage', 'events']
 		.map((n) => `src/shared/${n}.js`);
 	for (const name of ['manifest.json', 'manifest_chrome.json', 'manifest_firefox.json']) {
 		const m = JSON.parse(read(name));

@@ -17,5 +17,11 @@ You should get a reply within a few days.
   content-script access to `https://claude.ai/*` only, and
   `notifications` as an *optional* permission requested only if you
   turn on usage alerts in the popup.
+- Storage writes from the popup or a claude.ai tab go through the
+  background page. The background accepts those messages only from
+  this extension, and only from an extension page or `https://claude.ai`.
+- Page-world usage events cannot be fully authenticated. They are
+  schema-checked, size-capped, and rate-limited, and a sudden all-zero
+  reading does not replace a good one before the reset time.
 - Sponsored content, if ever enabled, is hardcoded labelled text with
   no tracking; see PRIVACY.md.

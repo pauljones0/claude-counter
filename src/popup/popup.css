@@ -63,7 +63,7 @@ main { padding: 20px 24px 18px; display: grid; gap: 0; }
 /* Header: quiet wordmark + refresh. Freshness is demoted to a
    footer line under the numbers; it never competes with them. */
 header { display: flex; align-items: center; gap: 7px; margin-bottom: 12px; }
-header img { display: none; border-radius: 5px; }
+header img { display: block; border-radius: 5px; }
 h1 { font-size: 11px; font-weight: 650; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); margin: 0; flex: 1; }
 /* Refresh: a real button, not a hint. Spins while a tab re-fetches. */
 #refresh {

@@ -10,7 +10,7 @@
 	<header>
 		<img src="../../icons/icon48.png" alt="" width="20" height="20">
 		<h1>Claude Counter</h1>
-		<button id="refresh" type="button" aria-label="Refresh usage" title="Refresh usage (asks claude.ai for fresh numbers)"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.7 1.8v3h-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+		<button id="refresh" type="button" data-i18n-aria="refresh" aria-label="Refresh usage" title="Refresh usage (asks claude.ai for fresh numbers)"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.7 1.8v3h-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 	</header>
 
 	<!-- Default view, only this: messages-left hero, ONE verdict, then quiet % left
@@ -23,9 +23,9 @@
 	<section id="usage" aria-live="polite">
 		<div id="hero" hidden>
 			<p id="messages-left"><span id="messages-count"></span> <span id="messages-label"></span></p>
-			<p id="hero-sub">At your usual length.</p>
+			<p id="hero-sub" data-i18n="usualLength">At your usual length.</p>
 			<p id="verdict" hidden><span id="verdict-text"></span></p>
-			<button id="reset-alert" type="button" aria-pressed="false" hidden>Notify me at reset</button>
+			<button id="reset-alert" type="button" aria-pressed="false" hidden data-i18n="notifyReset">Notify me at reset</button>
 		</div>
 		<div id="session-block" class="metric">
 		<div class="metric-head"><span class="metric-label" data-i18n="session">Session (5h)</span><span class="metric-pct" id="session-pct">—</span></div>
@@ -48,13 +48,13 @@
 	</section>
 
 	<section id="sponsored" hidden>
-		<p class="sponsored-label">Sponsored · Claude Counter</p>
+		<p class="sponsored-label" data-i18n="sponsoredLabel">Sponsored · Claude Counter</p>
 		<p id="sponsored-body"></p>
-		<button id="sponsored-dismiss" type="button">Hide sponsored lines</button>
+		<button id="sponsored-dismiss" type="button" data-i18n="sponsoredHide">Hide sponsored lines</button>
 	</section>
 
 	<details id="details">
-		<summary><span class="summary-title">Details</span></summary>
+		<summary><span class="summary-title" data-i18n="details">Details</span></summary>
 		<div class="details-body">
 		<p id="drain" class="small warn-text" hidden></p>
 		<p id="pre-send" class="small" hidden></p>
@@ -78,51 +78,51 @@
 			<polyline id="spark-session" fill="none" stroke-width="1.5"></polyline>
 		</svg>
 		<p id="spark-legend" class="muted small" hidden><span class="legend-session">— Session</span> <span class="legend-weekly">— Weekly</span></p>
-		<p id="history-empty" class="muted small">No history yet.</p>
+		<p id="history-empty" class="muted small" data-i18n="noHistory">No history yet.</p>
 		<div class="button-row">
 			<button id="export-csv" type="button" data-i18n="exportCsv">Export CSV</button>
 			<button id="export-json" type="button" data-i18n="exportJson">Export JSON</button>
-			<button id="clear-history" type="button">Clear</button>
-			<label class="import-label">Import JSON<input id="import-history" type="file" accept="application/json,.json" hidden></label>
+			<button id="clear-history" type="button" data-i18n="clear">Clear</button>
+			<label class="import-label"><span data-i18n="importJson">Import JSON</span><input id="import-history" type="file" accept="application/json,.json" hidden></label>
 		</div>
 	</section>
 	<section id="profiles-section" hidden aria-labelledby="profiles-title">
-		<h2 id="profiles-title">Accounts</h2>
+		<h2 id="profiles-title" data-i18n="accounts">Accounts</h2>
 		<div id="profiles" class="small"></div>
 	</section>
 	<section id="attribution-section" hidden aria-labelledby="attribution-title">
-		<h2 id="attribution-title">Breakdown</h2>
+		<h2 id="attribution-title" data-i18n="breakdown">Breakdown</h2>
 		<div id="attribution" class="small"></div>
 		<p id="attribution-summary" class="small"></p>
 		<p id="period-compare" class="small muted"></p>
 		<div class="button-row">
-			<button id="export-digest" type="button">Weekly summary (.md)</button>
-			<button id="export-snapshot" type="button">Export numbers (JSON)</button>
+			<button id="export-digest" type="button" data-i18n="weeklySummaryMd">Weekly summary (.md)</button>
+			<button id="export-snapshot" type="button" data-i18n="exportNumbers">Export numbers (JSON)</button>
 		</div>
 	</section>
 	<section id="context" hidden aria-labelledby="context-title">
-		<h2 id="context-title">Context</h2>
+		<h2 id="context-title" data-i18n="context">Context</h2>
 		<div id="composition" class="stack" role="img" aria-label="Context composition"></div>
 		<p id="context-detail" class="small muted"></p>
 		<p id="advisor" class="small" hidden></p>
 	</section>
 	<section id="heatmap-section" hidden aria-labelledby="heatmap-title">
-		<h2 id="heatmap-title">When you use it</h2>
+		<h2 id="heatmap-title" data-i18n="whenYouUse">When you use it</h2>
 		<div id="heatmap" class="heatmap" role="img" aria-label="Usage by weekday and hour" aria-describedby="heatmap-summary"></div>
-		<p id="heatmap-summary" class="muted small">Darker = more used that hour.</p>
+		<p id="heatmap-summary" class="muted small" data-i18n="heatmapHint">Darker = more used that hour.</p>
 	</section>
 	<section id="share-section" aria-labelledby="share-title">
-		<h2 id="share-title">Share &amp; backup</h2>
+		<h2 id="share-title" data-i18n="shareBackup">Share &amp; backup</h2>
 		<div class="button-row">
-			<button id="copy-summary" type="button">Copy summary</button>
-			<button id="copy-diagnostics" type="button">Copy diagnostics</button>
-			<button id="export-backup" type="button">Export backup</button>
-			<label class="import-label">Import backup<input id="import-backup" type="file" accept="application/json,.json" hidden></label>
+			<button id="copy-summary" type="button" data-i18n="copySummary">Copy summary</button>
+			<button id="copy-diagnostics" type="button" data-i18n="copyDiagnostics">Copy diagnostics</button>
+			<button id="export-backup" type="button" data-i18n="exportBackup">Export backup</button>
+			<label class="import-label"><span data-i18n="importBackup">Import backup</span><input id="import-backup" type="file" accept="application/json,.json" hidden></label>
 		</div>
 		<p id="details-status" class="muted small" role="status" hidden></p>
-		<p class="muted small">Diagnostics are redacted (no account id or content). <a href="https://github.com/pauljones0/claude-counter/issues/new" target="_blank" rel="noreferrer">Report a bug</a></p>
+		<p class="muted small"><span data-i18n="diagnosticsNote">Diagnostics are redacted (no account id or content).</span> <a href="https://github.com/pauljones0/claude-counter/issues/new" target="_blank" rel="noreferrer" data-i18n="reportBug">Report a bug</a></p>
 	</section>
-		<p class="muted small"><span id="version"></span><a href="https://github.com/pauljones0/claude-counter" target="_blank" rel="noreferrer">Source</a> · <a href="../welcome/welcome.html" target="_blank" rel="noreferrer">Guide</a> · Local only.</p>
+		<p class="muted small"><span id="version"></span><a href="https://github.com/pauljones0/claude-counter" target="_blank" rel="noreferrer" data-i18n="source">Source</a> · <a href="../welcome/welcome.html" target="_blank" rel="noreferrer" data-i18n="guide">Guide</a> · <span data-i18n="localOnlyShort">Local only.</span></p>
 		</div>
 	</details>
 
@@ -130,30 +130,32 @@
 		<summary><span class="summary-title" data-i18n="settings">Settings</span></summary>
 		<section id="settings">
 		<!-- ~8 common controls visible; Forecast and Advanced are
-		     nested collapsed rows below, not a wall. -->
-		<h3 class="settings-group">Show</h3>
-		<label><input type="checkbox" data-setting="showTokens"> Token counter</label>
-		<label><input type="checkbox" data-setting="showCacheTimer"> <span>Cache timer<span class="setting-note">How long this chat stays cached; replying while warm usually costs less.</span></span></label>
-		<label><input type="checkbox" data-setting="showUsageBars"> Usage bars on claude.ai</label>
-		<label><input type="checkbox" data-setting="showPace"> <span>Messages left and pace<span class="setting-note">Estimates messages left from your recent usage.</span></span></label>
-		<label><input type="checkbox" data-setting="showSponsored"> <span>Show a sponsored line at the limit<span class="setting-note">No sponsor is running now. Off means never.</span></span></label>
-		<button id="sponsored-reset" type="button" hidden>Show sponsored lines again</button>
-		<h3 class="settings-group">Alerts</h3>
+		     nested collapsed rows below, not a wall. Sponsored
+		     toggle stays in the markup but is hidden while no
+		     sponsor is configured (SPONSORED.enabled is false). -->
+		<h3 class="settings-group" data-i18n="show">Show</h3>
+		<label><input type="checkbox" data-setting="showTokens"> <span data-i18n="tokenCounter">Token counter</span></label>
+		<label><input type="checkbox" data-setting="showCacheTimer"> <span><span data-i18n="cacheTimer">Cache timer</span><span class="setting-note" data-i18n="cacheTimerNote">How long this chat stays cached; replying while warm usually costs less.</span></span></label>
+		<label><input type="checkbox" data-setting="showUsageBars"> <span data-i18n="usageBars">Usage bars on claude.ai</span></label>
+		<label><input type="checkbox" data-setting="showPace"> <span><span data-i18n="messagesPace">Messages left and pace</span><span class="setting-note" data-i18n="messagesPaceNote">Estimates messages left from your recent usage.</span></span></label>
+		<label id="sponsored-setting" hidden><input type="checkbox" data-setting="showSponsored"> <span><span data-i18n="sponsoredToggle">Show a sponsored line at the limit</span><span class="setting-note" data-i18n="sponsoredNote">No sponsor is running now. Off means never.</span></span></label>
+		<button id="sponsored-reset" type="button" hidden data-i18n="sponsoredShowAgain">Show sponsored lines again</button>
+		<h3 class="settings-group" data-i18n="alertsGroup">Alerts</h3>
 		<label><input type="checkbox" data-setting="alerts"> <span id="alerts-label">Alerts at 80% / 95%</span></label>
-		<label class="block-label" id="thresholds-label">Alert me at % used (comma separated)
+		<label class="block-label" id="thresholds-label"><span data-i18n="alertThresholds">Alert me at % used (comma separated)</span>
 			<input id="alert-thresholds" type="text" placeholder="80, 95">
 		</label>
-		<label><input type="checkbox" data-setting="resetAlerts"> <span>Notify after any limit resets<span class="setting-note">Session, weekly, or a model cap, once the reset is seen.</span></span></label>
-		<label><input type="checkbox" data-setting="queueReminder"> <span>Remind me at the next reset to continue<span class="setting-note">One reminder at the next session/weekly reset time. Never sends a message for you.</span></span></label>
+		<label><input type="checkbox" data-setting="resetAlerts"> <span><span data-i18n="notifyAfterReset">Notify after any limit resets</span><span class="setting-note" data-i18n="notifyAfterResetNote">Session, weekly, or a model cap, once the reset is seen.</span></span></label>
+		<label><input type="checkbox" data-setting="queueReminder"> <span><span data-i18n="remindAtReset">Remind me at the next reset to continue</span><span class="setting-note" data-i18n="remindAtResetNote">One reminder at the next session/weekly reset time. Never sends a message for you.</span></span></label>
 		<details class="settings-nested" id="forecast-details">
-		<summary><span class="summary-title">Forecast</span></summary>
-		<label><input type="checkbox" data-setting="showAdvisor"> Saving tips</label>
-		<label><input type="checkbox" data-setting="showHeatmap"> When-you-use-it chart</label>
-		<label><input type="checkbox" data-setting="showPreSendForecast"> Warn before a costly message</label>
-		<label><input type="checkbox" data-setting="showAttribution"> Breakdown by model + weekly summary</label>
-		<label><input type="checkbox" data-setting="showPeak"> <span>Busy-hours estimate<span class="setting-note">Weekday peak hours when limits may drain faster. A heuristic, not an Anthropic-published rule.</span></span></label>
-		<label class="block-label">Thinking effort
-			<span class="setting-note">Assumed reply effort for cost estimates. Auto learns from your replies.</span>
+		<summary><span class="summary-title" data-i18n="forecastGroup">Forecast</span></summary>
+		<label><input type="checkbox" data-setting="showAdvisor"> <span data-i18n="savingTips">Saving tips</span></label>
+		<label><input type="checkbox" data-setting="showHeatmap"> <span data-i18n="heatmapToggle">When-you-use-it chart</span></label>
+		<label><input type="checkbox" data-setting="showPreSendForecast"> <span data-i18n="preSendToggle">Warn before a costly message</span></label>
+		<label><input type="checkbox" data-setting="showAttribution"> <span data-i18n="attributionToggle">Breakdown by model + weekly summary</span></label>
+		<label><input type="checkbox" data-setting="showPeak"> <span><span data-i18n="busyHours">Busy-hours estimate</span><span class="setting-note" data-i18n="busyHoursNote">Weekday peak hours when limits may drain faster. A heuristic, not an Anthropic-published rule.</span></span></label>
+		<label class="block-label"><span data-i18n="thinkingEffort">Thinking effort</span>
+			<span class="setting-note" data-i18n="thinkingEffortNote">Assumed reply effort for cost estimates. Auto learns from your replies.</span>
 			<select id="effort-level">
 				<option value="auto">Auto</option>
 				<option value="low">Low</option>
@@ -162,31 +164,31 @@
 				<option value="max">Max</option>
 			</select>
 		</label>
-		<label class="block-label">Busy hours
+		<label class="block-label"><span data-i18n="busyHoursMode">Busy hours</span>
 			<select id="peak-mode">
-				<option value="pacific">Weekdays 5–11 Pacific time</option>
-				<option value="local">Weekday, local hours below</option>
-				<option value="off">Off</option>
+				<option value="pacific" data-i18n="peakPacific">Weekdays 5–11 Pacific time</option>
+				<option value="local" data-i18n="peakLocal">Weekday, local hours below</option>
+				<option value="off" data-i18n="peakOff">Off</option>
 			</select>
 		</label>
-		<div class="block-label">Busy-hours window
+		<div class="block-label"><span data-i18n="busyWindow">Busy-hours window</span>
 			<span class="price-row">
-			<label class="num-label">Start hour<input id="peak-start" type="number" min="0" max="24" step="1"></label>
-			<label class="num-label">End hour<input id="peak-end" type="number" min="0" max="24" step="1"></label>
-			<label class="num-label">Extra cost ×<input id="peak-multiplier" type="number" min="1" max="3" step="0.05"></label>
+			<label class="num-label"><span data-i18n="startHour">Start hour</span><input id="peak-start" type="number" min="0" max="24" step="1"></label>
+			<label class="num-label"><span data-i18n="endHour">End hour</span><input id="peak-end" type="number" min="0" max="24" step="1"></label>
+			<label class="num-label"><span data-i18n="extraCost">Extra cost ×</span><input id="peak-multiplier" type="number" min="1" max="3" step="0.05"></label>
 			</span>
 		</div>
-		<div class="block-label">Working hours (for the weekly check)
+		<div class="block-label"><span data-i18n="workingHours">Working hours (for the weekly check)</span>
 			<span class="price-row">
-			<label class="num-label">Start hour<input id="work-start" type="number" min="0" max="24" step="1"></label>
-			<label class="num-label">End hour<input id="work-end" type="number" min="0" max="24" step="1"></label>
+			<label class="num-label"><span data-i18n="startHour">Start hour</span><input id="work-start" type="number" min="0" max="24" step="1"></label>
+			<label class="num-label"><span data-i18n="endHour">End hour</span><input id="work-end" type="number" min="0" max="24" step="1"></label>
 			</span>
 		</div>
-		<label><input type="checkbox" data-setting="workWeekends"> Count weekends as working time</label>
-		<div class="block-label">Plan price per month
+		<label><input type="checkbox" data-setting="workWeekends"> <span data-i18n="countWeekends">Count weekends as working time</span></label>
+		<div class="block-label"><span data-i18n="planPrice">Plan price per month</span>
 			<span class="price-row">
-			<label class="num-label">Price<input id="plan-price" type="number" min="0" step="0.01" placeholder="e.g. 100"></label>
-			<label class="num-label">Currency<select id="plan-currency">
+			<label class="num-label"><span data-i18n="price">Price</span><input id="plan-price" type="number" min="0" step="0.01" placeholder="e.g. 100"></label>
+			<label class="num-label"><span data-i18n="currency">Currency</span><select id="plan-currency">
 				<option value="USD">USD</option>
 				<option value="CAD">CAD</option>
 				<option value="EUR">EUR</option>
@@ -196,44 +198,45 @@
 		</div>
 		</details>
 		<details class="settings-nested" id="advanced-details">
-		<summary><span class="summary-title">Advanced</span></summary>
-		<label><input type="checkbox" data-setting="showExport"> Conversation export button</label>
-		<label><input type="checkbox" data-setting="showBadge"> Toolbar badge</label>
-		<label class="block-label">Badge shows
+		<summary><span class="summary-title" data-i18n="advancedGroup">Advanced</span></summary>
+		<label><input type="checkbox" data-setting="showExport"> <span data-i18n="exportButton">Conversation export button</span></label>
+		<label><input type="checkbox" data-setting="showBadge"> <span data-i18n="toolbarBadge">Toolbar badge</span></label>
+		<label class="block-label"><span data-i18n="badgeShows">Badge shows</span>
 			<select id="badge-mode">
-				<option value="binding">Lowest % left</option>
-				<option value="session">Session</option>
-				<option value="weekly">Weekly</option>
+				<option value="binding" data-i18n="badgeLowest">Lowest % left</option>
+				<option value="session" data-i18n="sessionShort">Session</option>
+				<option value="weekly" data-i18n="weeklyShort">Weekly</option>
 				<option value="rotating">Rotating</option>
 			</select>
 		</label>
-		<label class="block-label">Percentages lead with
+		<label class="block-label"><span data-i18n="percentLead">Percentages lead with</span>
 			<select id="usage-display">
-				<option value="remaining">% left</option>
-				<option value="used">% used</option>
+				<option value="remaining" data-i18n="pctLeftChoice">% left</option>
+				<option value="used" data-i18n="pctUsedChoice">% used</option>
 			</select>
 		</label>
-		<label class="block-label">Theme
+		<label class="block-label"><span data-i18n="theme">Theme</span>
 			<select id="theme-mode">
-				<option value="auto">Auto</option>
-				<option value="light">Light</option>
-				<option value="dark">Dark</option>
+				<option value="auto" data-i18n="themeAuto">Auto</option>
+				<option value="light" data-i18n="themeLight">Light</option>
+				<option value="dark" data-i18n="themeDark">Dark</option>
 			</select>
 		</label>
-		<label class="block-label">Language
+		<label class="block-label"><span data-i18n="language">Language</span>
 			<select id="language">
-				<option value="auto">Auto (browser)</option><option value="en">English</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option><option value="pt">Português</option><option value="ja">日本語</option>
+				<option value="auto" data-i18n="languageAuto">Auto (browser)</option><option value="en">English</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option><option value="pt">Português</option><option value="ja">日本語</option>
 			</select>
 		</label>
-		<label><input type="checkbox" data-setting="weeklyDigest"> Monday summary notification</label>
-		<label><input type="checkbox" data-setting="recordHistory"> Keep history on this device</label>
-		<label><input type="checkbox" data-setting="keepAccountProfiles"> Keep each account separate</label>
+		<label><input type="checkbox" data-setting="weeklyDigest"> <span data-i18n="mondaySummary">Monday summary notification</span></label>
+		<label><input type="checkbox" data-setting="recordHistory"> <span data-i18n="keepHistory">Keep history on this device</span></label>
+		<label><input type="checkbox" data-setting="keepAccountProfiles"> <span data-i18n="keepProfiles">Keep each account separate</span></label>
 		</details>
 		</section>
 	</details>
 </main>
 <script src="../shared/core.js"></script>
 <script src="../shared/usage.js"></script>
+<script src="../shared/i18n.js"></script>
 <script src="../shared/analytics.js"></script>
 <script src="../shared/advanced.js"></script>
 <script src="../shared/reliability.js"></script>

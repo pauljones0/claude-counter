@@ -6,6 +6,23 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (quality swarm)
+- Popup, settings, welcome, in-page labels, and notifications now
+  have German/French/Spanish/Portuguese/Japanese strings, not just
+  a handful of keys.
+- In-page bars use the same colour rule as the popup, show reset
+  times without hovering, and mention a model cap that runs out
+  first. Keyboard users can refresh the in-page row and open
+  tooltips with focus.
+- Sponsored toggle stays hidden while no sponsor is configured.
+  Sponsored content remains disabled.
+- Store listing copy no longer claims the bars are more accurate
+  than Claude's usage page, or that cache reads are free.
+- Background storage messages are accepted only from this extension
+  and from an extension page or claude.ai.
+- CI runs the page-payload profile. A calibration check measures
+  messages-left coverage and forecast error on synthetic traces.
+
 ### Changed (round 3: trustworthy bars, one action)
 - Bar fills land instantly (width transition removed in the popup
   and on claude.ai), so a bar can never be caught mid-flight

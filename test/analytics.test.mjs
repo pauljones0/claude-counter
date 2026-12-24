@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 require('../src/shared/core.js');
 require('../src/shared/usage.js');
+require('../src/shared/i18n.js');
 const s = require('../src/shared/analytics.js');
 const H = 3600000, D = 24 * H, now = Date.parse('2026-12-23T12:00:00Z');
 

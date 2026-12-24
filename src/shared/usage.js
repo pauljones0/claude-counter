@@ -229,16 +229,16 @@
 		return nowMs - updatedAtMs > STALE_AFTER_MS;
 	}
 
-	function formatAge(updatedAtMs, nowMs = Date.now()) {
-		if (typeof updatedAtMs !== 'number' || !Number.isFinite(updatedAtMs)) return 'never';
+	function formatAge(updatedAtMs, nowMs = Date.now(), locale = 'en') {
+		if (typeof updatedAtMs !== 'number' || !Number.isFinite(updatedAtMs)) return t('never', locale);
 		const diffMs = Math.max(0, nowMs - updatedAtMs);
 		const seconds = Math.floor(diffMs / 1000);
-		if (seconds < 60) return 'just now';
+		if (seconds < 60) return t('justNow', locale);
 		const minutes = Math.floor(seconds / 60);
-		if (minutes < 60) return `${minutes}m ago`;
+		if (minutes < 60) return tf('minutesAgo', locale, { n: minutes });
 		const hours = Math.floor(minutes / 60);
-		if (hours < 24) return `${hours}h ago`;
-		return `${Math.floor(hours / 24)}d ago`;
+		if (hours < 24) return tf('hoursAgo', locale, { n: hours });
+		return tf('daysAgo', locale, { n: Math.floor(hours / 24) });
 	}
 
 	/**
@@ -315,21 +315,37 @@
 	 * it — the weekly reset needs its time of day too, not just
 	 * the weekday. Accepts a window object or a reset timestamp (ms).
 	 */
-	function resetLabel(windowOrMs, nowMs = Date.now()) {
+	function resetLabel(windowOrMs, nowMs = Date.now(), locale = 'en') {
 		const ms = typeof windowOrMs === 'number' ? windowOrMs : parseResetMs(windowOrMs?.resets_at);
 		if (!ms) return '';
-		if (ms <= nowMs) return 'Reset due · refresh';
+		if (ms <= nowMs) return t('resetDue', locale);
 		const d = new Date(ms);
 		const now = new Date(nowMs);
 		const diffMs = ms - nowMs;
-		const hour12 = d.getHours() % 12 || 12;
-		const time = `${hour12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+		let time;
+		try {
+			time = d.toLocaleTimeString(locale === 'en' ? 'en-US' : locale, { hour: 'numeric', minute: '2-digit' });
+		} catch {
+			const hour12 = d.getHours() % 12 || 12;
+			time = `${hour12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+		}
+		if (locale === 'en') {
+			const hour12 = d.getHours() % 12 || 12;
+			time = `${hour12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+		}
 		if (diffMs >= 86400000) {
-			return `Resets ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]} in ${Math.floor(diffMs / 86400000)}d (${time})`;
+			const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+			let day = days[d.getDay()];
+			if (locale !== 'en') {
+				try { day = d.toLocaleDateString(locale, { weekday: 'short' }); } catch { /* keep English day */ }
+			}
+			return tf('resetsDay', locale, { day, days: Math.floor(diffMs / 86400000), clock: time });
 		}
 		const startOf = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
 		const tomorrow = Math.round((startOf(d) - startOf(now)) / 86400000) === 1;
-		return `Resets in ${formatDurationPrecise(diffMs)} (${tomorrow ? 'tomorrow ' : ''}${time})`;
+		return tf(tomorrow ? 'resetsInTomorrow' : 'resetsIn', locale, {
+			duration: formatDurationPrecise(diffMs), clock: time
+		});
 	}
 
 	const MAX_DATE_MS = 8.64e15; // largest representable Date
@@ -822,104 +838,29 @@
 		return `${slug}.${ext}`;
 	}
 
-	// --- i18n scaffold: add locales here; popup uses data-i18n keys. ---
-	const STRINGS = Object.freeze({
-		en: Object.freeze({
-			session: 'Session (5h)',
-			weekly: 'Weekly (7d)',
-			settings: 'Settings',
-			history: 'History',
-			exportCsv: 'Export CSV',
-			exportJson: 'Export JSON',
-			noUsage: 'No usage yet. Open claude.ai and it will load here.',
-			noLimits: 'No session/weekly limits reported for this account (free plan?). Token counter still works on claude.ai.',
-			welcomeTitle: 'Welcome to Claude Counter',
-			welcomeBody: 'Usage bars and pace live in the composer on claude.ai; this popup shows the same numbers anywhere. Everything is local: no tracking, no external servers.',
-			welcomeDismiss: 'Got it',
-			localOnly: 'Local only. No tracking, no external servers.',
-			events: 'Events'
-		}),
-		de: Object.freeze({
-			session: "Sitzung (5h)",
-			weekly: "Wöchentlich (7d)",
-			settings: "Einstellungen",
-			history: "Verlauf (nur lokal)",
-			exportCsv: "CSV exportieren",
-			exportJson: "JSON exportieren",
-			noUsage: "Noch keine Nutzung. Öffne claude.ai.",
-			noLimits: "Keine Sitzungs-/Wochenlimits für dieses Konto gemeldet (Free-Plan?). Der Tokenzähler funktioniert weiter.",
-			welcomeTitle: "Willkommen bei Claude Counter",
-			welcomeBody: "Nutzungsbalken und Tempo leben im Composer auf claude.ai; dieses Popup zeigt dieselben Zahlen überall. Alles lokal: kein Tracking, keine externen Server.",
-			welcomeDismiss: "Verstanden",
-			localOnly: "Nur lokal. Kein Tracking, keine externen Server.",
-			events: "Ereignisse"
-		}),
-		fr: Object.freeze({
-			session: "Session (5h)",
-			weekly: "Hebdomadaire (7d)",
-			settings: "Paramètres",
-			history: "Historique (local uniquement)",
-			exportCsv: "Exporter CSV",
-			exportJson: "Exporter JSON",
-			noUsage: "Aucune utilisation. Ouvrez claude.ai.",
-			noLimits: "Aucune limite session/hebdo signalée pour ce compte (offre gratuite ?). Le compteur de tokens fonctionne toujours.",
-			welcomeTitle: "Bienvenue dans Claude Counter",
-			welcomeBody: "Les barres et le rythme vivent dans le compositeur sur claude.ai ; cette fenêtre affiche les mêmes chiffres partout. Tout est local : aucun suivi, aucun serveur externe.",
-			welcomeDismiss: "Compris",
-			localOnly: "Local uniquement. Aucun suivi, aucun serveur externe.",
-			events: "Événements"
-		}),
-		es: Object.freeze({
-			session: "Sesión (5h)",
-			weekly: "Semanal (7d)",
-			settings: "Ajustes",
-			history: "Historial (solo local)",
-			exportCsv: "Exportar CSV",
-			exportJson: "Exportar JSON",
-			noUsage: "Sin uso aún. Abre claude.ai.",
-			noLimits: "Sin límites de sesión/semana para esta cuenta (¿plan gratuito?). El contador de tokens sigue funcionando.",
-			welcomeTitle: "Bienvenido a Claude Counter",
-			welcomeBody: "Las barras y el ritmo viven en el compositor de claude.ai; esta ventana muestra las mismas cifras en todas partes. Todo local: sin rastreo ni servidores externos.",
-			welcomeDismiss: "Entendido",
-			localOnly: "Solo local. Sin rastreo ni servidores externos.",
-			events: "Eventos"
-		}),
-		pt: Object.freeze({
-			session: "Sessão (5h)",
-			weekly: "Semanal (7d)",
-			settings: "Configurações",
-			history: "Histórico (apenas local)",
-			exportCsv: "Exportar CSV",
-			exportJson: "Exportar JSON",
-			noUsage: "Sem uso ainda. Abra claude.ai.",
-			noLimits: "Sem limites de sessão/semana nesta conta (plano gratuito?). O contador de tokens continua a funcionar.",
-			welcomeTitle: "Bem-vindo ao Claude Counter",
-			welcomeBody: "As barras e o ritmo vivem no compositor do claude.ai; esta janela mostra os mesmos números em qualquer lugar. Tudo local: sem rastreamento, sem servidores externos.",
-			welcomeDismiss: "Entendi",
-			localOnly: "Apenas local. Sem rastreamento, sem servidores externos.",
-			events: "Eventos"
-		}),
-		ja: Object.freeze({
-			session: "セッション",
-			weekly: "週間",
-			settings: "設定",
-			history: "履歴（ローカルのみ）",
-			exportCsv: "CSVを書き出す",
-			exportJson: "JSONを書き出す",
-			noUsage: "まだ使用量がありません。claude.ai を開いてください。",
-			noLimits: "このアカウントのセッション/週間上限は報告されていません（無料プラン？）。トークンカウンターは動作します。",
-			welcomeTitle: "Claude Counter へようこそ",
-			welcomeBody: "使用量バーとペースは claude.ai の入力欄に表示され、このポップアップでも同じ数値を確認できます。すべてローカル：追跡なし、外部サーバーなし。",
-			welcomeDismiss: "了解",
-			localOnly: "ローカルのみ。追跡なし、外部サーバーなし。",
-			events: "イベント"
-		})
+
+	const EN_FALLBACK = Object.freeze({
+		resetDue: 'Reset due · refresh',
+		resetsIn: 'Resets in {duration} ({clock})',
+		resetsInTomorrow: 'Resets in {duration} (tomorrow {clock})',
+		resetsDay: 'Resets {day} in {days}d ({clock})',
+		never: 'never', justNow: 'just now',
+		minutesAgo: '{n}m ago', hoursAgo: '{n}h ago', daysAgo: '{n}d ago'
 	});
-
 	function t(key, locale = 'en') {
-		return STRINGS[locale]?.[key] ?? STRINGS.en[key] ?? key;
+		const shared = globalThis.ClaudeCounter?.shared;
+		if (shared?.i18nT) return shared.i18nT(key, locale);
+		return EN_FALLBACK[key] || key;
 	}
-
+	function tf(key, locale = 'en', vars = {}) {
+		const shared = globalThis.ClaudeCounter?.shared;
+		if (shared?.i18nTf) return shared.i18nTf(key, locale, vars);
+		let out = t(key, locale);
+		if (vars && typeof vars === 'object') {
+			for (const [k, v] of Object.entries(vars)) out = out.split(`{${k}}`).join(v == null ? '' : String(v));
+		}
+		return out;
+	}
 
 	const api = {
 		STALE_AFTER_MS,
@@ -962,8 +903,8 @@
 		conversationTrunk,
 		conversationToMarkdown,
 		exportFilename,
-		STRINGS,
-		t
+		t,
+		tf
 	};
 
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
