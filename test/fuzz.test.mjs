@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
-import { read, plain, makeClock, makeContext } from './helpers/vm-app.mjs';
+import { plain, makeClock, makeContext, runSource } from './helpers/vm-app.mjs';
+import './helpers/fixed-clock.mjs';
 
 const require = createRequire(import.meta.url);
 require('../src/shared/core.js');
@@ -108,7 +109,7 @@ test('mergeProfiles unions histories, newer usage wins, proto keys dropped', () 
 });
 
 test('detectEvents suppresses stale transitions', () => {
-	const now = 1_800_000_000_000;
+	const now = Date.now();
 	const prev = { five_hour: { utilization: 90, resets_at: new Date(now + 3600000).toISOString() } };
 	const curr = { five_hour: { utilization: 10, resets_at: new Date(now + 3600000).toISOString() } };
 	assert.ok(ev.detectEvents(prev, curr, now).length > 0);
@@ -123,7 +124,7 @@ test('detectEvents suppresses stale transitions', () => {
 });
 
 test('dailyBudget spreads remaining weekly over days to reset', () => {
-	const now = 1_800_000_000_000;
+	const now = Date.now();
 	const usage = { seven_day: { utilization: 30, resets_at: new Date(now + 3.5 * 86400000).toISOString() } };
 	const b = s.dailyBudget(usage, now);
 	assert.equal(b.remainingPct, 70);
@@ -260,7 +261,7 @@ async function startPipeline() {
 		runtime: { id: 'ext', getURL: (p) => `chrome-extension://ext/${p}`, onInstalled: event, onStartup: event,
 			onMessage: { addListener: (fn) => workerListeners.push(fn) } }
 	} });
-	vm.runInContext(read('src/background.js'), worker, { filename: 'background.js' });
+	runSource('src/background.js', worker);
 
 	/** Response stand-in that hands out bytes in uneven chunks. */
 	const respond = (text, { status = 200, type = 'application/json', cut = 7 } = {}) => {
@@ -301,14 +302,14 @@ async function startPipeline() {
 		seven_day_opus: { utilization: 33, resets_at: null }, plan: 'max'
 	});
 	net.usage = JSON.stringify(usageJson(50, 20));
-	vm.runInContext(read('src/injected/bridge.js'), page, { filename: 'bridge.js' });
-	vm.runInContext(read('src/content/bridge-client.js'), page, { filename: 'bridge-client.js' });
+	runSource('src/injected/bridge.js', page);
+	runSource('src/content/bridge-client.js', page);
 	Object.assign(page.ClaudeCounter, {
 		DOM: { USAGE_ANCHORS: [], HEADER_ANCHORS: [] }, injectBridgeOnce: async () => true,
 		domWatch: { waitForAny: () => new Promise(() => {}), observe: () => () => {} },
 		ui: { CounterUI: function CounterUI() { return new Proxy({ lastCachedUntilMs: null }, { get: (t, k) => (k in t ? t[k] : () => {}) }); } }
 	});
-	vm.runInContext(read('src/content/main.js'), page, { filename: 'main.js' });
+	runSource('src/content/main.js', page);
 	await clock.advance(2000);
 	return {
 		clock, store, errors, usageJson,

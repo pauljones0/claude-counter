@@ -1,9 +1,14 @@
-import test, { mock } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
-import { settle } from './helpers/vm-app.mjs';
+import { settle, runSource } from './helpers/vm-app.mjs';
+import './helpers/fixed-clock.mjs';
 
 const require = createRequire(import.meta.url);
 require('../src/shared/core.js');
@@ -15,9 +20,6 @@ require('../src/shared/reliability.js');
 const s = require('../src/shared/storage.js');
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
-
-// One fixed instant for fixtures and code under test alike.
-mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 15, 12) });
 
 // ---------- Storage merge: the multi-writer contract ----------
 
@@ -74,7 +76,7 @@ function makeBridgeContext(fetchImpl) {
 	});
 	context.window = context;
 	context.globalThis = context;
-	vm.runInContext(read('src/injected/bridge.js'), context);
+	runSource('src/injected/bridge.js', context);
 	return { context, posted, listeners };
 }
 
@@ -101,7 +103,7 @@ test('bridge: SSE message_limit extracted, oversized event dropped, double-injec
 	const huge = `data: ${'x'.repeat(300000)}\n\n`;
 	const { context, posted } = makeBridgeContext(async () => sseResponse([`data: ${limit}\n\n`, huge]));
 	// Second injection must be a no-op (guard flag), not stack wrappers.
-	vm.runInContext(read('src/injected/bridge.js'), context);
+	runSource('src/injected/bridge.js', context);
 	await context.fetch('https://claude.ai/api/organizations/o/chat_conversations/c/completion', { method: 'POST' });
 	await settle();
 	const limits = posted.filter((m) => m.type === 'cc:message_limit');
@@ -252,4 +254,27 @@ test('bridge events: every type has its own shape check', () => {
 
 test('events.js fails loudly when loaded before core.js', () => {
 	assert.throws(() => vm.runInContext(read('src/shared/events.js'), vm.createContext({})), /before core\.js/);
+});
+
+test('companion MCP server: answers over stdio, survives junk, reloads the export', (t) => {
+	const dir = mkdtempSync(join(tmpdir(), 'cc-mcp-'));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const snapshot = join(dir, 'snapshot.json');
+	writeFileSync(snapshot, JSON.stringify({ usage: { five_hour: { utilization: 73 } } }));
+	const lines = [
+		'not json', '',
+		JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+		JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+		JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_statusline', arguments: {} } })
+	];
+	const run = spawnSync(process.execPath, [fileURLToPath(new URL('../companion/mcp-server.mjs', import.meta.url)), snapshot],
+		{ input: `${lines.join('\n')}\n`, encoding: 'utf8', timeout: 20000 });
+	assert.equal(run.status, 0, run.stderr);
+	assert.equal(run.stderr, '');
+	const [init, status, ...rest] = run.stdout.trim().split('\n').map((line) => JSON.parse(line));
+	assert.deepEqual(rest, [], 'junk and notifications get no reply');
+	assert.equal(init.id, 1);
+	assert.equal(init.result.serverInfo.name, 'claude-counter');
+	assert.equal(status.id, 2);
+	assert.match(status.result.content[0].text, /session 73%/);
 });

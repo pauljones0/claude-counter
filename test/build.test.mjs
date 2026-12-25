@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -160,6 +160,64 @@ test('bump-version: a missing pattern changes nothing at all', (t) => {
 		assert.ok(result.stderr.includes(name), result.stderr);
 		assert.deepEqual(text(), before, name);
 	}
+});
+
+test('bump-version: refuses to leave or invent release notes', (t) => {
+	const dir = sandbox(t);
+	const path = join(dir, 'CHANGELOG.md');
+	const bump = (text) => {
+		writeFileSync(path, text);
+		return sh(dir, 'bash scripts/bump-version.sh 98.76.54');
+	};
+	const dated = '## [98.76.54] - 2026-01-01\n\n- Done.\n';
+	const stranded = bump(`# Changelog\n\n## [Unreleased]\n\n### Fixed\n- Later fix.\n\n${dated}`);
+	assert.notEqual(stranded.status, 0);
+	assert.match(stranded.stderr, /already exists but \[Unreleased\] still has/);
+	const empty = bump('# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n## [0.0.1] - 2020-01-01\n\n- Old.\n');
+	assert.notEqual(empty.status, 0);
+	assert.match(empty.stderr, /nothing to release/);
+	assert.equal(json(dir, 'package.json').version, version, 'nothing was bumped');
+	// Running it again after a finished bump is harmless.
+	const text = `# Changelog\n\n## [Unreleased]\n\n${dated}`;
+	ok(bump(text));
+	assert.equal(readFileSync(path, 'utf8'), text);
+});
+
+test('release notes: the version section plus how to verify, or a failure', (t) => {
+	const dir = sandbox(t);
+	const notes = (text, v = '1.2.3') => {
+		writeFileSync(join(dir, 'CHANGELOG.md'), text);
+		return sh(dir, `node scripts/release-notes.mjs ${v}`, { GITHUB_REPOSITORY: 'someone/fork' });
+	};
+	const old = '## [1.2.2] - 2025-01-01\n\n- Old.\n';
+	const good = ok(notes(`# Changelog\n\n## [Unreleased]\n\n## [1.2.3] - 2026-01-01\n\n### Fixed\n- A fix.\n\n${old}`)).stdout;
+	assert.match(good, /^### Fixed\n- A fix\.\n\nPackages:/);
+	assert.doesNotMatch(good, /Old\./);
+	assert.match(good, /SHA256SUMS\.txt/);
+	assert.match(good, /gh attestation verify <file> --repo someone\/fork/);
+	for (const [text, why] of [
+		[`# Changelog\n\n${old}`, /no ## \[1\.2\.3\] section/],
+		[`# Changelog\n\n## [1.2.3] - 2026-01-01\n\n### Fixed\n\n${old}`, /is empty/],
+		[`# Changelog\n\n## [Unreleased]\n\n- Missed.\n\n## [1.2.3] - 2026-01-01\n\n- A fix.\n`, /still lists changes/]
+	]) {
+		const result = notes(text);
+		assert.notEqual(result.status, 0);
+		assert.match(result.stderr, why);
+		assert.equal(result.stdout, '');
+	}
+	assert.notEqual(notes(good, 'v1.2.3').status, 0);
+});
+
+test('build: zlib-ng is refused unless asked for', (t) => {
+	const dir = sandbox(t);
+	const site = join(dir, 'fake-python');
+	mkdirSync(site);
+	writeFileSync(join(site, 'sitecustomize.py'), "import zlib\nzlib.ZLIBNG_VERSION = '2.2.4'\n");
+	const refused = sh(dir, 'bash build.sh chrome', { PYTHONPATH: site, ALLOW_ZLIB_NG: '' });
+	assert.notEqual(refused.status, 0);
+	assert.match(refused.stderr, /zlib-ng/);
+	assert.equal(existsSync(join(dir, 'dist', CHROME)), false);
+	assert.match(ok(sh(dir, 'bash build.sh chrome', { PYTHONPATH: site, ALLOW_ZLIB_NG: '1' })).stderr, /warning: zlib-ng/);
 });
 
 test('manifest parity: root is the Firefox manifest; Chrome differs only where it must', () => {

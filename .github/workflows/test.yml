@@ -136,7 +136,39 @@ jobs:
           diff packages/package-ubuntu-24.04/SHA256SUMS.txt \
                packages/package-ubuntu-22.04/SHA256SUMS.txt
           (cd packages/package-ubuntu-24.04 && sha256sum -c SHA256SUMS.txt)
-      - name: Load the Chrome package in headless Chrome
-        run: node scripts/smoke-chrome.mjs packages/package-ubuntu-24.04/*-chrome.zip
       - name: Lint the Firefox package with Mozilla's addons-linter
-        run: npx --yes --ignore-scripts addons-linter@10.18.0 packages/package-ubuntu-24.04/*-firefox.xpi
+        run: |
+          npm ci --prefix tools/addons-linter --ignore-scripts --no-audit --no-fund
+          tools/addons-linter/node_modules/.bin/addons-linter packages/package-ubuntu-24.04/*-firefox.xpi
+
+  # Run the packages in pinned browsers: a current one and the oldest
+  # version each manifest claims to support.
+  smoke:
+    name: smoke (${{ matrix.browser }})
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, chrome-min, firefox, firefox-min]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: package-ubuntu-24.04
+          path: package
+      - name: Load the package and use it
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: |
+          BIN="$(bash scripts/fetch-browser.sh "$BROWSER" "$RUNNER_TEMP/browser")"
+          case "$BROWSER" in
+            chrome*) CHROME_BIN="$BIN" node scripts/smoke-chrome.mjs package/*-chrome.zip ;;
+            firefox*) FIREFOX_BIN="$BIN" node scripts/smoke-firefox.mjs package/*-firefox.xpi ;;
+          esac

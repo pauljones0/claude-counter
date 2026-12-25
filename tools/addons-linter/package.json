@@ -1,0 +1,9 @@
+{
+  "description": "Locks Mozilla's addons-linter and everything it pulls in, apart from the main dev dependencies.",
+  "dependencies": {
+    "addons-linter": "10.18.0"
+  },
+  "license": "MIT",
+  "name": "claude-counter-addons-linter",
+  "private": true
+}

@@ -7,6 +7,9 @@
 #   ./build.sh edge     Same as chrome: Edge Add-ons takes the same .zip
 #   ./build.sh firefox  Build Firefox package only
 #
+# ALLOW_ZLIB_NG=1 builds with a Python that uses zlib-ng. The packages work,
+# but their checksums cannot match the published ones.
+#
 # Output:
 #   dist/claude-counter-<version>-chrome.zip
 #   dist/claude-counter-<version>-firefox.xpi
@@ -82,14 +85,17 @@ COMMON_FILES=(
 # compression level. There is one writer on purpose: Info-ZIP and Python
 # compress differently, so a fallback would change SHA256SUMS.
 # Classic zlib gives the same bytes across the releases we have compared;
-# zlib-ng does not, so record the toolchain and warn when it differs.
+# zlib-ng does not, so record the toolchain and refuse zlib-ng unless asked.
 python3 - <<'PY'
-import platform, sys, zlib
+import os, platform, sys, zlib
 runtime = zlib.ZLIB_RUNTIME_VERSION
 print(f"  toolchain: Python {platform.python_version()}, zlib {runtime}")
 if "ng" in runtime or hasattr(zlib, "ZLIBNG_VERSION"):
-    print("  warning: zlib-ng compresses differently; checksums will not match "
-          "the published ones", file=sys.stderr)
+    problem = "zlib-ng compresses differently; checksums will not match the published ones"
+    if os.environ.get("ALLOW_ZLIB_NG") != "1":
+        sys.exit(f"build.sh: {problem}. Use a Python with classic zlib, "
+                 "or set ALLOW_ZLIB_NG=1 for a local build.")
+    print(f"  warning: {problem}", file=sys.stderr)
 PY
 create_archive() {
   local manifest="$1"

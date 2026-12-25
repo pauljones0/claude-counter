@@ -5,7 +5,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { read, plain, settle, deferred, makeClock, makeContext } from './helpers/vm-app.mjs';
+import { plain, settle, deferred, makeClock, makeContext, runSource } from './helpers/vm-app.mjs';
+import './helpers/fixed-clock.mjs';
 
 async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMessage = null, compute = null, tokenizer, runtime = {} } = {}) {
 	const clock = makeClock();
@@ -51,7 +52,7 @@ async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMe
 			requestConversation: (orgId, id) => call(conversationCalls, { orgId, id })
 		}
 	});
-	vm.runInContext(read('src/content/main.js'), context, { filename: 'main.js' });
+	runSource('src/content/main.js', context);
 	await settle();
 	return {
 		clock, document, ui, shown, usageCalls, conversationCalls, rpc, metrics, handlers, sets,
@@ -633,7 +634,7 @@ function startBridgeClient(respond) {
 		}
 	});
 	source = vm.runInContext('window', context);
-	vm.runInContext(read('src/content/bridge-client.js'), context);
+	runSource('src/content/bridge-client.js', context);
 	return { clock, sent, deliver, bridge: context.ClaudeCounter.bridge };
 }
 const LIMITED = { ok: false, error: 'Rate limited or replayed bridge request' };
@@ -713,7 +714,7 @@ function startBackground({ store = {}, quotaBytes = Infinity, createNotification
 		permissions: { contains: async () => true }
 	};
 	const context = makeContext(makeClock(), { chrome, navigator: { language: 'en' } });
-	vm.runInContext(read('src/background.js'), context);
+	runSource('src/background.js', context);
 	return {
 		store,
 		changed: (changes) => changeListeners.forEach((fn) => fn(changes, 'local')),

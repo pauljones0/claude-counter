@@ -2,7 +2,8 @@ name: Release
 
 # Tag-triggered release: pushing a version tag (e.g. v0.6.0) runs the
 # whole Test workflow, verifies the tag is on main and matches every
-# manifest, builds the Chrome .zip and Firefox .xpi, and publishes a
+# manifest, rebuilds the Chrome .zip and Firefox .xpi, requires them to be
+# byte-identical to the packages that workflow tested, and publishes a
 # GitHub Release with both packages, SHA256SUMS.txt and a build
 # provenance attestation (gh attestation verify <file> --repo <repo>).
 # Only the last job can write, and it runs no code from the repository.
@@ -68,7 +69,7 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           python3 - "$VERSION" <<'PY'
-          import json, re, sys
+          import json, sys
           version = sys.argv[1]
           files = ["manifest.json", "manifest_chrome.json",
                    "manifest_firefox.json", "package.json"]
@@ -81,11 +82,15 @@ jobs:
           if bad:
               sys.exit(f"tag v{version} disagrees with: {bad} "
                        "(run scripts/bump-version.sh and re-tag)")
-          if not re.search(rf"^## \[{re.escape(version)}\]",
-                           open("CHANGELOG.md").read(), re.M):
-              sys.exit(f"CHANGELOG.md has no ## [{version}] section")
-          print(f"tag, manifests, package.json, CHANGELOG all at {version}")
+          print(f"tag, manifests, package.json all at {version}")
           PY
+
+      - name: Release notes from CHANGELOG.md (fails if empty or incomplete)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          node scripts/release-notes.mjs "$VERSION" > release-notes.md
+          cat release-notes.md
 
       - name: Build Chrome zip + Firefox xpi twice; checksums must match
         run: |
@@ -93,6 +98,16 @@ jobs:
           cp dist/SHA256SUMS.txt "$RUNNER_TEMP/first.txt"
           (umask 077 && TZ=Asia/Tokyo bash build.sh)
           diff "$RUNNER_TEMP/first.txt" dist/SHA256SUMS.txt
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: package-ubuntu-24.04 # uploaded by test.yml in this same run
+          path: tested
+
+      - name: Packages are the ones the Test workflow smoke-tested and linted
+        run: |
+          diff tested/SHA256SUMS.txt dist/SHA256SUMS.txt
+          (cd tested && sha256sum -c SHA256SUMS.txt)
 
       - name: Verify artifacts and checksums
         env:
@@ -105,25 +120,6 @@ jobs:
           done
           (cd dist && sha256sum -c SHA256SUMS.txt)
           ls -lh dist/
-
-      - name: Release notes from CHANGELOG.md
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          python3 - "$VERSION" > release-notes.md <<'PY'
-          import re, sys
-          version = sys.argv[1]
-          text = open("CHANGELOG.md").read()
-          m = re.search(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)",
-                        text, re.M | re.S)
-          body = m.group(1).strip() if m else ""
-          print(body or f"Claude Counter v{version}.")
-          print()
-          print("Packages: Chrome `.zip` (Chrome Web Store / load unpacked) "
-                "and Firefox `.xpi` (AMO / temporary add-on). "
-                "Verify downloads against `SHA256SUMS.txt`.")
-          PY
-          cat release-notes.md
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

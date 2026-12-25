@@ -83,6 +83,12 @@ test('version consistency: manifests, package.json, companion, CHANGELOG agree',
 	assert.match(read('CHANGELOG.md'), new RegExp(`## \\[${versions[0].replace(/\./g, '\\.')}\\]`), 'CHANGELOG entry');
 });
 
+test('version consistency: the userscript is a frozen fork, not a missed bump', () => {
+	const script = read('userscript/claude-counter.user.js');
+	assert.match(script, /^\/\/ @version\s+0\.4\.3-userscript$/m);
+	assert.match(script, /LEGACY \/ UNSUPPORTED: frozen 0\.4\.x fork/);
+});
+
 const workflows = readdirSync(new URL('.github/workflows/', root)).map((name) => [name, read(`.github/workflows/${name}`)]);
 
 test('CI guard: every action is pinned to a full commit SHA', () => {
@@ -107,6 +113,30 @@ test('CI guard: only the publish job can write, and it runs no repository code',
 	assert.doesNotMatch(publish, /--clobber/, 'published files are never replaced');
 	const python = (yml) => yml.match(/"(3\.\d+\.\d+)"/)[1];
 	assert.equal(python(before), python(read('.github/workflows/test.yml')), 'CI builds with the release Python');
+});
+
+test('CI guard: what is released is what was tested, with locked tools', () => {
+	const release = read('.github/workflows/release.yml');
+	const ci = read('.github/workflows/test.yml');
+	assert.match(release, /diff tested\/SHA256SUMS\.txt dist\/SHA256SUMS\.txt/);
+	for (const [name, yml] of workflows) assert.doesNotMatch(yml, /\bnpx\b|npm (i|install)\b/, `${name}: tools come from a lockfile`);
+	// The -min browsers must be the versions the manifests promise.
+	const browsers = read('scripts/fetch-browser.sh');
+	assert.match(ci, /browser: \[chrome, chrome-min, firefox, firefox-min\]/);
+	const { minimum_chrome_version: chrome } = JSON.parse(read('manifest_chrome.json'));
+	const firefox = JSON.parse(read('manifest_firefox.json')).browser_specific_settings.gecko.strict_min_version;
+	assert.match(browsers, new RegExp(`chrome-min\\) # Chromium ${chrome}\\.`));
+	assert.ok(browsers.includes(`/${firefox}/linux-x86_64/en-US/firefox-${firefox}.tar.xz`));
+	assert.equal(browsers.match(/^\s+URL=/gm).length, browsers.match(/^\s+SHA=[0-9a-f]{64}$/gm).length);
+});
+
+test('CI guard: coverage can see every shipped script', () => {
+	// Files no test loads are left out of the report instead of counting as 0%.
+	const suite = readdirSync(new URL('test/', root)).filter((f) => f.endsWith('.mjs')).map((f) => read(`test/${f}`)).join('\n');
+	for (const file of jsFiles('src').filter((f) => !f.includes('/vendor/'))) {
+		const name = file.split('/').pop().replace('.js', '');
+		assert.match(suite, new RegExp(`['"\`/]${name}(\\.js)?['"\`]`), `${file} is loaded by no test`);
+	}
 });
 
 test('guard: text files are LF in every checkout, so package bytes are too', () => {

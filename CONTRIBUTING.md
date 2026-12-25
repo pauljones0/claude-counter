@@ -21,26 +21,33 @@ its own `@eslint/js` rules) is the only dev tool; if you install it, use
 npm test                        # unit + DOM-shim + security-guard tests
 npm run lint                    # ESLint flat config (if installed)
 bash build.sh                   # packages + content verification + SHA256SUMS
-npm run smoke                   # optional: load the built package in headless Chrome
+npm run smoke                   # optional: use the built package in headless Chrome
+npm run smoke:firefox           # optional: the same in headless Firefox (needs openssl)
 npm run coverage                # optional, Node 22.8+: coverage with thresholds
 ```
 
 CI runs the same checks plus syntax, shellcheck and manifest validation,
 Mozilla's addons-linter, and a build on a second Ubuntu/Python version
-whose checksums must match. Coverage counts `src/shared/` and
-`companion/`; DOM code runs in a VM that Node cannot measure.
+whose checksums must match. The packages are then used in four pinned
+browsers: current Chrome and Firefox, and the oldest version each manifest
+supports (`scripts/fetch-browser.sh`; update those pins by hand). Coverage
+counts all of `src/` except the vendored tokenizer, and `companion/`; load
+sources in tests with `runSource()` so they are measured.
 
 ## Releasing
 
 Pushing a `vX.Y.Z` tag triggers `.github/workflows/release.yml`: it
 runs the whole Test workflow, verifies the tag is on `main` and matches all
-manifests/`package.json`/CHANGELOG, builds the Chrome `.zip` and Firefox
-`.xpi`, and creates a GitHub Release with both packages, `SHA256SUMS.txt`
+manifests/`package.json`/CHANGELOG, rebuilds the Chrome `.zip` and Firefox
+`.xpi`, checks they are byte-identical to the tested ones, and creates a GitHub Release with both packages, `SHA256SUMS.txt`
 and a provenance attestation (`gh attestation verify <file> --repo
 pauljones0/claude-counter`). Published files are never replaced: a re-run
 that builds different bytes fails. It does not
 publish to the Chrome Web Store or Firefox AMO — store submission is
 manual, using the release artifacts.
+
+The notes come from the version's CHANGELOG section; the release fails if
+it is empty or if `[Unreleased]` still has entries.
 
 ```bash
 scripts/bump-version.sh X.Y.Z

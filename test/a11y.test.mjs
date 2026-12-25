@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import './helpers/fixed-clock.mjs';
+import { runSource } from './helpers/vm-app.mjs';
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const popupHtml = read('src/popup/popup.html');
@@ -43,11 +45,11 @@ function makeUi(language, opts = {}) {
 		createTextNode: (t) => ({ textContent: String(t) }),
 		contains: () => true
 	};
-	const ctx = vm.createContext({ console, setTimeout, clearTimeout, document, navigator: { language }, innerWidth: 800 });
+	const ctx = vm.createContext({ console, setTimeout, clearTimeout, Date, document, navigator: { language }, innerWidth: 800 });
 	ctx.window = ctx;
-	for (const f of SHARED) vm.runInContext(read(`src/shared/${f}.js`), ctx);
-	vm.runInContext(read('src/content/constants.js'), ctx);
-	vm.runInContext(read('src/content/ui.js'), ctx);
+	for (const f of SHARED) runSource(`src/shared/${f}.js`, ctx);
+	runSource('src/content/constants.js', ctx);
+	runSource('src/content/ui.js', ctx);
 	const ui = new ctx.ClaudeCounter.ui.CounterUI(opts);
 	ui.initialize();
 	return { ui, body: document.body, shared: ctx.ClaudeCounter.shared };

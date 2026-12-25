@@ -3,6 +3,8 @@
 # the three manifests, package.json, package-lock.json, companion/lib.mjs, and the
 # CHANGELOG ([Unreleased] becomes [X.Y.Z] - <date>).
 #
+# The userscript is left alone: it is a frozen 0.4.x fork.
+#
 # Usage: scripts/bump-version.sh 0.5.0
 # Does not commit, tag, or publish anything.
 set -euo pipefail
@@ -50,9 +52,18 @@ notes.append(f"companion/lib.mjs: {version}")
 
 with open("CHANGELOG.md") as f:
     changelog = f.read()
+m = re.search(r"^## \[Unreleased\][^\n]*\n(.*?)(?=^## \[|\Z)", changelog, re.M | re.S)
+# Sub-headings alone are not entries.
+unreleased = bool(m) and any(line.strip() and not line.startswith("#")
+                             for line in m.group(1).splitlines())
 if f"## [{version}]" in changelog:
+    if unreleased:
+        sys.exit(f"CHANGELOG.md: [{version}] already exists but [Unreleased] still has "
+                 "entries; merge them by hand or pick a new version")
     notes.append("CHANGELOG.md: entry already present, left as-is")
-elif "## [Unreleased]" in changelog:
+elif m and not unreleased:
+    sys.exit("CHANGELOG.md: [Unreleased] is empty, so there is nothing to release")
+elif m:
     changelog = changelog.replace(
         "## [Unreleased]",
         f"## [Unreleased]\n\n## [{version}] - {date.today().isoformat()}", 1)

@@ -2,16 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import './helpers/fixed-clock.mjs';
+import { runSource, settle } from './helpers/vm-app.mjs';
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
 const SHARED = ['core', 'usage', 'i18n', 'analytics', 'advanced', 'reliability', 'storage', 'events'];
-const flush = () => new Promise((r) => setTimeout(r, 5));
 
 function makeContext(extra) {
 	const context = vm.createContext({ console, setTimeout, clearTimeout, URL, Intl, Date, Math, JSON, ...extra });
 	context.window = context;
 	context.globalThis = context;
-	for (const name of SHARED) vm.runInContext(read(`src/shared/${name}.js`), context);
+	for (const name of SHARED) runSource(`src/shared/${name}.js`, context);
 	return context;
 }
 
@@ -33,11 +34,11 @@ function loadBackground(stored = {}) {
 			permissions: { contains: async () => false }
 		}
 	});
-	vm.runInContext(read('src/background.js'), context);
+	runSource('src/background.js', context);
 	const send = async (write, sender, opts = {}) => {
 		let reply;
 		for (const fn of handlers) fn({ type: 'cc:storage-write', write, ...opts }, sender, (r) => { reply = r; });
-		await flush();
+		await settle();
 		return reply;
 	};
 	return { stored, send };
@@ -125,7 +126,7 @@ function loadClient() {
 		addEventListener: (_type, fn) => { handler = fn; },
 		postMessage: (msg, target) => sent.push({ msg, target })
 	});
-	vm.runInContext(read('src/content/bridge-client.js'), context);
+	runSource('src/content/bridge-client.js', context);
 	const win = vm.runInContext('window', context);
 	const fire = (data, over = {}) => handler({ source: win, origin: 'https://claude.ai', data, ...over });
 	return { bridge: context.ClaudeCounter.bridge, sent, fire };
@@ -168,7 +169,7 @@ test('injected bridge: messages without an exact origin get no reply', async () 
 		postMessage: (m) => posted.push(m), addEventListener: (_t, fn) => { handler = fn; }
 	});
 	context.window = context;
-	vm.runInContext(read('src/injected/bridge.js'), context);
+	runSource('src/injected/bridge.js', context);
 	const source = vm.runInContext('window', context);
 	const data = { cc: 'ClaudeCounter', type: 'cc:request', requestId: 'p1', kind: 'ping', payload: {} };
 	await handler({ source, origin: '', data });

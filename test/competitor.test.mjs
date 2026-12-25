@@ -6,6 +6,8 @@ import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as lib from '../companion/lib.mjs';
+import './helpers/fixed-clock.mjs';
+import { runSource } from './helpers/vm-app.mjs';
 
 const require = createRequire(import.meta.url);
 require('../src/shared/core.js');
@@ -116,9 +118,9 @@ function runBackground(stored) {
 	context.window = context;
 	context.globalThis = context;
 	for (const file of ['core.js', 'usage.js', 'i18n.js', 'i18n-extension.js', 'analytics.js', 'advanced.js', 'reliability.js', 'storage.js', 'events.js']) {
-		vm.runInContext(read(`src/shared/${file}`), context);
+		runSource(`src/shared/${file}`, context);
 	}
-	vm.runInContext(read('src/background.js'), context);
+	runSource('src/background.js', context);
 	return { created, tabsCreated, fireStorage: (c) => storageListener(c, 'local'), click: (id) => clickedListener(id) };
 }
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -376,7 +378,8 @@ test('companion: a window that reset since the export never shows its old %', ()
 });
 
 test('companion: Claude Code stdin is live; falls back to the export', () => {
-	const sec = Math.floor(Date.now() / 1000);
+	// The CLI is another process, on the real clock.
+	const sec = Math.floor((performance.timeOrigin + performance.now()) / 1000);
 	const input = {
 		model: { id: 'claude-opus-5-6', display_name: 'Opus' },
 		context_window: { used_percentage: 8, context_window_size: 200000 },
@@ -455,7 +458,7 @@ function makeUi() {
 	context.window = context;
 	for (const f of ['shared/core.js', 'shared/usage.js', 'shared/i18n.js', 'shared/analytics.js',
 		'shared/advanced.js', 'shared/reliability.js', 'content/constants.js', 'content/ui.js']) {
-		vm.runInContext(read(`src/${f}`), context);
+		runSource(`src/${f}`, context);
 	}
 	const ui = new context.ClaudeCounter.ui.CounterUI();
 	ui.initialize();
@@ -622,7 +625,7 @@ test('context window: only proof makes it 1M, and the parts match the total', as
 	const context = vm.createContext({ console, setTimeout, clearTimeout, Date, Math, JSON });
 	for (const f of ['shared/core.js', 'shared/usage.js', 'shared/i18n.js', 'shared/analytics.js',
 		'shared/advanced.js', 'content/constants.js', 'content/tokens.js']) {
-		vm.runInContext(read(`src/${f}`), context);
+		runSource(`src/${f}`, context);
 	}
 	const { ClaudeCounter: CC } = context;
 	let loaded = true;
