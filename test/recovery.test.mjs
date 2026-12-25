@@ -187,6 +187,159 @@ test('recovery: Retry-After on a 429 is honoured, then the state clears', async 
 	assert.equal(app.writes('ccFetchStatus').at(-1).state, 'ok');
 });
 
+test('recovery: back online, usage and the open chat are fetched at once', async () => {
+	const app = await startMain();
+	const offline = () => new Error('Failed to fetch');
+	app.usageCalls[0]?.reject(offline());
+	for (let i = 0; i < 4; i++) { // every automatic chat retry is used up
+		app.conversationCalls[i].reject(offline());
+		await app.clock.advance(5 * 60000);
+		app.usageCalls.at(-1).reject(offline());
+		await settle();
+	}
+	await app.clock.advance(5 * 60000);
+	app.usageCalls.at(-1).reject(offline());
+	await settle();
+	const before = [app.usageCalls.length, app.conversationCalls.length];
+	app.fire('online');
+	await settle();
+	assert.deepEqual([app.usageCalls.length, app.conversationCalls.length], before.map((n) => n + 1));
+	app.usageCalls.at(-1).resolve(body(30, app.clock.now() + HOUR));
+	app.conversationCalls.at(-1).resolve({ id: 'tree' });
+	await settle();
+	assert.deepEqual(app.metrics, ['tree']);
+	app.fire('online'); // nothing failed since: nothing to do
+	await settle();
+	assert.deepEqual([app.usageCalls.length, app.conversationCalls.length], before.map((n) => n + 1));
+});
+
+test('recovery: coming back online does not cut short a wait the server asked for', async () => {
+	const app = await startMain();
+	await app.clock.advance(1000);
+	app.usageCalls[0].resolve({ status: 429, body: null, retryAfterSec: 600 });
+	app.conversationCalls[0].reject(Object.assign(new Error('Conversation fetch 429'), { status: 429, retryAfterSec: 600 }));
+	await settle();
+	app.fire('online');
+	await settle();
+	assert.equal(app.usageCalls.length, 1);
+	assert.equal(app.conversationCalls.length, 1);
+});
+
+test('recovery: a connection failure followed by a 429 still waits as the server asked', async () => {
+	const app = await startMain();
+	app.usageCalls[0]?.reject(new Error('Failed to fetch'));
+	app.conversationCalls[0].reject(new Error('Failed to fetch'));
+	await app.clock.advance(5 * 60000);
+	assert.deepEqual([app.usageCalls.length, app.conversationCalls.length], [2, 2]);
+	app.conversationCalls[1].reject(Object.assign(new Error('Conversation fetch 429'), { status: 429, retryAfterSec: 600 }));
+	app.usageCalls[1].resolve({ status: 429, body: null, retryAfterSec: 600 });
+	await settle();
+	app.fire('online');
+	await app.clock.advance(5 * 60000);
+	assert.equal(app.usageCalls.length, 2);
+	assert.equal(app.conversationCalls.length, 2);
+	await app.clock.advance(6 * 60000);
+	assert.equal(app.conversationCalls.length, 3);
+});
+
+test('recovery: a usage fetch lost while coming back online is repeated at once, one time', async () => {
+	const app = await startMain({ path: '/new' });
+	assert.equal(app.usageCalls.length, 1);
+	app.fire('online');
+	app.usageCalls[0].reject(new Error('Failed to fetch'));
+	await settle();
+	assert.equal(app.usageCalls.length, 2);
+	app.usageCalls[1].reject(new Error('Failed to fetch'));
+	await settle();
+	assert.equal(app.usageCalls.length, 2); // the usual backoff again
+	assert.equal(app.writes('ccFetchStatus').at(-1).state, 'error');
+});
+
+test('recovery: a hidden tab coming online asks only when looked at', async () => {
+	const app = await startMain();
+	app.usageCalls[0]?.reject(new Error('Failed to fetch'));
+	for (let i = 0; i < 4; i++) {
+		app.conversationCalls[i].reject(new Error('Failed to fetch'));
+		await app.clock.advance(5 * 60000);
+	}
+	app.document.hidden = true;
+	app.fire('doc:visibilitychange');
+	app.fire('online');
+	await settle();
+	assert.equal(app.conversationCalls.length, 4);
+	app.document.hidden = false;
+	app.fire('doc:visibilitychange');
+	await settle();
+	assert.equal(app.conversationCalls.length, 5);
+});
+
+test('race: an outdated chat fetch that fails does not schedule its own retry', async () => {
+	const app = await startMain();
+	const offline = () => new Error('Failed to fetch');
+	app.conversationCalls[0].reject(offline());
+	await app.clock.advance(31000);
+	assert.equal(app.conversationCalls.length, 2);
+	app.fire('online'); // the second is still under way
+	await settle();
+	assert.equal(app.conversationCalls.length, 3);
+	app.conversationCalls[2].resolve({ id: 'tree' });
+	await settle();
+	app.conversationCalls[1].reject(offline());
+	await app.clock.advance(HOUR);
+	assert.equal(app.conversationCalls.length, 3);
+});
+
+test('recovery: a Retry-After of hours is kept, but not across a clock set back', async () => {
+	const wait = async (shiftMs) => {
+		const app = await startMain({ path: '/new' });
+		app.usageCalls[0].resolve({ status: 429, body: null, retryAfterSec: 3 * 3600 });
+		await settle();
+		app.clock.shift(shiftMs);
+		await app.clock.advance(2 * HOUR);
+		return app.usageCalls.length;
+	};
+	assert.equal(await wait(0), 1);
+	assert.ok(await wait(-6 * HOUR) > 1, 'not stuck for nine hours');
+});
+
+test('settings: a choice that cannot be saved is retried, then taken back', async () => {
+	const failing = (times, stored = {}) => startMain({ path: '/new', stored, sendMessage: (msg) =>
+		(msg.write.ccSettings && times-- > 0 ? { ok: false, error: 'quota' } : { ok: true, merged: msg.write }) });
+	const shown = (app) => { const seen = []; app.ui.applySettings = (v) => seen.push(v.compactRow); return seen; };
+
+	const once = await failing(1);
+	const kept = shown(once);
+	once.ui.onCompactChange(true);
+	await once.clock.advance(60000);
+	assert.deepEqual(once.writes('ccSettings'), [{ compactRow: true }, { compactRow: true }]);
+	assert.deepEqual(kept, []);
+
+	const never = await failing(Infinity, { ccSettings: { compactRow: false } });
+	const reverted = shown(never);
+	never.ui.onCompactChange(true);
+	await never.clock.advance(60000);
+	assert.equal(never.writes('ccSettings').length, 3);
+	assert.deepEqual(reverted, [false]);
+
+	const changedMind = await failing(1);
+	changedMind.ui.onCompactChange(true);
+	await settle();
+	changedMind.ui.onCompactChange(false);
+	await changedMind.clock.advance(60000);
+	assert.deepEqual(changedMind.writes('ccSettings'), [{ compactRow: true }, { compactRow: false }]);
+});
+
+test('reminder: arming that could not be saved is tried again on a later tick', async () => {
+	let failures = 1;
+	const app = await startMain({ path: '/new', stored: { ccSettings: { queueReminder: true } }, sendMessage: (msg) =>
+		(msg.write?.ccQueueReminder && failures-- > 0 ? { ok: false, error: 'quota' } : { ok: true, merged: msg.write }) });
+	app.usageCalls[0].resolve(body(50, app.clock.now() + HOUR));
+	await app.clock.advance(3 * 60000);
+	const armed = app.writes('ccQueueReminder');
+	assert.equal(armed.length, 2, 'once refused, once saved, then left alone');
+	assert.deepEqual(armed[0], armed[1]);
+});
+
 // ---------- Org isolation and the single-writer contract ----------
 
 const sse = (u, resetMs, extra = {}) => ({ windows: { '5h': { utilization: u, resets_at: iso(resetMs) } }, ...extra });

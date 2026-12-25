@@ -81,6 +81,9 @@ function makeBridgeContext(fetchImpl) {
 	return { context, posted, listeners };
 }
 
+/** A real Response needs macrotasks to hand over its body. */
+const drain = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => { setTimeout(r, 1); }); };
+
 const sseResponse = (chunks) => {
 	let i = 0;
 	const body = {
@@ -110,6 +113,100 @@ test('bridge: SSE message_limit extracted, oversized event dropped, double-injec
 	const limits = posted.filter((m) => m.type === 'cc:message_limit');
 	assert.equal(limits.length, 1);
 	assert.equal(limits[0].payload.five_hour.utilization, 0.5);
+});
+
+const jsonReply = (body, status, headers = {}) => new globalThis.Response(
+	typeof body === 'string' ? body : JSON.stringify(body), { status, headers });
+const COMPLETION = '/api/organizations/org-a/chat_conversations/c/completion';
+/** What the content script makes of everything the bridge posted. */
+const refusalsIn = (posted) => posted.filter((m) => m.type === 'cc:limit_refused').map((m) => {
+	const sent = JSON.parse(JSON.stringify(m));
+	assert.equal(s.validateBridgeEvent(sent).ok, true, JSON.stringify(sent));
+	return s.parseLimitRefused(sent.payload.error, sent.payload.status);
+}).filter((r) => r.refused);
+
+test('bridge to parser: every refusal shape gets through, over HTTP and in a stream', async () => {
+	const at = Math.floor(Date.now() / 1000) + 3600;
+	const shapes = [
+		[{ error: { type: 'rate_limit_error' } }, null],
+		[{ error: { type: 'exceeded_limit', resetsAt: at } }, at],
+		[{ type: 'exceeded_limit', resetsAt: at }, at],
+		[{ type: 'too_many_requests' }, null],
+		[{ error: { resetsAt: at } }, at],
+		[{ type: 'error', error: { message: 'Usage limit reached' } }, null],
+		[{ type: 'error', error: { type: 'x', message: JSON.stringify({ type: 'exceeded_limit', resetsAt: at }) } }, at]
+	];
+	for (const [shape, resetSec] of shapes) {
+		const text = JSON.stringify(shape);
+		for (const reply of [() => jsonReply(shape, 403), () => sseResponse([`data: ${text}\n\n`])]) {
+			const { context, posted } = makeBridgeContext(async () => reply());
+			await context.fetch(COMPLETION, { method: 'POST' });
+			await drain();
+			const [refused, ...rest] = refusalsIn(posted);
+			assert.ok(refused, `dropped: ${text}`);
+			assert.equal(rest.length, 0);
+			assert.equal(refused.resetsAtMs, resetSec && resetSec * 1000, text);
+		}
+	}
+});
+
+test('bridge to parser: other errors are not taken for a used-up limit', async () => {
+	for (const [body, status] of [
+		[{ error: { type: 'invalid_request_error', message: 'Context length limit exceeded' } }, 400],
+		[{ error: { type: 'conflict', message: 'Still answering. Try again in a moment' } }, 409],
+		[{ error: 'nope' }, 403], ['<html>', 403], [[1], 400]
+	]) {
+		const { context, posted } = makeBridgeContext(async () => jsonReply(body, status));
+		await context.fetch(COMPLETION, { method: 'POST' });
+		await drain();
+		assert.equal(refusalsIn(posted).length, 0, JSON.stringify(body));
+	}
+});
+
+test('bridge to parser: a refused message keeps its Retry-After', async () => {
+	const seconds = 7200;
+	for (const body of ['<html>', [1], { error: { type: 'rate_limit_error' } }]) {
+		const { context, posted } = makeBridgeContext(async () => jsonReply(body, 429, { 'retry-after': String(seconds) }));
+		await context.fetch(COMPLETION, { method: 'POST' });
+		await drain();
+		const [{ resetsAtMs }] = refusalsIn(posted);
+		assert.ok(Math.abs(resetsAtMs - Date.now() - seconds * 1000) < 60000, `${resetsAtMs}`);
+	}
+});
+
+test('bridge to parser: bare compressed frames arrive as readings', async () => {
+	const at = Math.floor(Date.now() / 1000) + 3600;
+	const { context, posted } = makeBridgeContext(async () => sseResponse([`data: ${JSON.stringify({ w: { '5h': { u: 0.5, r: at } } })}\n\n`]));
+	await context.fetch(COMPLETION, { method: 'POST' });
+	await settle();
+	const event = JSON.parse(JSON.stringify(posted.find((m) => m.type === 'cc:message_limit')));
+	assert.equal(s.validateBridgeEvent(event).ok, true);
+	const reading = s.parseMessageLimit(s.extractStreamLimit(event.payload));
+	assert.equal(reading.five_hour.utilization, 50);
+	assert.equal(Date.parse(reading.five_hour.resets_at), at * 1000);
+});
+
+test('bridge RPC: a body that is cut off is no answer; a broken or refused one keeps its status', async () => {
+	const ask = async (kind, reply) => {
+		const { context, posted, listeners } = makeBridgeContext(async () => reply);
+		await listeners.message({ source: vm.runInContext('window', context), origin: 'https://claude.ai',
+			data: { cc: 'ClaudeCounter', type: 'cc:request', requestId: 'r', kind, payload: { orgId: 'o', conversationId: 'c' } } });
+		return posted.at(-1);
+	};
+	const cut = (status, headers) => new globalThis.Response(new globalThis.ReadableStream({
+		start(c) { c.enqueue(new TextEncoder().encode('{"five')); },
+		pull(c) { c.error(new TypeError('network error')); }
+	}), { status, headers });
+	for (const kind of ['usage', 'conversation']) {
+		const lost = await ask(kind, cut(200));
+		assert.equal(lost.ok, false, kind);
+		assert.equal(lost.payload, null, `${kind}: no status to back off from`);
+		const limited = await ask(kind, cut(429, { 'retry-after': '90' }));
+		assert.equal(limited.payload.status, 429, kind);
+		assert.equal(limited.payload.retryAfterSec, 90, kind);
+	}
+	assert.equal((await ask('usage', jsonReply('{"five', 200))).payload.status, 502);
+	assert.equal((await ask('conversation', jsonReply('{"five', 200))).payload.status, 200);
 });
 
 test('bridge RPC: conversation payload delivered exactly once (response only)', async () => {

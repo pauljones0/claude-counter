@@ -54,6 +54,9 @@ test('retry backoff: exponential, jittered, Retry-After wins, 4xx no retry', () 
 	assert.ok(s.retryDelayMs(3, { status: 500, rand: () => 0 }) > hi);
 	assert.ok(s.retryDelayMs(20, { status: 500, rand: () => 1 }) <= 30 * 60000);
 	assert.equal(s.retryDelayMs(1, { status: 429, retryAfterSec: 600, rand: () => 0 }), 600000);
+	// Longer than an hour is honoured too, up to a day.
+	assert.equal(s.retryDelayMs(1, { status: 429, retryAfterSec: 3 * 3600 }), 3 * 3600000);
+	assert.equal(s.retryDelayMs(1, { status: 429, retryAfterSec: 1e9 }), s.MAX_RETRY_MS);
 	assert.equal(s.retryDelayMs(1, { status: 404 }), 0);
 	assert.equal(s.retryDelayMs(0, { status: 429 }), 0);
 });
@@ -78,6 +81,43 @@ test('free-plan defensive parsing: limit-refused bodies and compressed frames', 
 	assert.equal(s.applyUsageFloor(prev, next, { apply: true }).five_hour.utilization, 60);
 	assert.equal(s.applyUsageFloor(prev, next, { apply: false }).five_hour.utilization, 10);
 	assert.equal(s.applyUsageFloor(prev, next, { apply: true, nowMs: reset + 1000 }).five_hour.utilization, 10);
+});
+
+test('limit-refused: details packed as JSON in the message are read', () => {
+	const at = Math.floor(Date.now() / 1000) + 3600;
+	const packed = (details) => ({ type: 'error', error: { type: 'rate_limit_error', message: JSON.stringify(details) } });
+	for (const resetsAt of [at, String(at)]) {
+		assert.deepEqual(s.parseLimitRefused(packed({ type: 'exceeded_limit', resetsAt }), 429),
+			{ refused: true, resetsAtMs: at * 1000, message: null });
+	}
+	assert.equal(s.parseLimitRefused({ message: JSON.stringify({ type: 'exceeded_limit' }) }).refused, true);
+	// An unreadable first field does not hide a readable one.
+	assert.equal(s.parseLimitRefused({ error: { type: 'rate_limit_error', resets_at: 'junk', reset_at: at } }).resetsAtMs, at * 1000);
+	assert.ok(s.parseLimitRefused({ error: { type: 'rate_limit_error', retry_after: '60' } }).resetsAtMs > Date.now());
+	for (const message of ['{', '{"a":', '{}', `{"x":"${'y'.repeat(5000)}"}`]) {
+		assert.equal(s.parseLimitRefused({ error: { type: 'rate_limit_error', message } }).resetsAtMs, null);
+	}
+});
+
+test('limit-refused: an outage that says "try again" is not a usage limit', () => {
+	const message = 'Something went wrong. Please try again in 2 minutes';
+	assert.equal(s.parseLimitRefused({ error: { type: 'api_error', message } }).refused, false);
+	assert.equal(s.parseLimitRefused({ error: { type: 'overloaded_error', message } }).refused, false);
+	assert.equal(s.parseLimitRefused({ error: { message } }, 503).refused, false);
+	assert.equal(s.parseLimitRefused({ error: { message: 'Usage limit reached' } }, 503).refused, true);
+});
+
+test('stream frames: short window keys expand wherever the windows sit', () => {
+	const at = Math.floor(Date.now() / 1000) + 3600;
+	const windows = { '5h': { u: 0.5, r: at }, '7d': { utilization: 0.2, resets_at: at } };
+	for (const frame of [{ windows }, { ml: { windows } }, { w: windows }]) {
+		const parsed = s.parseMessageLimit(s.extractStreamLimit(frame));
+		assert.equal(parsed.five_hour.utilization, 50);
+		assert.equal(Date.parse(parsed.five_hour.resets_at), at * 1000);
+		assert.equal(parsed.seven_day.utilization, 20);
+	}
+	assert.equal(s.extractStreamLimit({ windows, plan: 'pro' }).plan, 'pro');
+	assert.doesNotThrow(() => s.extractStreamLimit({ windows: { '5h': null, '7d': 3 } }));
 });
 
 test('history compaction: material only, downsample, byte cap', () => {
