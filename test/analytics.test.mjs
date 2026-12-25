@@ -95,10 +95,13 @@ test('session forecast: time-weighted rate, coherent band, refuses thin data', (
 	const early = s.sessionForecast([at(-24, 2), at(-12, 5), at(0, 8)], usage(8, 4.6), now);
 	assert.ok(early.range.low >= 8 && early.range.low <= early.projectedFinishPct && early.projectedFinishPct <= early.range.high);
 	assert.equal(early.willHitLimit, early.projectedFinishPct > 100);
-	// Refusals: one interval, minutes of data, previous window, ended window.
+	// Refusals: no reset time and one interval or minutes of data, the
+	// window's first minutes, previous window, ended window.
+	const noReset = (pct) => ({ five_hour: { utilization: pct, window_hours: 5 } });
 	for (const [h, u] of [
-		[[at(-60, 5), at(0, 10)], usage(10, 2)],
-		[[at(-4, 1), at(-2, 5), at(0, 9)], usage(9, 2)],
+		[[at(-60, 5), at(0, 10)], noReset(10)],
+		[[at(-4, 1), at(-2, 5), at(0, 9)], noReset(9)],
+		[[at(-4, 1), at(-2, 5), at(0, 9)], usage(9, 4.9)],
 		[[at(-600, 5), at(-540, 20), at(-480, 40)], usage(3, 4)],
 		[burst, usage(4, -1)]
 	]) {
@@ -221,10 +224,10 @@ test('flat or unused windows are not certain ones', () => {
 		five_hour: { utilization: pct, resets_at: new Date(now + 3 * H).toISOString(), window_hours: 5 },
 		seven_day: { utilization: 0, resets_at: new Date(now + 3 * D).toISOString(), window_hours: 168 }
 	});
-	const flat = [-90, -60, -30, 0].map((min) => ({ t: now + min * 60000, session: 20, weekly: 0 }));
-	const f = s.sessionForecast(flat, usage(20), now);
-	assert.equal(f.projectedFinishPct, 20);
-	assert.ok(f.range.low === 20 && f.range.high > 22, `high ${f.range.high}`);
+	const flat = [-90, -60, -30, 0].map((min) => ({ t: now + min * 60000, session: 0, weekly: 0 }));
+	const f = s.sessionForecast(flat, usage(0), now);
+	assert.equal(f.projectedFinishPct, 0);
+	assert.ok(f.range.low === 0 && f.range.high > 2, `high ${f.range.high}`);
 	const w = s.weeklyForecast(flat, usage(20), now);
 	assert.equal(w.projectedFinishPct, null); // 0% used gives no rate
 	assert.equal(w.range, null);
@@ -302,4 +305,86 @@ test('advice: savings compound once; no yearly waste before mid-week; heatmap sk
 	assert.equal(s.wasteMath(usage, settings, { ...forecast, expectedPct: 30 }), null);
 	assert.deepEqual(s.wasteMath(usage, settings, { ...forecast, expectedPct: 60 }).unusedRange, { low: 0, high: 75 });
 	assert.equal(s.usageHeatmap([{ t: now - D, session: 1, weekly: 1 }, { t: now, session: 1, weekly: 20 }]).hasData, false);
+});
+
+/** Stamped sends with these session and weekly costs, read in whole percents. */
+const sends = (costs, weeklyCosts = costs.map(() => 0)) => {
+	let session = 0, weekly = 0;
+	return [{ t: now - (costs.length + 1) * 60000, session: 0, weekly: 0 }, ...costs.map((c, i) => ({
+		t: now - (costs.length - i) * 60000, session: Math.round(session += c), weekly: Math.round(weekly += weeklyCosts[i]), weightedTokens: 9000
+	}))];
+};
+
+test('whole-percent readings: sends that moved nothing still count', () => {
+	const h = sends(Array(40).fill(0.25)); // 10 points over 40 sends
+	const left = (history) => s.messagesLeftV2(history, { five_hour: { utilization: 10 } });
+	assert.equal(left(h).fresh, 360); // not 90, as the ten visible rises say
+	assert.equal(left(h).samples, 40);
+	assert.equal(left(h.slice(0, 8)), null); // two visible rises are not a cost
+	// They survive append and compaction.
+	let kept = [];
+	for (const p of h) kept = s.appendHistory(kept, { five_hour: { utilization: p.session }, seven_day: { utilization: 0 } }, p.t, { weightedTokens: p.weightedTokens });
+	assert.equal(kept.length, 41);
+	assert.equal(s.compactHistory([...kept], now).length, 41);
+});
+
+test('messages left: the week decides when it runs out first', () => {
+	const usage = (session, weekly) => ({ five_hour: { utilization: session }, seven_day: { utilization: weekly } });
+	const h = sends(Array(40).fill(1), Array(40).fill(0.2));
+	const session = s.messagesLeftV2(h, usage(10, 50));
+	assert.deepEqual([session.fresh, session.window], [90, 'session']);
+	const week = s.messagesLeftV2(h, usage(10, 99));
+	assert.deepEqual([week.fresh, week.window], [5, 'weekly']);
+	assert.ok(week.range.high < 20);
+	assert.deepEqual(s.messagesLeftV2(h, usage(10, 100)).range, { low: 0, high: 0 });
+	// A nearly spent week with no known weekly cost: no promise.
+	assert.equal(s.messagesLeftV2(sends(Array(10).fill(1)), usage(10, 95)), null);
+	assert.equal(s.messagesLeftV2(sends(Array(10).fill(1)), usage(10, 40)).window, 'session');
+});
+
+test('measured prompt size includes its cached part', () => {
+	assert.equal(s.measuredInputTokens({ usage: { input_tokens: 12, cache_read_input_tokens: 90000, cache_creation_input_tokens: 3000 } }), 93012);
+	assert.equal(s.measuredInputTokens({ usage: { input_tokens: 0, cache_read_input_tokens: null } }), null);
+	assert.equal(s.measuredInputTokens({ usage: { output_tokens: 5 } }), null);
+});
+
+test('pricing: Claude 3 Haiku is not Haiku 3.5', () => {
+	const rate = (m) => { const p = s.pricingFor(m); return [p.input, p.output]; };
+	assert.deepEqual(rate('claude-3-haiku-20240307'), [0.25, 1.25]);
+	assert.deepEqual(rate('claude-3-5-haiku-20241022'), [0.8, 4]);
+});
+
+test('session forecast: burn before the first reading counts; ETA has bounds', () => {
+	const usage = { five_hour: { utilization: 62, resets_at: new Date(now + 3 * H).toISOString(), window_hours: 5 } };
+	const seen = [[-20, 58], [-10, 60], [0, 62]].map(([min, session]) => ({ t: now + min * 60000, session, weekly: 1 }));
+	const f = s.sessionForecast(seen, usage, now);
+	assert.ok(f.slopePerHour > 20, `slope ${f.slopePerHour}`); // 62 points in two hours, not 12 an hour
+	assert.ok(f.etaRange.early <= f.etaToLimitMs && f.etaToLimitMs > now);
+	assert.ok(f.etaRange.late === null ? f.range.low <= 100 : f.etaRange.late >= f.etaToLimitMs);
+	// A leftover reading from before the reset is not burn in this window.
+	const stale = [{ t: now - 119 * 60000, session: 95, weekly: 1 }, { t: now - 60 * 60000, session: 2, weekly: 1 }, { t: now, session: 4, weekly: 1 }];
+	const after = s.sessionForecast(stale, { five_hour: { ...usage.five_hour, utilization: 4 } }, now);
+	assert.ok(after.projectedFinishPct < 15, `projected ${after.projectedFinishPct}`);
+});
+
+test('activity shape: idle hours stay idle, weekdays are per day watched, sparse data has none', () => {
+	const history = [], rate = [0, 1, 1, 1, 1, 1, 0]; // Mon-Fri, 09:00-17:00
+	for (let h = 24 * 24, level = 0; h >= 0; h--) {
+		const t = now - h * H, mid = new Date(t - H / 2);
+		if (h % 168 === 0) level = 0;
+		if (mid.getHours() >= 9 && mid.getHours() < 17) level += rate[mid.getDay()];
+		history.push({ t, session: 1, weekly: level });
+	}
+	const w = s.activityWeights(history);
+	const days = w.weekday.slice(1, 6);
+	assert.ok(Math.max(...days) / Math.min(...days) < 1.15, `weekdays ${days}`); // 24 days: some seen 4 times, some 3
+	assert.equal(w.hour[3], 0);
+	// Evening: nothing more is due until morning, so no ETA lands at night.
+	const evening = now + 8 * H;
+	const f = s.weeklyForecast(history, { seven_day: { utilization: 95, resets_at: new Date(evening + 3 * D).toISOString() } }, evening);
+	assert.equal(f.method, 'activity-shaped');
+	assert.ok(new Date(f.etaToLimitMs).getHours() >= 9, new Date(f.etaToLimitMs).toString());
+	assert.ok(f.etaRange.early <= f.etaToLimitMs && (f.etaRange.late === null || f.etaRange.late >= f.etaToLimitMs));
+	const sparse = [{ t: now - 25 * D, session: 1, weekly: 1 }, { t: now - 12 * D, session: 1, weekly: 5 }, { t: now, session: 1, weekly: 9 }];
+	assert.equal(s.weeklyForecast(sparse, { seven_day: { utilization: 40, resets_at: new Date(now + 3 * D).toISOString() } }, now).method, 'straight-line');
 });

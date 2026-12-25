@@ -26,11 +26,7 @@ test('messages-left range covers a known constant jump', () => {
 		five_hour: { utilization: session, resets_at: new Date(now + 3600000).toISOString() },
 		seven_day: { utilization: 20, resets_at: new Date(now + 86400000).toISOString() }
 	};
-	const range = globalThis.ClaudeCounter.shared.estimateMessagesRange(history, usage);
 	const truth = Math.floor((100 - session) / jump);
-	assert.ok(range, 'range exists once history is thick enough');
-	assert.ok(truth >= range.low && truth <= range.high,
-		`truth ${truth} not in ${range.low}–${range.high}`);
 	const v2 = analytics.messagesLeftV2(history, usage, { model: 'claude-sonnet-4' });
 	assert.ok(v2.range.low <= truth && truth <= v2.range.high);
 });

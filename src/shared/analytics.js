@@ -141,12 +141,16 @@
 		}
 		return null;
 	}
-	/** Find server-reported input_tokens defensively in a message/conversation. */
+	/** Server-reported prompt size, found defensively in a message or
+	 * conversation. input_tokens excludes the cached part of the prompt,
+	 * so cache reads and writes are added when they are reported. */
 	function measuredInputTokens(obj) {
 		if (!obj || typeof obj !== 'object') return null;
-		const direct = num(obj.input_tokens) ?? num(obj.usage?.input_tokens) ?? num(obj.token_usage?.input_tokens);
-		if (direct > 0) return direct;
-		return null;
+		const usage = [obj, obj.usage, obj.token_usage].find((u) => num(u?.input_tokens) !== null);
+		if (!usage) return null;
+		const total = [usage.input_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens]
+			.reduce((sum, v) => sum + Math.max(0, num(v) ?? 0), 0);
+		return total > 0 ? total : null;
 	}
 
 	// ---------- 3. Context composition / turns-to-full / compaction ----------
@@ -211,7 +215,8 @@
 			// The only current model priced by prompt length.
 			{ from: 5.05, input: 0.1, output: 0.5, cacheRead: 0.1, long: { over: 100000, input: 0.5, output: 2.5 } },
 			{ from: 4, input: 1, output: 5, cacheRead: 0.1 },
-			{ from: 0, input: 0.8, output: 4, cacheRead: 0.1 }
+			{ from: 3.05, input: 0.8, output: 4, cacheRead: 0.1 },
+			{ from: 0, input: 0.25, output: 1.25, cacheRead: 0.12 }
 		],
 		fable: [
 			{ from: 5.02, input: 8, output: 40, cacheRead: 0.025 },
@@ -269,6 +274,9 @@
 	 * newest point: older history is thinned to hourly, which merges
 	 * messages. When enough points are stamped as one send from this
 	 * browser, only those count: other rises may hold several messages.
+	 * A stamped send that moved nothing counts as 0. claude.ai may report
+	 * whole percents, and keeping only the sends that ticked over would
+	 * overstate the mean cost. `weekly` is the same message's weekly rise.
 	 */
 	function costJumps(history, key, model = null) {
 		const pts = historyPoints(history, key);
@@ -276,17 +284,23 @@
 		const jumps = [];
 		for (let i = 1; i < pts.length; i++) {
 			const jump = pts[i][key] - pts[i - 1][key];
-			if (jump > (key === 'weekly' ? 0.01 : 0.05) && jump < 50 && pts[i].t >= since && pts[i].t - pts[i - 1].t < 6 * 3600000
+			const sent = pts[i].weightedTokens > 0;
+			if ((sent ? jump >= 0 : jump > (key === 'weekly' ? 0.01 : 0.05)) && jump < 50 && pts[i].t >= since && pts[i].t - pts[i - 1].t < 6 * 3600000
 				&& (!model || !pts[i].model || modelFamily(pts[i].model) === modelFamily(model))) {
-				jumps.push({ jump, model: pts[i].model || null, contextTokens: pts[i].contextTokens || null, sent: pts[i].weightedTokens > 0 });
+				const weekly = num(pts[i].weekly) !== null && num(pts[i - 1].weekly) !== null ? pts[i].weekly - pts[i - 1].weekly : null;
+				jumps.push({ jump, weekly, model: pts[i].model || null, contextTokens: pts[i].contextTokens || null, sent });
 			}
 		}
 		const sent = jumps.filter((j) => j.sent);
 		return sent.length >= 5 ? sent : jumps;
 	}
 	function sessionJumps(history, model = null) { return costJumps(history, 'session', model); }
+	const MIN_VISIBLE_RISES = 3;
+	/** Enough sends that visibly moved the reading to have a mean cost. */
+	function hasCost(costs) { return costs.filter((c) => c > 0).length >= MIN_VISIBLE_RISES; }
 	/**
-	 * How many more messages fit in `remaining`, from 3+ past costs. The
+	 * How many more messages fit in `remaining`, from past costs that
+	 * pass hasCost(). The
 	 * point divides by the mean: costs are right-skewed, so the median
 	 * overstates the count. Nominal 80% range: cost noise over that many
 	 * messages plus how loosely n samples pin the mean (wider for small
@@ -300,16 +314,32 @@
 		const half = Math.max(0.15 * mid, Z80 * (1 + 0.95 / (n - 1)) * Math.sqrt(cv2 * (mid + mid * mid / n)));
 		return { mid, low: Math.max(0, Math.floor(mid - half)), high: Math.floor(mid + half) };
 	}
+	/**
+	 * Whichever window runs out first decides the count (`window`). The
+	 * weekly cost comes from the same messages as the session cost.
+	 * Null when there is too little to go on, including a nearly used-up
+	 * week whose cost per message is unknown.
+	 */
 	function messagesLeftV2(history, usage, { model = null, contextTokens = null } = {}) {
 		// No-5h plans: weekly jumps, not session jumps at weekly scale.
 		const useWeekly = num(usage?.five_hour?.utilization) === null;
 		const pct = useWeekly ? num(usage?.seven_day?.utilization) : num(usage?.five_hour?.utilization);
 		if (pct === null) return null;
-		if (pct >= 100) return { fresh: 0, thisChat: 0, range: { low: 0, high: 0 } };
+		const weeklyPct = num(usage?.seven_day?.utilization);
+		if (pct >= 100 || weeklyPct >= 100) {
+			return { fresh: 0, thisChat: 0, range: { low: 0, high: 0 }, window: weeklyPct >= 100 ? 'weekly' : 'session' };
+		}
 		const jumps = costJumps(history, useWeekly ? 'weekly' : 'session', model);
-		if (jumps.length < 3) return null;
 		const values = jumps.map((j) => j.jump);
-		const { mid, low, high } = countLeft(100 - pct, values);
+		if (!hasCost(values)) return null;
+		let left = countLeft(100 - pct, values), window = useWeekly ? 'weekly' : 'session';
+		if (!useWeekly && weeklyPct !== null) {
+			const weekly = jumps.map((j) => j.weekly).filter((d) => d !== null && d >= 0 && d < 50);
+			const week = hasCost(weekly) ? countLeft(100 - weeklyPct, weekly) : null;
+			if (week && week.mid < left.mid) { left = week; window = 'weekly'; }
+			else if (!week && weeklyPct >= 90 && weeklyPct > pct) return null;
+		}
+		const { mid, low, high } = left;
 		const fresh = Math.floor(mid);
 		// This-chat messages scale with context size vs typical jump context.
 		let thisChat = fresh;
@@ -320,7 +350,8 @@
 		} else if (num(contextTokens) > 100000) {
 			thisChat = Math.floor(fresh / 2); // large-context heuristic, labelled estimate
 		}
-		return { fresh, thisChat, range: { low, high }, medianJump: median(values), samples: jumps.length };
+		return { fresh, thisChat, range: { low, high }, window,
+			medianJump: median(values), meanJump: values.reduce((a, v) => a + v, 0) / values.length, samples: jumps.length };
 	}
 
 	// ---------- History import / merge ----------
@@ -360,7 +391,7 @@
 		shouldClearOnAccountChange, CALIBRATION, modelFamily, calibrateTokens, measuredInputTokens,
 		contextComposition, turnsToFull, detectCompaction, inferContextTier,
 		PRICING, PRICING_VERSION, pricingFor, cacheEconomics,
-		sessionJumps, countLeft, messagesLeftV2, mergeHistory, formatMoney
+		sessionJumps, hasCost, countLeft, messagesLeftV2, mergeHistory, formatMoney
 	});
 	CC.shared = base;
 	if (typeof module !== 'undefined' && module.exports) module.exports = base;

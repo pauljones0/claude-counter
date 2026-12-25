@@ -77,12 +77,15 @@
 					biased ? t('accuracyBias', { n: n(acc.biasFactor, 2) }) : '')}`;
 			},
 			draft(forecast) {
-				const windows = [forecast.session, forecast.weekly].filter(Boolean);
+				const windows = [forecast.session, forecast.weekly, forecast.bucket].filter(Boolean);
+				const nameOf = (w) => (w.label ? `${w.label} ${windowName(w.window)}` : windowName(w.window));
+				// firstToRunOut is the English name: "weekly", "Opus session".
+				const first = windows.find((w) => (w.label ? `${w.label} ${w.window}` : w.window) === forecast.firstToRunOut);
 				if (!windows.length) return t('draftWeighted', { n: whole(forecast.weightedTokens) });
 				const costs = windows.map((w) => t('draftWindow', {
-					window: windowName(w.window), pct: n(w.pct), low: n(w.low), high: n(w.high)
+					window: nameOf(w), pct: n(w.pct), low: n(w.low), high: n(w.high)
 				}));
-				if (windows.length > 1) costs.push(t('draftFirst', { window: windowName(forecast.firstToRunOut) }));
+				if (windows.length > 1 && first) costs.push(t('draftFirst', { window: nameOf(first) }));
 				return t('draftCost', { costs: join(...costs) });
 			},
 			burnSplit: (split) => join(

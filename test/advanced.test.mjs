@@ -222,3 +222,45 @@ test('history meta fields survive normalize/append (attribution inputs)', () => 
 		{ t: now + H, session: 15, weekly: 21, weightedTokens: 10000 }
 	]).session.limitTokens, 200000);
 });
+
+test('limit size on whole percents: totals, zero rises included', () => {
+	// 0.25 points a send at a 4M limit, read as 0, 0, 0, 1, ...
+	const log = Array.from({ length: 40 }, (_, i) => ({ t: now + i, window: 'session', weightedTokens: 10000, predictedPct: 0.25, actualPct: i % 4 === 3 ? 1 : 0 }));
+	const { session } = s.learnedLimitSizes(log);
+	assert.equal(session.limitTokens, 4000000); // the visible rises alone say 1M
+	assert.equal(session.samples, 10);
+	assert.equal(s.forecastAccuracy(log).biasFactor, 1);
+	assert.equal(s.recordForecastObservation([], log[0]).length, 1);
+	assert.equal(s.recordForecastObservation([], { ...log[0], actualPct: -1 }).length, 0);
+	assert.equal(s.learnedLimitSizes(log.slice(0, 3)).session, null); // nothing visible yet
+	const stats = s.replyCostStats(log, { five_hour: { utilization: 50 } });
+	assert.equal(stats.repliesLeft.median, 200);
+	assert.equal(s.replyCostStats(log.slice(0, 4), { five_hour: { utilization: 50 } }).repliesLeft, null);
+});
+
+test('one send in both the log and history counts once, even if the rises differ', () => {
+	const history = [0, 5, 10.2, 15].map((session, i) => ({ t: now + i * 60000, session, weekly: 1, ...(i ? { weightedTokens: 10000 } : {}) }));
+	const log = [1, 2, 3].map((i) => ({ t: now + i * 60000, window: 'session', weightedTokens: 10000, actualPct: 5.1 }));
+	assert.equal(s.learnedLimitSizes(log, history).session.samples, 3);
+});
+
+test('replies left: this model, last week only', () => {
+	const obs = (model, actualPct, t) => Array.from({ length: 5 }, (_, i) => ({ t: t + i, window: 'session', weightedTokens: 1000, actualPct, model }));
+	const log = [...obs('claude-opus-5-6', 25, now - 20 * D), ...obs('claude-opus-5-6', 5, now), ...obs('claude-haiku-5-5', 0.5, now)];
+	assert.equal(s.replyCostStats(log, { five_hour: { utilization: 50 } }, null, 'claude-opus-5-6').repliesLeft.median, 10);
+});
+
+test('pre-send: context is weighted at the model\'s cache rates', () => {
+	const weight = (model, cacheWarm) => {
+		const of = (contextTokens) => s.preSendForecast({ draftTokens: 1000, contextTokens, cacheWarm, model, settings: { peakMode: 'off' }, nowMs: now }).weightedTokens;
+		return (of(100000) - of(0)) / 100000;
+	};
+	assert.ok(Math.abs(weight('claude-opus-5-6', true) - 0.05) < 1e-6);
+	assert.ok(Math.abs(weight('claude-opus-4-5', true) - 0.1) < 1e-6);
+	assert.ok(Math.abs(weight('claude-opus-5-6', false) - 1.25) < 1e-6);
+});
+
+test('burn split: idle time counts in points per hour', () => {
+	const at = (h, session) => ({ t: now + h * H, session, weekly: 1 });
+	assert.equal(s.burnRateSplit([at(0, 0), at(1, 10), at(3, 10), at(5, 10)]).totalPerHour, 2);
+});

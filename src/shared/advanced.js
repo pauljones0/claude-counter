@@ -216,13 +216,13 @@
 	/**
 	 * Observations: {t, window:'session'|'weekly', weightedTokens,
 	 * predictedPct, actualPct}. Implied limit = weightedTokens /
-	 * (actualPct/100). Median across observations; confidence grows
-	 * with sample count. Also accepts history jumps that carry
-	 * weightedTokens.
+	 * (actualPct/100). actualPct 0 is a real observation: a send too
+	 * small to move a whole-percent reading. Confidence grows with
+	 * sample count. Also accepts history jumps that carry weightedTokens.
 	 */
 	function normalizeObservations(raw) {
 		if (!Array.isArray(raw)) return [];
-		return raw.filter((o) => o && num(o.t) > 0 && num(o.weightedTokens) > 0 && num(o.actualPct) > 0.01)
+		return raw.filter((o) => o && num(o.t) > 0 && num(o.weightedTokens) > 0 && num(o.actualPct) >= 0)
 			.map((o) => ({
 				t: o.t, window: o.window === 'weekly' ? 'weekly' : 'session',
 				weightedTokens: o.weightedTokens,
@@ -249,37 +249,50 @@
 			if (!(weighted > 0) || pts[i].t < since || pts[i].t - pts[i - 1].t >= 6 * 3600000) continue;
 			const dSession = num(pts[i].session) !== null && num(pts[i - 1].session) !== null ? pts[i].session - pts[i - 1].session : null;
 			const dWeekly = num(pts[i].weekly) !== null && num(pts[i - 1].weekly) !== null ? pts[i].weekly - pts[i - 1].weekly : null;
-			if (dSession > 0.05 && dSession < 50) out.push({ t: pts[i].t, window: 'session', weightedTokens: weighted, actualPct: dSession, model: pts[i].model || null });
-			if (dWeekly > 0.01 && dWeekly < 50) out.push({ t: pts[i].t, window: 'weekly', weightedTokens: weighted, actualPct: dWeekly, model: pts[i].model || null });
+			if (dSession !== null && dSession >= 0 && dSession < 50) out.push({ t: pts[i].t, window: 'session', weightedTokens: weighted, actualPct: dSession, model: pts[i].model || null });
+			if (dWeekly !== null && dWeekly >= 0 && dWeekly < 50) out.push({ t: pts[i].t, window: 'weekly', weightedTokens: weighted, actualPct: dWeekly, model: pts[i].model || null });
 		}
 		return out;
 	}
 	const MIN_LEARNED_SAMPLES = 3;
+	/** Whole-percent readings: a single rise is then mostly rounding. */
+	function isCoarse(list) {
+		return list.length > 0 && list.every((o) => Math.abs(o.actualPct - Math.round(o.actualPct)) < 1e-6);
+	}
+	const sumOf = (list, key) => list.reduce((acc, o) => acc + o[key], 0);
 	function learnedLimitSizes(observations, history = [], model = null) {
 		// Same send is recorded in both the forecast log and history
-		// (weightedTokens stamp); dedupe by window+actual+tokens so
-		// samples/confidence aren't double-counted.
+		// (weightedTokens stamp) at the same moment, but their rises can
+		// differ, so the rise is not part of the key.
 		const known = base.modelFamily?.(model);
 		const family = known === 'default' ? null : known;
 		const seen = new Set();
 		const all = [...normalizeObservations(observations), ...observationsFromHistory(history)]
-			.filter((o) => { const k = `${o.t}|${o.window}|${o.actualPct.toFixed(3)}|${Math.round(o.weightedTokens)}`;
+			.filter((o) => { const k = `${o.t}|${o.window}|${o.model || ''}|${Math.round(o.weightedTokens)}`;
 				if (seen.has(k)) return false; seen.add(k); return true; });
 		const forWindow = (window) => {
-			const sizes = (list) => list.map((o) => o.weightedTokens / (o.actualPct / 100))
-				.filter((v) => v > 1000 && v < 1e9);
+			// Only sends that moved the reading imply a size, and only
+			// they count as samples.
+			const sizes = (list) => list.filter((o) => o.actualPct > 0.01)
+				.map((o) => o.weightedTokens / (o.actualPct / 100)).filter((v) => v > 1000 && v < 1e9);
 			const inWindow = all.filter((o) => o.window === window);
 			// A token does not cost every model the same share, so use this
 			// model's own sends once there are enough; else all, at low trust.
-			const own = family ? sizes(inWindow.filter((o) => !o.model || base.modelFamily(o.model) === family)) : null;
+			const ownSends = family ? inWindow.filter((o) => !o.model || base.modelFamily(o.model) === family) : null;
+			const own = ownSends && sizes(ownSends);
 			const pooled = sizes(inWindow);
 			const mixed = !!own && own.length < MIN_LEARNED_SAMPLES && own.length < pooled.length;
 			const implied = own && !mixed ? own : pooled;
 			if (!implied.length) return null;
-			const med = median(implied);
+			// Exact readings: the median shrugs off a rise that another
+			// device added to. Whole percents: total tokens over total
+			// rise, counting the sends that moved nothing, or the limit
+			// would look far smaller than it is.
+			const med = median(implied), used = own && !mixed ? ownSends : inWindow;
+			const limit = isCoarse(used) ? sumOf(used, 'weightedTokens') / (sumOf(used, 'actualPct') / 100) : med;
 			const spread = implied.length >= 3 ? (quantile(implied, 0.75) - quantile(implied, 0.25)) / med : null;
 			return {
-				limitTokens: Math.round(med), samples: implied.length,
+				limitTokens: Math.round(limit), samples: implied.length,
 				// Many samples that disagree are not a confident estimate.
 				confidence: mixed || implied.length < 8 || spread > 1 ? 'low' : implied.length < 30 || spread > 0.5 ? 'medium' : 'high',
 				spread
@@ -299,10 +312,14 @@
 	 * ran above forecast. It is shown, not multiplied in: the learned
 	 * limit size is refitted from the same sends, so applying it again
 	 * would correct twice. Pass a window to score only its forecasts.
+	 * A send that moved nothing has no error factor and is not scored,
+	 * but with whole-percent readings the bias is total over total, zeros
+	 * included; per-send ratios of rounded rises would invent one.
 	 */
 	function forecastAccuracy(observations, window = null) {
-		const obs = normalizeObservations(observations)
+		const all = normalizeObservations(observations)
 			.filter((o) => num(o.predictedPct) > 0.01 && (!window || o.window === window));
+		const obs = all.filter((o) => o.actualPct > 0.01);
 		const n = obs.length;
 		if (!n) return { samples: 0, medianErrorFactor: null, biasFactor: null, uncertaintyFactor: PRIOR_UNCERTAINTY, label: 'no forecast history yet (estimated)' };
 		const logs = obs.map((o) => Math.log(o.actualPct / o.predictedPct));
@@ -312,14 +329,15 @@
 		const blended = (n * q80 + PRIOR_WEIGHT * Math.log(PRIOR_UNCERTAINTY)) / (n + PRIOR_WEIGHT);
 		const med = Math.exp(medLog);
 		return {
-			samples: n, medianErrorFactor: med, biasFactor: Math.exp(median(logs)),
+			samples: n, medianErrorFactor: med,
+			biasFactor: isCoarse(all) ? sumOf(all, 'actualPct') / sumOf(all, 'predictedPct') : Math.exp(median(logs)),
 			uncertaintyFactor: Math.max(1.08, Math.exp(Math.max(medLog, blended))),
 			label: `forecasts off by ~${med.toFixed(2)}× median over ${n} readings (local history)`
 		};
 	}
 	function recordForecastObservation(raw, observation) {
 		const list = normalizeObservations(raw);
-		if (!observation || !(num(observation.weightedTokens) > 0) || !(num(observation.actualPct) > 0.01)) return list;
+		if (!observation || !(num(observation.weightedTokens) > 0) || !(num(observation.actualPct) >= 0)) return list;
 		return [...list, {
 			t: num(observation.t) || Date.now(),
 			window: observation.window === 'weekly' ? 'weekly' : 'session',
@@ -364,7 +382,9 @@
 	}
 	/**
 	 * Weighted-token model (estimated): draft + attachments at input
-	 * weight, context re-read discounted when cache is warm, expected
+	 * weight, context at the model's own cache-read rate when warm and
+	 * cache-write rate when cold (as in cacheEconomics; that quota
+	 * follows API price ratios is an assumption), expected
 	 * reply (its length set by effort) at ~5x input weight, peak multiplier on
 	 * top. Converted to % via learned limit sizes when available;
 	 * otherwise via median observed jump scaling. Nominal 80% range
@@ -383,7 +403,8 @@
 		const effortKey = String(effort || 'auto').toLowerCase();
 		const output = num(expectedOutputTokens) > 0 ? expectedOutputTokens
 			: (EFFORT_OUTPUT_TOKENS[effortKey] ?? 1000);
-		const contextWeight = cacheWarm ? 0.05 : 0.5;
+		const rates = base.pricingFor(model, num(contextTokens) || 0);
+		const contextWeight = (cacheWarm ? rates.cacheRead : rates.cacheWrite) / rates.input;
 		const peak = peakHourInfo(nowMs, settings, usage);
 		const weightedTokens = Math.round(
 			(draft + attach + (num(contextTokens) || 0) * contextWeight + output * 5)
@@ -399,10 +420,10 @@
 				basis = `learned limit ~${learned[window].limitTokens.toLocaleString()} weighted tokens (${learned[window].samples} samples)`;
 			} else if (base.messagesLeftV2 && window === 'session') {
 				const msgs = base.messagesLeftV2(history, usage, { model, contextTokens });
-				if (msgs?.medianJump) {
+				if (msgs?.meanJump) {
 					// Scale a typical jump by this draft vs a typical context.
 					const scale = Math.max(0.2, Math.min(5, (draft + attach + 1000) / 3000));
-					pct = msgs.medianJump * scale;
+					pct = msgs.meanJump * scale;
 					basis = 'scaled from your typical message jump (local history)';
 				}
 			}

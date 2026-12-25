@@ -393,7 +393,9 @@
 		const composition = shared.contextComposition
 			? shared.contextComposition(compositionRaw, limit) : null;
 		const turns = shared.turnsToFull
-			? shared.turnsToFull({ used: planningTokens, limit, growthPerTurn }) : null;
+			? shared.turnsToFull({ used: planningTokens, limit,
+				// Raw counts, put on the planning figure's scale.
+				growthPerTurn: growthPerTurn.map((g) => (totalTokens > 0 ? g * planningTokens / totalTokens : g)) }) : null;
 		const compaction = compactionEarly;
 		// Shown as "≈", so priced at the central count, not the upper bound.
 		const cache = shared.cacheEconomics

@@ -367,6 +367,31 @@ test('draft: sending clears the preview without an input event; a kept draft ret
 	assert.ok(previews.at(-1));
 });
 
+test('draft: a poll before billing does not claim the send; a zero rise is recorded', async () => {
+	const { app, type } = await startDraft();
+	const resetMs = app.clock.now() + HOUR;
+	app.usageCalls[0].resolve(body(40, resetMs));
+	await settle();
+	const send = async (text) => { await type(text); app.handlers['cc:generation_start'](); };
+	const log = () => (app.writes('ccForecastLog').at(-1) || []).filter((o) => o.window === 'session').map((o) => Math.round(o.actualPct));
+	await send('hello there');
+	app.changed({ ccRefreshRequest: { newValue: 1 } });
+	await settle();
+	app.usageCalls[1].resolve(body(40, resetMs)); // nothing billed yet
+	await settle();
+	assert.deepEqual(log(), []);
+	app.handlers['cc:message_limit'](sse(0.42, resetMs));
+	await settle();
+	await app.clock.advance(1500);
+	assert.deepEqual(log(), [2]);
+	await send('ok');
+	app.handlers['cc:message_limit'](sse(0.42, resetMs)); // too small to show
+	await settle();
+	await app.clock.advance(1500);
+	assert.deepEqual(log(), [2, 0]);
+	assert.deepEqual(plain(app.writes('ccHistory').at(-1)).slice(-2).map((p) => [Math.round(p.session), p.weightedTokens > 0]), [[42, true], [42, true]]);
+});
+
 test('draft: real token counts are used once the tokenizer is loaded', async () => {
 	let loaded = false;
 	const { previews, type } = await startDraft({ tokenizer: {

@@ -642,6 +642,21 @@ test('context window: only proof makes it 1M, and the parts match the total', as
 	assert.equal((await count(210000)).contextLimit, 1000000);
 	assert.equal((await count(1000, { usage: { input_tokens: 300000 } })).contextLimit, 1000000);
 	assert.equal((await count(1000, { model: 'claude-sonnet-4-5[1m]' })).contextLimit, 1000000);
+	// Turns left: growth is on the same scale as the bar's upper bound.
+	const turn = (i) => ({ uuid: `t${i}`, sender: 'assistant', content: [{ type: 'text', text: 'x'.repeat(10000) }],
+		parent_message_uuid: i ? `t${i - 1}` : null });
+	const chat = await CC.tokens.computeConversationMetrics({ model: 'claude-opus-5-6', current_leaf_message_uuid: 't4', chat_messages: [0, 1, 2, 3, 4].map(turn) });
+	assert.equal(Math.round(chat.turnsToFull.medianGrowth), chat.planningTokens / 5);
 	loaded = false;
 	assert.equal((await count(210001)).contextLimit, 200000, 'a character estimate proves nothing');
+});
+
+test('Details draft line names a model cap, not just session and week', () => {
+	const w = (window, pct, extra = {}) => ({ window, pct, low: pct / 2, high: pct * 2, ...extra });
+	const line = (firstToRunOut) => s.detailsText('en').draft({ session: w('session', 2), weekly: w('weekly', 1),
+		bucket: w('session', 3, { label: 'Opus' }), firstToRunOut });
+	const name = line('Opus session').match(/Opus [^ ]+/)[0];
+	assert.ok(line('Opus session').includes(`${name} runs out first`), line('Opus session'));
+	assert.doesNotMatch(line('weekly'), /Opus \S+ runs out first/);
+	assert.match(line('weekly'), /runs out first/);
 });

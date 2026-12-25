@@ -147,11 +147,10 @@ let settings = shared.normalizeSettings(demo?.settings);
 			? shared.messagesLeftV2(history, usage, { model: context?.model, contextTokens: context?.planningTokens }) : null;
 		// No looser fallback: when v2 refuses, there is no estimate.
 		let range = v2?.range || null;
-		// Hero window is the session, or the week on no-session plans.
-		// A weekly limit already reached caps messages at zero too.
+		// Hero window is the session, or the week on no-session plans
+		// and whenever the week runs out first.
 		const weeklyPct = typeof usage?.seven_day?.utilization === 'number' ? usage.seven_day.utilization : null;
-		const heroWeekly = !usage?.five_hour || (weeklyPct !== null && weeklyPct >= 100);
-		if (heroWeekly && weeklyPct !== null && weeklyPct >= 100 && range) range = { low: 0, high: 0 };
+		const heroWeekly = !usage?.five_hour || (weeklyPct !== null && weeklyPct >= 100) || v2?.window === 'weekly';
 		const pace = shared.paceForecast ? shared.paceForecast(usage) : {};
 		// A refused message is a fact and outranks every estimate.
 		const refused = isRefused();
@@ -277,7 +276,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		const fBits = [];
 		const likely = ({ range }) => (range
 			? ` · ${tr('forecastRange', { low: Math.round(range.low), high: Math.round(range.high) })}` : '');
-		if (sf?.label) fBits.push(`${tr('forecastSession', { now: Math.round(sf.pct), projected: Math.round(sf.projectedFinishPct) })}${likely(sf)}${sf.willHitLimit ? ` · ${tr('forecastHitsLimit')}` : ''}${sf.confidence === 'low' ? ` · ${tr('forecastRough')}` : ''}`);
+		if (sf?.label) fBits.push(`${tr('forecastSession', { now: Math.round(sf.pct), projected: Math.round(sf.projectedFinishPct) })}${likely(sf)}${sf.willHitLimit ? ` · ${tr(sf.range?.low >= 100 ? 'forecastHitsLimit' : 'forecastMayHitLimit')}` : ''}${sf.confidence === 'low' ? ` · ${tr('forecastRough')}` : ''}`);
 		if (wf && wf.projectedFinishPct !== null && wf.projectedFinishPct !== undefined) {
 			fBits.push(tr('forecastWeekly', {
 				n: Math.round(wf.projectedFinishPct),
@@ -396,7 +395,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		const budgetEl = $('daily-budget');
 		budgetEl.hidden = !budget;
 		if (budget) budgetEl.textContent = text.budget(budget);
-		const replyCost = shared.replyCostStats ? shared.replyCostStats(orgObservations(), usage, context?.conversationId || null) : null;
+		const replyCost = shared.replyCostStats ? shared.replyCostStats(orgObservations(), usage, context?.conversationId || null, context?.model) : null;
 		const replyEl = $('reply-cost');
 		replyEl.hidden = !replyCost;
 		if (replyCost) replyEl.textContent = text.replyCost(replyCost);

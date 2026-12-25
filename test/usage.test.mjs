@@ -229,23 +229,6 @@ test('history append throttles, caps, and exports CSV/JSON', () => {
 	assert.equal(trend.session.length, 3);
 });
 
-test('estimateMessagesLeft uses median jump, refuses to guess', () => {
-	const t0 = 1_700_000_000_000;
-	const h = [0, 10, 20, 30, 40].map((session, i) => ({ t: t0 + i * H, session, weekly: session / 2 }));
-	assert.equal(shared.estimateMessagesLeft(h, usage(40, 20)), 6);
-	assert.equal(shared.estimateMessagesLeft(h.slice(0, 2), usage(40, 20)), null);
-	assert.equal(shared.estimateMessagesLeft(h, usage(100, 20)), 0);
-	assert.equal(shared.estimateMessagesLeft([], usage(40, 20)), null);
-	// Range, not a point: varied jumps widen it, thin history refuses.
-	const jumps = [2, 3, 4, 6, 3, 5, 2, 4, 3, 7, 3, 4, 2, 5, 3, 6, 4, 3, 5];
-	let acc = 0;
-	const varied = [{ t: t0, session: 0, weekly: 0 },
-		...jumps.map((j, i) => ({ t: t0 + (i + 1) * H, session: (acc += j), weekly: i }))];
-	assert.deepEqual(shared.estimateMessagesRange(varied, usage(73.4, 41.2)), { low: 4, high: 6 });
-	assert.equal(shared.estimateMessagesRange([], usage(40, 20)), null);
-	assert.deepEqual(shared.estimateMessagesRange(varied, usage(100, 20)), { low: 0, high: 0 });
-});
-
 test('conversationToMarkdown exports current branch, omits thinking', () => {
 	const conv = {
 		name: 'My Chat!',
