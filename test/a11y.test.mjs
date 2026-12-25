@@ -336,3 +336,39 @@ test('in-page UI: the usage row never leaves the composer or lands beside page r
 	// No composer known and only page regions around: no safe spot.
 	assert.equal(CC.ui.findComposerRow(node(main)), null);
 });
+
+test('in-page row: the clock time stays in the tooltip, in every language', () => {
+	for (const locale of LOCALES) {
+		const { ui, shared } = makeUi(locale);
+		ui.setUsage(usageAt(73, 41), Date.now());
+		assert.doesNotMatch(ui.sessionUsageSpan.textContent, /[()（）]/, locale);
+		assert.match(ui.sessionTooltip.textContent, /[(（].*\d.*[)）]/, locale);
+		for (const hours of [1, 20, 74]) {
+			const label = shared.resetLabel(Date.now() + hours * 3600000, Date.now(), locale);
+			const short = shared.withoutClock(label);
+			assert.ok(short && label.startsWith(short) && short !== label, `${locale}: ${label}`);
+		}
+		const due = shared.resetLabel(Date.now() - 1, Date.now(), locale);
+		assert.equal(shared.withoutClock(due), due);
+	}
+});
+
+test('in-page row: old numbers are a caution, a refused message is red', () => {
+	const { ui } = makeUi('en-US');
+	const red = () => ui.staleSpan.classList.contains('cc-pace--risk');
+	ui.setUsage(usageAt(55, 41), Date.now() - 5 * 3600000);
+	assert.match(ui.staleSpan.textContent, /^old numbers/);
+	assert.equal(red(), false);
+	ui.setRefused({ at: Date.now(), resetsAtMs: Date.now() + 3600000 });
+	assert.match(ui.staleSpan.textContent, /^Limit reached/);
+	assert.equal(red(), true);
+	ui.setRefused(null);
+	assert.equal(red(), false);
+});
+
+test('css: narrow-row bars win the cascade, risk outranks caution, print is clean', () => {
+	const at = (s) => { const i = contentCss.indexOf(s); assert.ok(i >= 0, s); return i; };
+	assert.ok(at('@container (max-width: 420px)') > at('.cc-bar--usage { width: 64px'));
+	assert.ok(at('.cc-pace--risk { color') > at('.cc-stale, .cc-pace--watch { color'));
+	assert.match(contentCss, /@media print \{\s*\.cc-header, \.cc-usageRow, \.cc-tooltip \{ display: none/);
+});

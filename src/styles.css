@@ -82,14 +82,6 @@
 }
 /* Notes are sentences: they wrap instead of running out of the row. */
 .cc-pace, .cc-presend, .cc-stale { flex: 0 1 auto; min-width: 0; white-space: normal; }
-/* Narrow row (small window, split screen, sidebar open): text wraps
-   onto a second line instead of being cut with an ellipsis, and the
-   bars give up a little length so a label and its bar share a line. */
-@container (max-width: 420px) {
-	.cc-usageGroup { flex: 0 1 auto; min-width: 0; flex-wrap: wrap; row-gap: 2px; }
-	.cc-usageText { flex: 0 1 auto; min-width: 0; white-space: normal; }
-	.cc-bar--usage { width: 48px; min-width: 48px; flex-basis: 48px; }
-}
 .cc-binding { font-weight: 600; }
 .cc-lowText { color: var(--cc-risk); font-weight: 600; }
 
@@ -123,9 +115,19 @@
 .cc-bar__fill.binding { background: var(--cc-accent); opacity: 1; }
 .cc-bar__fill.low { background: var(--cc-risk); opacity: 1; }
 
-/* Notes */
-.cc-stale, .cc-pace--risk { color: var(--cc-risk); }
-.cc-pace--watch { color: var(--cc-watch); }
+/* Narrow row (small window, split screen, sidebar open): text wraps
+   onto a second line instead of being cut with an ellipsis, and the
+   bars give up a little length so a label and its bar share a line.
+   Must follow the .cc-bar rules: a container query adds no specificity. */
+@container (max-width: 420px) {
+	.cc-usageGroup { flex: 0 1 auto; min-width: 0; flex-wrap: wrap; row-gap: 2px; }
+	.cc-usageText { flex: 0 1 auto; min-width: 0; white-space: normal; }
+	.cc-bar--usage { width: 48px; min-width: 48px; flex-basis: 48px; }
+}
+
+/* Notes: amber is a caution, red means running out or refused. */
+.cc-stale, .cc-pace--watch { color: var(--cc-watch); }
+.cc-pace--risk { color: var(--cc-risk); }
 
 /* Icon buttons */
 .cc-rowEnd { display: flex; align-items: center; gap: 16px; flex: 1 1 auto; min-width: 0; }
@@ -226,4 +228,8 @@
 	.cc-bar__fill, .cc-bar__fill.binding, .cc-bar__fill.low {
 		forced-color-adjust: none; background: Highlight; opacity: 1;
 	}
+}
+/* A printed or PDF-saved chat is the chat, not our chrome. */
+@media print {
+	.cc-header, .cc-usageRow, .cc-tooltip { display: none !important; }
 }

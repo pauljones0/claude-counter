@@ -45,6 +45,9 @@ and usage bars on claude.ai.
 ### Changed
 - Usage bars on claude.ai are quieter. The tightest limit is highlighted, and
   red means under 10% left.
+- The row on claude.ai is shorter: the reset's clock time moved to the tooltip,
+  narrow windows get shorter bars, old numbers are amber instead of red, and
+  printing a chat leaves the counter out.
 - Only the refresh button refreshes; clicking elsewhere on the row does
   nothing.
 - Token counts are shown as an approximate range, unless Claude's response
