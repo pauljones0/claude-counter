@@ -21,7 +21,12 @@
 		set('.mock-messages-label', t('messagesLeftSession'));
 		set('.mock-sub', t('usualLength'));
 		set('.mock-label', t('session'), t('weekly'));
-		set('.mock-unit', t('left'));
+		all('.mock-pct').forEach((el, i) => el.replaceChildren(...shared.pctParts([27, 59][i], true, locale).map((part) => {
+			const span = document.createElement('span');
+			if (!part.number) span.className = 'mock-unit';
+			span.textContent = part.text;
+			return span;
+		})));
 		set('.mock-meta', ...resets);
 		set('.mock-disclosure strong', t('details'), t('settings'));
 		const pct = (n) => shared.tf('pctLeft', locale, { n });

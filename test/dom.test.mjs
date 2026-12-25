@@ -474,11 +474,11 @@ test('bars land instantly; tightest accent; reset alert arms; freshness ages', a
 	assert.equal(weeklyLow.byId.get('freshness').textContent, 'Updated 5m ago');
 	assert.equal(weeklyLow.byId.get('freshness').classList.contains('stale'), false);
 
-	// Clicking arms queueReminder: label flips, Settings toggle
+	// Clicking arms queueReminder: pressed state flips, Settings toggle
 	// follows; clicking again disarms.
 	const btn = weeklyLow.byId.get('reset-alert');
 	await btn.listeners.click[0]();
-	assert.equal(btn.textContent, 'Reset alert on');
+	assert.equal(btn.textContent, 'Notify me at reset'); // the name stays; the state is aria-pressed
 	assert.equal(btn.getAttribute('aria-pressed'), 'true');
 	assert.equal(btn.classList.contains('on'), true);
 	assert.equal(weeklyLow.settingInputs.find((i) => i.dataset.setting === 'queueReminder').checked, true);
@@ -488,7 +488,7 @@ test('bars land instantly; tightest accent; reset alert arms; freshness ages', a
 
 	// Already enabled in settings: button reads as on.
 	const armed = demo(40, 80, now, { queueReminder: true });
-	assert.equal(armed.byId.get('reset-alert').textContent, 'Reset alert on');
+	assert.equal(armed.byId.get('reset-alert').getAttribute('aria-pressed'), 'true');
 
 	// Comfortable + stale snapshot: session accent, no button,
 	// freshness bold with the refresh hint.

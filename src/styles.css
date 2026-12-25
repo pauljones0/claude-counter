@@ -21,8 +21,8 @@
 .cc-header[data-cc-theme="dark"], .cc-usageRow[data-cc-theme="dark"], .cc-tooltip[data-cc-theme="dark"] {
 	--cc-ink: #f3f0e8;
 	--cc-track: #4d4a40;
-	--cc-accent: #e08a6d;
-	--cc-risk: #ff7285;
+	--cc-accent: #e69579;
+	--cc-risk: #ff8092;
 	--cc-watch: #e0a458;
 	--cc-tip-bg: #262521;
 	--cc-tip-line: #5a564a;
@@ -79,6 +79,8 @@
 	white-space: nowrap;
 	font-variant-numeric: tabular-nums;
 }
+/* Notes are sentences: they wrap instead of running out of the row. */
+.cc-pace, .cc-presend, .cc-stale { flex: 0 1 auto; min-width: 0; white-space: normal; }
 @media (max-width: 480px) {
 	.cc-usageGroup { flex: 0 1 auto; min-width: 0; }
 	.cc-usageText { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }

@@ -126,6 +126,13 @@ function limitName(key, usage, locale) {
 	return bucket?.label || shared.t('limitGeneric', locale);
 }
 
+/** The same name as it reads inside a sentence: "weekly", not "Weekly". */
+function limitInSentence(key, usage, locale) {
+	if (key === 'five_hour') return shared.t('windowSession', locale);
+	if (key === 'seven_day') return shared.t('windowWeekly', locale);
+	return limitName(key, usage, locale);
+}
+
 /** One failed notification must not swallow the ones after it. */
 async function notify(id, options) {
 	try { await ext.notifications.create(id, options); } catch (err) { swallow('notification')(err); }
@@ -140,7 +147,7 @@ async function maybeAlert(prevSnapshot, nextSnapshot) {
 	const settings = shared.normalizeSettings(stored.ccSettings);
 	const locale = localeFor(settings);
 	const bucketOf = (key) => nextSnapshot.usage.buckets?.find?.((b) => b?.key === key);
-	const windowName = (key) => limitName(key, nextSnapshot.usage, locale);
+	const windowName = (key) => limitInSentence(key, nextSnapshot.usage, locale);
 	// Each notification kind gates on its own toggle: reset alerts
 	// must work for someone who never turned threshold alerts on.
 	if (!settings.alerts && !settings.resetAlerts) return;
@@ -219,8 +226,8 @@ async function maybeQueueResetNotifyNow() {
 	}
 	const locale = localeFor(settings);
 	const { window: which } = result.armed;
-	const name = which === 'session' ? shared.t('sessionShort', locale)
-		: which === 'weekly' ? shared.t('weeklyShort', locale) : which;
+	const name = which === 'session' ? shared.t('windowSession', locale)
+		: which === 'weekly' ? shared.t('windowWeekly', locale) : which;
 	// Notify first (idempotent ID), then persist consumed state: a
 	// failed create must not eat the reminder.
 	await ext.notifications.create(`cc-queue-reset-${result.armed?.notifiedForMs || 'x'}`, {

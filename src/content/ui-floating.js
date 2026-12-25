@@ -23,6 +23,12 @@
 		let textEl = null;
 		let retryTimer = null;
 		let closeEl = null;
+		let pill = null;
+		let action = ''; // what clicking the text does
+		const setPillText = (text) => {
+			textEl.textContent = text;
+			textEl.setAttribute('aria-label', action ? `${text}. ${action}` : text);
+		};
 		// Session storage can be blocked; then it lasts until a reload.
 		let dismissed = false;
 		try { dismissed = globalThis.sessionStorage.getItem(HIDDEN_KEY) === '1'; } catch { /* unavailable */ }
@@ -45,6 +51,7 @@
 				'button:focus-visible{outline:2px solid currentColor;outline-offset:-2px}',
 				':host([data-theme="dark"]) .pill{background:#262521;color:#c9c4b6;border-color:#5a564a}',
 				':host([data-theme="dark"]) button:hover{color:#e08a6d}',
+				'@media (forced-colors:active){.pill{background:Canvas;border-color:ButtonText}button{color:ButtonText}button:focus-visible{outline-color:Highlight}}',
 				'@media print{:host{display:none}}'
 			].join('');
 			textEl = document.createElement('button');
@@ -61,7 +68,7 @@
 				try { globalThis.sessionStorage.setItem(HIDDEN_KEY, '1'); } catch { /* unavailable */ }
 				hide();
 			});
-			const pill = document.createElement('div');
+			pill = document.createElement('div');
 			pill.className = 'pill';
 			pill.appendChild(textEl);
 			pill.appendChild(closeEl);
@@ -75,20 +82,23 @@
 		}
 
 		return {
-			show(text, title = 'Claude Counter') {
+			/** `lang` is ours: the host page may be in another language. */
+			show(text, title = 'Claude Counter', lang = '') {
 				if (dismissed) return;
 				ensureHost();
+				if (lang) host.setAttribute('lang', lang);
 				closeEl.title = hideLabel();
 				closeEl.setAttribute('aria-label', hideLabel());
-				if (title) textEl.title = title;
-				if (text) textEl.textContent = text;
+				// On the wrapper: the button's own name already says it.
+				if (title) { pill.title = title; action = title; }
+				if (text) setPillText(text);
 				host.style.display = '';
 				if (onRetry && !retryTimer) {
 					retryTimer = setInterval(() => { try { onRetry(); } catch { /* retry again next round */ } }, retryMs);
 				}
 			},
 			update(text) {
-				if (host && host.style.display !== 'none' && text) textEl.textContent = text;
+				if (host && host.style.display !== 'none' && text) setPillText(text);
 			},
 			/** Follow claude.ai's theme, not the OS one. */
 			setDark(isDark) {
