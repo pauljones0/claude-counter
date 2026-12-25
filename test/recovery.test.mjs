@@ -797,3 +797,15 @@ test('limit refused: the stored reset time comes from the error, not a page-supp
 	await app.clock.advance(1500);
 	assert.equal(app.writes('ccSnapshot').at(-1).resetsAtMs, null);
 });
+
+test('limit refused: an unrelated error is not saved as a reached limit', async () => {
+	const app = await startMain({ path: '/new' });
+	for (const error of ['boom', { type: 'overloaded_error', message: 'Overloaded' }]) {
+		app.handlers['cc:limit_refused']({ error, status: null });
+	}
+	await app.clock.advance(1500);
+	assert.equal(app.writes('ccSnapshot').length, 0);
+	app.handlers['cc:limit_refused']({ error: { resets_at: new Date(app.clock.now() + 3600000).toISOString() }, status: null });
+	await app.clock.advance(1500);
+	assert.equal(app.writes('ccSnapshot').at(-1).state, 'limit-refused');
+});

@@ -117,6 +117,90 @@ test('background: privacy settings hold against writes from a tab with older set
 	assert.equal(JSON.stringify(turnedOff.stored.ccProfiles), '{}');
 });
 
+test('background: with history off, no write adds points; saved ones stay', async () => {
+	const t = Date.now() - 60000;
+	const old = { t, session: 5, weekly: 5, accountId: 'org-a', conversationId: 'chat-old' };
+	const fresh = { t: t + 30000, session: 9, weekly: 6, accountId: 'org-a', conversationId: 'chat-new', project: 'Secret project' };
+	const write = {
+		ccHistory: [old, fresh],
+		ccProfiles: {
+			'org-a': { accountId: 'org-a', updatedAt: t, history: [old, fresh] },
+			'org-b': { accountId: 'org-b', updatedAt: t, history: [fresh] }
+		}
+	};
+	const start = () => loadBackground({
+		ccSettings: { recordHistory: false }, ccHistory: [old],
+		ccProfiles: { 'org-a': { accountId: 'org-a', updatedAt: t, history: [old] } }
+	});
+	for (const opts of [{}, { replace: true }, { userImport: true }]) {
+		const { stored, send } = start();
+		assert.equal((await send(write, TAB, opts)).ok, true);
+		assert.doesNotMatch(JSON.stringify(stored), /chat-new|Secret project/, JSON.stringify(opts));
+		assert.equal(stored.ccHistory.map((p) => p.t).join(), String(t));
+		assert.equal(stored.ccProfiles['org-a'].history.map((p) => p.t).join(), String(t));
+	}
+	// Switching accounts shows the other record's saved points.
+	const other = start();
+	other.stored.ccHistory = [];
+	await other.send({ ccHistory: [old] }, TAB, { replace: true });
+	assert.equal(other.stored.ccHistory.length, 1);
+	// A file the user picks in the popup is still imported.
+	const imported = start();
+	await imported.send({ ccHistory: [old, fresh] }, POPUP, { userImport: true });
+	assert.equal(imported.stored.ccHistory.length, 2);
+});
+
+test('background: fields outside the allowlist are never stored', async () => {
+	const { stored, send } = loadBackground();
+	const t = Date.now();
+	const CHAT = 'text of a private chat';
+	const usage = {
+		five_hour: { utilization: 5, resets_at: null, note: CHAT }, seven_day: null, messages: [CHAT],
+		buckets: [{ key: 'seven_day_opus', label: 'Opus', pct: 3, text: CHAT }],
+		apiSpend: { spent: 2, daily: [{ date: { text: CHAT }, amount: 1 }], keys: [{ name: 'ci', spent: 1, secret: CHAT }] }
+	};
+	const context = { updatedAt: t, orgId: 'org-a', planningTokens: 10, draft: CHAT, composition: { parts: [{ key: 'history', tokens: 1, text: CHAT }], pct: 1 } };
+	const res = await send({
+		ccSnapshot: { updatedAt: t, orgId: 'org-a', state: 'ok', usage, body: CHAT },
+		ccContext: context,
+		ccDraft: { updatedAt: t, text: CHAT, forecast: { weightedTokens: 7, draft: CHAT, session: { pct: 1, low: 1, high: 2, text: CHAT } } },
+		ccHistory: [{ t, session: 5, text: CHAT }],
+		ccForecastLog: [{ t, window: 'session', actualPct: 1, text: CHAT }],
+		ccProfiles: { 'org-a': { updatedAt: t, usage, context, text: CHAT, history: [{ t, session: 5, text: CHAT }] }, [CHAT]: { updatedAt: t } }
+	}, TAB);
+	assert.equal(res.ok, true);
+	assert.doesNotMatch(JSON.stringify(stored), /private chat/);
+	assert.equal(stored.ccSnapshot.usage.five_hour.utilization, 5);
+	assert.equal(stored.ccSnapshot.usage.seven_day, null);
+	assert.equal(stored.ccSnapshot.usage.buckets[0].pct, 3);
+	assert.equal(stored.ccSnapshot.usage.apiSpend.keys[0].name, 'ci');
+	assert.equal(stored.ccContext.composition.parts[0].tokens, 1);
+	assert.equal(stored.ccDraft.forecast.session.high, 2);
+	assert.equal(stored.ccProfiles['org-a'].history.length, 1);
+});
+
+test('storage allowlist: real parser and forecast output is stored whole', () => {
+	const { shared: s } = makeContext({}).ClaudeCounter;
+	const plain = (v) => JSON.parse(JSON.stringify(v));
+	const at = new Date(Date.now() + 3600000).toISOString();
+	const usage = s.parseUsageEndpoint({
+		limits: [{ kind: 'session', percent: 40, resets_at: at }, { kind: 'weekly_all', percent: 20, resets_at: at }],
+		seven_day_opus: { utilization: 60, resets_at: at }, credits: { balance: 5, spent: 1, limit: 10 },
+		routines: { used: 1, limit: 5, resets_at: at }, plan: 'max', enterprise: { spent: 1, limit: 2 },
+		api_usage: { spent: 3, daily: [{ date: '2026-01-01', amount: 1 }], keys: [{ name: 'ci', spent: 3 }] }
+	});
+	assert.ok(usage.credits && usage.routines && usage.enterprise && usage.apiSpend.keys.length && usage.buckets.length);
+	const snapshot = s.makeSnapshot({ usage, orgId: 'org-a' });
+	const context = {
+		updatedAt: 1, orgId: 'org-a', conversationId: 'c', model: 'claude-opus', planningTokens: 5, contextLimit: 200000,
+		calibrated: s.calibrateTokens({ rawCount: 1000, model: 'claude-opus' }),
+		composition: s.contextComposition({ history: 100 }), turnsToFull: s.turnsToFull({ used: 100, growthPerTurn: [10, 20] }),
+		compaction: s.detectCompaction([])
+	};
+	const { write } = s.validateStorageWrite({ write: { ccSnapshot: snapshot, ccContext: context } });
+	assert.deepEqual(plain(write), plain({ ccSnapshot: snapshot, ccContext: context }));
+});
+
 /** Load bridge-client.js with a capturable message channel. */
 function loadClient() {
 	let handler;
@@ -129,7 +213,7 @@ function loadClient() {
 	runSource('src/content/bridge-client.js', context);
 	const win = vm.runInContext('window', context);
 	const fire = (data, over = {}) => handler({ source: win, origin: 'https://claude.ai', data, ...over });
-	return { bridge: context.ClaudeCounter.bridge, sent, fire };
+	return { bridge: context.ClaudeCounter.bridge, shared: context.ClaudeCounter.shared, sent, fire };
 }
 const response = (requestId, payload, over = {}) =>
 	({ cc: 'ClaudeCounter', type: 'cc:response', requestId, ok: true, payload, ...over });
@@ -157,6 +241,68 @@ test('bridge client: malformed responses reject instead of reaching callers', as
 	const failed = bridge.requestUsage('org1');
 	fire(response(sent.at(-1).msg.requestId, null, { ok: false, error: { nope: 1 } }));
 	await assert.rejects(failed, /Bridge request failed/);
+});
+
+test('bridge client: unrequested responses and floods are dropped before the payload walk', () => {
+	const { bridge, sent, fire, shared } = loadClient();
+	let walks = 0;
+	const validate = shared.validateBridgeEvent;
+	shared.validateBridgeEvent = (...args) => { walks++; return validate(...args); };
+	fire(response('nobody-asked', { big: true }));
+	fire({ cc: 'ClaudeCounter', type: 'cc:other', payload: {} });
+	fire({ cc: 'other', type: 'cc:conversation', payload: {} });
+	assert.equal(walks, 0);
+	const data = { cc: 'ClaudeCounter', type: 'cc:conversation', payload: { orgId: 'o', conversationId: 'c', data: {} } };
+	for (let i = 0; i < 50; i++) fire(data);
+	assert.equal(walks, 2, 'only the burst allowance is read');
+	const pending = bridge.requestUsage('org1');
+	fire(response(sent[0].msg.requestId, { status: 200, body: {} }));
+	assert.equal(walks, 3);
+	return pending;
+});
+
+test('bridge client: an event held back by the rate limit is validated before delivery', async () => {
+	const { bridge, fire } = loadClient();
+	const got = [];
+	bridge.on('cc:measured_usage', (usage) => got.push(usage.input_tokens));
+	const measured = (n) => ({ cc: 'ClaudeCounter', type: 'cc:measured_usage', payload: { input_tokens: n } });
+	for (const n of [1, 2, 3, 4, -5]) fire(measured(n));
+	await new Promise((r) => setTimeout(r, 1200));
+	assert.deepEqual(got, [1, 2, 3, 4]);
+	fire(measured(6));
+	assert.equal(got.at(-1), 6);
+});
+
+test('early bridge: its script tag does not stay in the page', () => {
+	const elements = [];
+	const script = { remove() { elements.splice(elements.indexOf(script), 1); } };
+	const context = vm.createContext({
+		chrome: { runtime: { getURL: (p) => `chrome-extension://self/${p}` } },
+		document: { createElement: () => script, head: { appendChild: (el) => elements.push(el) } }
+	});
+	vm.runInContext(read('src/content/early-bridge.js'), context);
+	assert.equal(elements.length, 1);
+	script.onload();
+	assert.equal(elements.length, 0);
+});
+
+test('injected bridge: URLs on other hosts are not mistaken for claude.ai', async () => {
+	const posted = [];
+	const context = vm.createContext({
+		console, setTimeout, clearTimeout, URL, Request, CustomEvent, AbortController,
+		location: { origin: 'https://claude.ai' }, history: { pushState() {}, replaceState() {} },
+		fetch: async () => new globalThis.Response('{}'),
+		postMessage: (m) => posted.push(m.type), addEventListener() {}
+	});
+	context.window = context;
+	vm.runInContext(read('src/injected/bridge.js'), context);
+	for (const url of ['//evil.test/completion', '/\\evil.test/completion', 'https://claude.ai.evil.test/completion', 'http://[/completion']) {
+		await context.fetch(url, { method: 'POST' });
+	}
+	assert.deepEqual(posted, []);
+	await context.fetch('/api/x/completion', { method: 'POST' });
+	await context.fetch('//claude.ai/api/x/completion', { method: 'POST' });
+	assert.deepEqual(posted, ['cc:generation_start', 'cc:generation_start']);
 });
 
 test('injected bridge: messages without an exact origin get no reply', async () => {
@@ -189,7 +335,7 @@ test('CSP: every manifest ships the same strict extension-page policy', () => {
 	}));
 	assert.equal(directives['default-src'], "'none'");
 	assert.equal(directives['script-src'], "'self'");
-	assert.equal(directives['connect-src'], "'self'");
+	assert.equal(directives['connect-src'], "'none'");
 	assert.equal(directives['style-src'], "'self'");
 	assert.doesNotMatch(policies[0], /https?:|\*|unsafe-/);
 	for (const page of ['src/popup/popup.html', 'src/welcome/welcome.html']) {
@@ -220,6 +366,7 @@ test('privacy policy: both copies match and keep the core promises', () => {
 	assert.equal(read('docs/PRIVACY.md'), policy);
 	const flat = policy.replace(/\s+/g, ' ');
 	for (const phrase of [
-		'claudecounter@pauljones0.uk', 'does not show ads or sponsored content'
+		'claudecounter@pauljones0.uk', 'does not show ads or sponsored content',
+		'names of the API keys', 'labeled "Sponsored"', 'no user data would be shared with the sponsor'
 	]) assert.ok(flat.includes(phrase), phrase);
 });

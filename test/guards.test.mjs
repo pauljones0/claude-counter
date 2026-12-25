@@ -62,7 +62,10 @@ test('security guard: no remote code / third-party endpoints in shipped JS', () 
 	const files = jsFiles('src').filter((f) => !f.includes('src/vendor/'));
 	for (const file of files) {
 		const src = read(file);
-		for (const m of src.matchAll(/https?:\/\/[A-Za-z0-9.-]+/g)) {
+		// Only the page bridge requests anything, through the fetch it wrapped.
+		assert.doesNotMatch(src, /\bfetch\s*\((?!\))|\b(XMLHttpRequest|WebSocket|WebTransport|EventSource|sendBeacon|RTCPeerConnection)\b/, `${file}: network API`);
+		assert.doesNotMatch(src, /['"`]\/\/[a-z0-9-]+\./i, `${file}: protocol-relative URL`);
+		for (const m of src.matchAll(/(?:https?|wss?):\/\/[A-Za-z0-9.-]+/g)) {
 			assert.ok(
 				['https://claude.ai', 'https://github.com'].includes(m[0]),
 				`${file}: unexpected remote origin ${m[0]}`);

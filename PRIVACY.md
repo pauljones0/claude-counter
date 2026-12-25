@@ -37,21 +37,27 @@ Saved in the browser's local extension storage, on your device only:
 
 - Your settings, including a plan price or alert levels if you enter
   them.
-- The latest usage reading, and a usage history of up to 90 days. A daily
-  check removes older entries while the extension is in use.
+- The latest usage reading and the one before it. If your account reports
+  them, these include credit balances, spending, daily API spending, and
+  the names of the API keys (never the keys themselves).
+- A usage history of up to 90 days, including credit balances if you have
+  them. A daily check removes older entries while the extension is in use.
 - Labels that go with those numbers: model name, effort level, token
   estimates, Claude account and chat ID codes, and project name if the
   chat is in a project. These power the per-chat and per-project
   breakdowns.
 - Recent cost estimates and how accurate they were.
 - A separate usage record for each Claude account you use, labeled with
-  its ID code. Turning this off deletes these records.
+  its ID code. It holds that account's latest reading, with the same
+  spending details and API key names, and its history. Turning this off
+  deletes these records.
 
 The name of your account or organization is not saved.
 
 You can clear or turn off the history in the popup. Turning it off stops
 new entries and stops saving chat ID codes; entries already saved stay
-until you clear them or they expire. Cost estimates and the latest reading
+until you clear them or they expire. A history or backup file you choose
+to import is still added, with any chat ID codes in it. Cost estimates and the latest reading
 are still saved, without chat ID codes. Removing the extension removes
 everything it saved in the browser. Files you exported are yours to keep
 or delete.
@@ -89,7 +95,9 @@ usage, is never sold, and goes to no one but claude.ai itself.
 
 Claude Counter does not show ads or sponsored content. If that ever changes,
 this policy, the store listing, and the changelog will be updated before
-that version ships.
+that version ships. It would be limited to a single plain-text line labeled
+"Sponsored", shown only after a usage limit is used up, and no user data
+would be shared with the sponsor.
 
 ## Permissions
 

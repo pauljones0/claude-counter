@@ -16,7 +16,7 @@
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 	const base = CC.shared || {};
 	if (!base.core) throw new Error('ClaudeCounter storage.js loaded before core.js');
-	base.core.assertDeps('storage.js', ['mergeHistory', 'mergeProfiles']);
+	base.core.assertDeps('storage.js', ['normalizeHistory', 'mergeHistory', 'mergeProfiles']);
 
 	/**
 	 * Ordered migrations: MIGRATIONS[n] takes a store from version n to
@@ -111,6 +111,84 @@
 		// how the last usage fetch went, so the popup can say why.
 		ccFetchStatus: (v) => isObject(v) && Object.values(v).every(isPlain) && isTime(v.at) && isTime(v.retryAtMs)
 	});
+	// ---------- What a stored reading may contain ----------
+	// Allowlists: a field not named here is dropped before it is saved,
+	// so new code or a forged page event cannot put chat text in storage.
+	const number = (v) => (isTimestamp(v) ? v : undefined);
+	const flag = (v) => (typeof v === 'boolean' ? v : undefined);
+	const text = (max) => (v) => (typeof v === 'string' ? v.slice(0, max) : undefined);
+	const id = (v) => (typeof v === 'string' && ID_RE.test(v) ? v : undefined);
+	const listOf = (shape, max) => (v) => (Array.isArray(v)
+		? v.slice(0, max).map((x) => keep(shape, x)).filter((x) => x !== undefined && x !== null) : undefined);
+	/** Copy of `value` with only the fields `shape` names. Null stays:
+	 * it means "no such limit". A mistyped field is left out. */
+	function keep(shape, value) {
+		if (value === null || value === undefined) return value;
+		if (typeof shape === 'function') return shape(value);
+		if (!isObject(value)) return undefined;
+		return Object.fromEntries(Object.keys(shape)
+			.filter((k) => Object.prototype.hasOwnProperty.call(value, k))
+			.map((k) => [k, keep(shape[k], value[k])])
+			.filter(([, v]) => v !== undefined));
+	}
+	const label = text(80);
+	const when = (v) => number(v) ?? label(v);
+	const WINDOW = { utilization: number, resets_at: when, window_hours: number };
+	const BUCKET = { ...WINDOW, key: label, label, pct: number, provenance: label };
+	const MONEY = { spent: number, limit: number, balance: number, currency: label, pct: number, provenance: label };
+	const USAGE = {
+		five_hour: WINDOW, seven_day: WINDOW, buckets: listOf(BUCKET, 64), limits: listOf(BUCKET, 64),
+		hasFiveHour: flag, hasSevenDay: flag, plan: label, credits: MONEY, enterprise: MONEY,
+		routines: { used: number, limit: number, pct: number, resets_at: when },
+		apiSpend: {
+			...MONEY, daily: listOf({ date: when, amount: number }, 90),
+			keys: listOf({ name: label, spent: number }, 20)
+		}
+	};
+	const CONTEXT = {
+		updatedAt: number, orgId: id, conversationId: id, model: label,
+		planningTokens: number, measuredTokens: number, contextLimit: number,
+		calibrated: { tier: label, estimate: number, low: number, high: number, planning: number, factor: number, label },
+		composition: {
+			parts: listOf({ key: label, tokens: number, pctOfWindow: number, pctOfUsed: number }, 16),
+			used: number, free: number, limit: number, pct: number, level: label
+		},
+		turnsToFull: { turnsP50: number, turnsP90: number, medianGrowth: number, p90Growth: number },
+		compaction: { compacted: flag, summaryIndex: number, summaryChars: number },
+		cache: { warmUsd: number, coldUsd: number, penaltyUsd: number, msLeft: number, modelKnown: flag, warn: flag, expired: flag }
+	};
+	const FORECAST_WINDOW = {
+		window: label, label, pct: number, low: number, high: number, currentPct: number,
+		afterPct: number, afterHighPct: number, fits: flag, fitsHigh: flag
+	};
+	const SNAPSHOT = {
+		usage: USAGE, previousUsage: USAGE, previousUsageAt: number, state: label, source: label,
+		orgId: id, updatedAt: number, fetchedAt: number, resetsAtMs: number
+	};
+	const DRAFT = {
+		updatedAt: number,
+		forecast: {
+			draftTokens: number, attachmentTokens: number, contextTokens: number, weightedTokens: number,
+			expectedOutputTokens: number, cacheWarm: flag, effort: label, firstToRunOut: label,
+			session: FORECAST_WINDOW, weekly: FORECAST_WINDOW, bucket: FORECAST_WINDOW
+		}
+	};
+	const points = (v) => (Array.isArray(v) ? base.normalizeHistory(v) : undefined);
+	const PROFILE = { accountId: id, updatedAt: number, usage: USAGE, context: CONTEXT, history: points };
+	const FIELDS = Object.freeze({
+		ccSnapshot: SNAPSHOT,
+		ccContext: CONTEXT,
+		ccDraft: DRAFT,
+		ccHistory: points,
+		ccForecastLog: listOf({
+			t: number, window: label, weightedTokens: number, predictedPct: number, actualPct: number,
+			model: label, conversationId: id, accountId: id
+		}, 1000),
+		ccProfiles: (v) => Object.fromEntries(Object.entries(v)
+			.filter(([accountId]) => id(accountId))
+			.map(([accountId, p]) => [accountId, keep(PROFILE, p)]))
+	});
+
 	/** Only these may be cleared with null. A null must not wipe the
 	 * settings or the clear-history marker. */
 	const NULLABLE_KEYS = Object.freeze(['ccSnapshot', 'ccContext', 'ccDraft', 'ccQueueReminder']);
@@ -135,9 +213,10 @@
 		const orgId = message.orgId;
 		return {
 			ok: true,
-			write,
+			write: Object.fromEntries(keys.map((key) => [key, FIELDS[key] ? keep(FIELDS[key], write[key]) : write[key]])),
 			opts: {
 				replace: message.replace === true,
+				userImport: message.userImport === true,
 				allowSponsoredReset: message.allowSponsoredReset === true,
 				orgId: typeof orgId === 'string' && ID_RE.test(orgId) ? orgId : null
 			}
@@ -145,11 +224,13 @@
 	}
 
 	/** Stored keys a merge needs to see: the written ones, the clear
-	 * tombstone, the settings in force, and for a context the snapshot
-	 * naming the live org. */
+	 * tombstone, the settings in force, for a context the snapshot
+	 * naming the live org, and for history every point already saved
+	 * (see savedPointsOnly). */
 	function storageReadKeys(write) {
 		return [...new Set([...Object.keys(write), 'ccHistoryClearedAt', 'ccSettings',
-			...(write.ccContext ? ['ccSnapshot'] : [])])];
+			...(write.ccContext ? ['ccSnapshot'] : []),
+			...(write.ccHistory || write.ccProfiles ? ['ccHistory', 'ccProfiles'] : [])])];
 	}
 
 	/** Drop history points at/before a clear-history tombstone. */
@@ -185,9 +266,20 @@
 		return enforcePrivacy(stored, mergeValues(stored, write, opts), opts);
 	}
 
+	/** A filter that keeps only history points already in storage, as
+	 * stored. Moving them between accounts' records stays possible. */
+	function savedPointsOnly(stored) {
+		const list = (points) => base.normalizeHistory(Array.isArray(points) ? points : []);
+		const key = (pt) => [pt.t, pt.accountId || '', pt.session, pt.weekly, pt.conversationId || ''].join('|');
+		const saved = new Map([stored.ccHistory, ...Object.values(stored.ccProfiles || {}).map((p) => p?.history)]
+			.flatMap(list).map((pt) => [key(pt), pt]));
+		return (points) => list(points).map((pt) => saved.get(key(pt))).filter(Boolean);
+	}
+
 	/** User choices that hold for every write, replace included, and
-	 * whatever a tab with older settings still has in memory. */
-	function enforcePrivacy(stored, merged, { allowSponsoredReset = false }) {
+	 * whatever a tab with older settings still has in memory.
+	 * userImport: the user picked a history file in the popup. */
+	function enforcePrivacy(stored, merged, { allowSponsoredReset = false, userImport = false }) {
 		Object.assign(merged, dropOrgNames(merged));
 		// Dismissal is sticky against stale-tab settings writes; the
 		// popup reset opts in explicitly via allowSponsoredReset.
@@ -202,6 +294,13 @@
 			if (Array.isArray(merged.ccForecastLog)) merged.ccForecastLog = merged.ccForecastLog.map(noChat);
 			for (const [id, p] of Object.entries(merged.ccProfiles || {})) {
 				if (p?.context) merged.ccProfiles[id] = { ...p, context: noChat(p.context) };
+			}
+			if (!userImport && (merged.ccHistory || merged.ccProfiles)) {
+				const savedOnly = savedPointsOnly(stored);
+				if (merged.ccHistory) merged.ccHistory = savedOnly(merged.ccHistory);
+				for (const [id, p] of Object.entries(merged.ccProfiles || {})) {
+					if (p?.history) merged.ccProfiles[id] = { ...p, history: savedOnly(p.history) };
+				}
 			}
 		}
 		return merged;

@@ -252,7 +252,8 @@ const MESSAGE_HANDLERS = {
 		if (!request.ok) return request;
 		const opts = {
 			...request.opts,
-			allowSponsoredReset: message.allowSponsoredReset === true && isExtensionPage(sender)
+			allowSponsoredReset: message.allowSponsoredReset === true && isExtensionPage(sender),
+			userImport: message.userImport === true && isExtensionPage(sender)
 		};
 		return { ok: true, merged: await storeWrite(request.write, opts) };
 	},

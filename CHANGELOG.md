@@ -49,6 +49,18 @@ earlier milestones listed below.
   labelled as rules of thumb; yearly waste waits until mid-week.
 - `npm test` runs `scripts/calibrate.mjs` (also `npm run calibrate`).
 
+### Fixed (security and privacy)
+- With history off, a tab with older settings can no longer add history
+  points, chat IDs, or project names. Files you import are still added.
+- Saved readings, chat context, and drafts keep only a fixed list of fields.
+- An unrelated error on claude.ai is no longer saved as "limit reached".
+- Page messages are rate-limited before they are read, and replies nobody
+  asked for are ignored.
+- The page bridge no longer mistakes `//other-site` addresses for claude.ai,
+  and its script tag is removed after it runs.
+- Extension pages may not open any network connection (`connect-src 'none'`).
+- The privacy policy lists API key names, spending, and credits as saved.
+
 ### Fixed (build and release)
 - Package checksums no longer depend on the builder's umask or on whether
   `zip` is installed; single-target builds no longer checksum old archives.

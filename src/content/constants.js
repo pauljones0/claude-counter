@@ -16,7 +16,6 @@
 		CHAT_MENU_TRIGGER: '[data-testid="chat-menu-trigger"]',
 		MODEL_SELECTOR_DROPDOWN: '[data-testid="model-selector-dropdown"]',
 		CHAT_PROJECT_WRAPPER: '.chat-project-wrapper',
-		BRIDGE_SCRIPT_ID: 'cc-bridge-script',
 		// Selector cascade, first match wins: semantic/data-attr ->
 		// ARIA role -> class -> structural. A claude.ai layout rename
 		// degrades to a nearby anchor; if nothing matches, ui.js shows
