@@ -107,20 +107,6 @@
 		return next;
 	}
 
-	/** Staleness description for UI: {stale, ageMs, label} or null. */
-	function snapshotStaleInfo(snapshot, nowMs = Date.now()) {
-		if (!snapshot || !num(snapshot.updatedAt)) return null;
-		const ageMs = Math.max(0, nowMs - snapshot.updatedAt);
-		const stale = base.isStale ? base.isStale(snapshot.updatedAt, nowMs) : ageMs > 20 * 60000;
-		return {
-			stale, ageMs,
-			source: snapshot.source || null, orgId: snapshot.orgId || null,
-			label: stale
-				? `stale · updated ${base.formatAge ? base.formatAge(snapshot.updatedAt, nowMs) : ''}${snapshot.source ? ` via ${snapshot.source}` : ''}`
-				: `updated ${base.formatAge ? base.formatAge(snapshot.updatedAt, nowMs) : 'recently'}`
-		};
-	}
-
 	// ---------- Retry backoff (429 / 5xx, jittered) ----------
 	function isRetryableStatus(status) {
 		return status === 429 || status === 408 || (typeof status === 'number' && status >= 500 && status < 600);
@@ -411,38 +397,15 @@
 
 	// ---------- postMessage boundary validation ----------
 	/**
-	 * @typedef {Object} BridgeRequest
-	 * @property {'ClaudeCounter'} cc
-	 * @property {'cc:request'} type
-	 * @property {string} requestId
-	 * @property {'usage'|'conversation'|'ping'} kind
-	 * @property {Object} payload
 	 * @typedef {Object} BridgeMessage
 	 * @property {'ClaudeCounter'} cc
 	 * @property {string} type
 	 * @property {Object} [payload]
 	 */
-	const BRIDGE_KINDS = Object.freeze(['usage', 'conversation', 'ping']);
 	const BRIDGE_EVENT_TYPES = Object.freeze([
 		'cc:response', 'cc:generation_start', 'cc:conversation',
 		'cc:message_limit', 'cc:measured_usage', 'cc:limit_refused'
 	]);
-
-	/** Validate an inbound bridge request (page side). */
-	function validateBridgeRequest(data) {
-		if (!data || typeof data !== 'object' || Array.isArray(data)) return { ok: false, error: 'not an object' };
-		if (data.cc !== 'ClaudeCounter' || data.type !== 'cc:request') return { ok: false, error: 'bad marker/type' };
-		if (typeof data.requestId !== 'string' || data.requestId.length > 128) return { ok: false, error: 'bad requestId' };
-		if (!BRIDGE_KINDS.includes(data.kind)) return { ok: false, error: 'bad kind' };
-		const payload = data.payload;
-		if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { ok: false, error: 'bad payload' };
-		if (data.kind === 'usage' && !isId(payload.orgId)) return { ok: false, error: 'bad orgId' };
-		if (data.kind === 'conversation'
-			&& (!isId(payload.orgId) || !isId(payload.conversationId))) {
-			return { ok: false, error: 'bad orgId/conversationId' };
-		}
-		return { ok: true, requestId: data.requestId, kind: data.kind, payload };
-	}
 
 	/** Iterative node/depth/text budget for untrusted payloads. Chats
 	 * get the same 16 MiB the bridge reads (bridge.js), others 1 MiB. */
@@ -533,11 +496,11 @@
 	}
 
 	Object.assign(base, {
-		makeSnapshot, mergeSnapshot, snapshotStaleInfo, hasUsableUsage, isAllZeroUsage,
+		makeSnapshot, mergeSnapshot, hasUsableUsage, isAllZeroUsage,
 		isRetryableStatus, retryDelayMs,
 		parseLimitRefused, extractStreamLimit, applyUsageFloor,
 		pacificPeakInfo, peakWindow, reminderTarget, queueReminderState, nextTickDelayMs,
-		validateBridgeRequest, validateBridgeEvent, BRIDGE_KINDS, BRIDGE_EVENT_TYPES,
+		validateBridgeEvent, BRIDGE_EVENT_TYPES,
 	});
 	CC.shared = base;
 	if (typeof module !== 'undefined' && module.exports) module.exports = base;

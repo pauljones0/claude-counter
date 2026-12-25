@@ -507,19 +507,6 @@
 		};
 	}
 
-	function paceText(pace, nowMs = Date.now()) {
-		if (!pace || pace.status === 'unknown') return '';
-		if (pace.pct >= 100) return 'Limit reached';
-		const gap = formatDurationMs(Math.abs(pace.timeOverMs || 0));
-		if (pace.status === 'over') {
-			return pace.willHitLimit && pace.etaToLimitMs
-				? `Burning too fast — runs out in ~${formatDurationMs(Math.max(0, pace.etaToLimitMs - nowMs))} at this rate, before the reset`
-				: `Burning too fast — ${gap} more used than the clock allows`;
-		}
-		if (pace.status === 'under') return `On track — ${gap} to spare against the clock`;
-		return 'On track with the clock';
-	}
-
 	// --- Local usage history (storage.local only, never leaves device) ---
 
 	// Memoized by array identity: internal callers treat history as
@@ -818,7 +805,6 @@
 		classifyUsage,
 		paceForWindow,
 		paceForecast,
-		paceText,
 		formatClock,
 		normalizeHistory,
 		appendHistory,

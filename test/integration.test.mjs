@@ -18,6 +18,7 @@ require('../src/shared/analytics.js');
 require('../src/shared/advanced.js');
 require('../src/shared/reliability.js');
 const s = require('../src/shared/storage.js');
+require('../src/shared/events.js');
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
 

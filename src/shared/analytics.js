@@ -264,9 +264,8 @@
 		return (base.normalizeHistory ? base.normalizeHistory(history) : history || [])
 			.filter((pt) => pt[key] !== null && pt[key] !== undefined);
 	}
-	const Z80 = 1.2816; // two-sided 80% normal quantile
 
-	// ---------- 7. Messages-left v2 ----------
+	// ---------- 7. Message costs ----------
 	/**
 	 * Rises between snapshots, as message costs. Only the week before the
 	 * newest point: older history is thinned to hourly, which merges
@@ -292,88 +291,6 @@
 		return sent.length >= 5 ? sent : jumps;
 	}
 	function sessionJumps(history, model = null) { return costJumps(history, 'session', model); }
-	const MIN_VISIBLE_RISES = 3;
-	/** Enough sends that visibly moved the reading to have a mean cost. */
-	function hasCost(costs) { return costs.filter((c) => c > 0).length >= MIN_VISIBLE_RISES; }
-	/**
-	 * How many more messages fit in `remaining`, from 3+ past costs. The
-	 * point divides by the mean: costs are right-skewed, so the median
-	 * overstates the count. Nominal 80% range: cost noise over that many
-	 * messages plus how loosely n samples pin the mean (wider for small
-	 * n), and never under 15%. Assumes future costs resemble past ones.
-	 */
-	function countLeft(remaining, costs) {
-		const n = costs.length;
-		const mean = costs.reduce((a, c) => a + c, 0) / n;
-		const mid = remaining / mean;
-		const cv2 = costs.reduce((a, c) => a + (c - mean) ** 2, 0) / (n - 1) / mean ** 2;
-		const half = Math.max(0.15 * mid, Z80 * (1 + 0.95 / (n - 1)) * Math.sqrt(cv2 * (mid + mid * mid / n)));
-		return { mid, low: Math.max(0, Math.floor(mid - half)), high: Math.floor(mid + half) };
-	}
-	/** Weekly points burned per session point over the last week, or null.
-	 * A ratio of sums, so weekly readings rounded to whole percents,
-	 * which often do not move for one message, still average out. */
-	function weeklyPerSession(history) {
-		const pts = historyPoints(history, 'session').filter((pt) => num(pt.weekly) !== null);
-		const since = pts.length ? pts[pts.length - 1].t - 7 * 86400000 : 0;
-		let session = 0, weekly = 0;
-		for (let i = 1; i < pts.length; i++) {
-			const dSession = pts[i].session - pts[i - 1].session, dWeekly = pts[i].weekly - pts[i - 1].weekly;
-			if (pts[i].t < since || pts[i].t - pts[i - 1].t >= 6 * 3600000
-				|| dSession < 0 || dSession >= 50 || dWeekly < 0 || dWeekly >= 50) continue;
-			session += dSession;
-			weekly += dWeekly;
-		}
-		return session > 0 && weekly > 0 ? weekly / session : null;
-	}
-	/**
-	 * Messages left before the first of the session and weekly limits
-	 * runs out; `window` names it. `fresh`/`range` are for a chat of your
-	 * usual size, `thisChat`/`chatRange` for one holding contextTokens.
-	 * Null when a needed window has ended or there is too little history.
-	 */
-	function messagesLeftV2(history, usage, { model = null, contextTokens = null, nowMs = Date.now() } = {}) {
-		const live = base.liveUsage(usage, nowMs);
-		const session = num(live?.five_hour?.utilization), weekly = num(live?.seven_day?.utilization);
-		const spent = weekly >= 100 ? 'weekly' : session >= 100 ? 'session' : null;
-		if (spent) return { window: spent, fresh: 0, thisChat: 0, range: { low: 0, high: 0 }, chatRange: { low: 0, high: 0 } };
-		if (live?.five_hour?.ended || (session === null && weekly === null)) return null;
-		// No-5h plans: weekly jumps, not session jumps at weekly scale.
-		let window = session === null ? 'weekly' : 'session';
-		const jumps = costJumps(history, window, model);
-		const values = jumps.map((j) => j.jump);
-		// Sends that moved nothing count, but two visible rises are not a cost.
-		if (jumps.length < 3 || !hasCost(values)) return null;
-		let costs = values, remaining = 100 - (session ?? weekly);
-		let left = countLeft(remaining, costs);
-		const ratio = session !== null && weekly !== null ? weeklyPerSession(history) : null;
-		// A nearly spent week whose cost per message is unknown: no promise.
-		if (!ratio && session !== null && weekly !== null && weekly >= 90 && weekly > session) return null;
-		if (ratio) {
-			const weeklyCosts = values.map((v) => v * ratio);
-			const weeklyLeft = countLeft(100 - weekly, weeklyCosts);
-			if (weeklyLeft.mid < left.mid) {
-				window = 'weekly';
-				costs = weeklyCosts;
-				remaining = 100 - weekly;
-				left = weeklyLeft;
-			}
-		}
-		// This-chat messages scale with context size vs typical jump context.
-		let factor = 1;
-		const contexts = jumps.map((j) => j.contextTokens).filter((c) => num(c) > 0);
-		if (num(contextTokens) > 0 && contexts.length >= 3) {
-			factor = Math.max(0.5, Math.min(4, contextTokens / Math.max(1000, median(contexts))));
-		} else if (num(contextTokens) > 100000) {
-			factor = 2; // large-context heuristic, labelled estimate
-		}
-		const chat = factor === 1 ? left : countLeft(remaining, costs.map((c) => c * factor));
-		return {
-			window, fresh: Math.floor(left.mid + 1e-9), thisChat: Math.floor(chat.mid + 1e-9),
-			range: { low: left.low, high: left.high }, chatRange: { low: chat.low, high: chat.high },
-			medianJump: median(values), samples: jumps.length
-		};
-	}
 
 	// ---------- History import / merge ----------
 	function mergeHistory(existing, imported) {
@@ -407,12 +324,12 @@
 	}
 
 	Object.assign(base, {
-		historyPoints, Z80,
+		historyPoints,
 		parseUsageBuckets, pollIntervalMs, shouldPoll, backoffDelayMs,
 		shouldClearOnAccountChange, CALIBRATION, modelFamily, calibrateTokens, measuredInputTokens,
 		contextComposition, turnsToFull, detectCompaction, inferContextTier,
 		PRICING, PRICING_VERSION, pricingFor, cacheEconomics,
-		sessionJumps, hasCost, countLeft, messagesLeftV2, mergeHistory, formatMoney
+		costJumps, sessionJumps, mergeHistory, formatMoney
 	});
 	CC.shared = base;
 	if (typeof module !== 'undefined' && module.exports) module.exports = base;
