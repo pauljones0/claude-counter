@@ -613,6 +613,8 @@ test('popup: no English left in Japanese, and percentages follow its word order'
 			assert.deepEqual(left, [], `${id}: ${s}`);
 		}
 	}
+});
+
 const sends = (extra = {}) => Array.from({ length: 11 }, (_, i) => ({ t: now - (11 - i) * 60000, session: i * 4, weekly: 10 + i, ...extra }));
 
 test('hero: names the week when it runs out first, and the open chat when it is large', async () => {
