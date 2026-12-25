@@ -87,8 +87,11 @@ COMMON_FILES=(
 # compress differently, so a fallback would change SHA256SUMS.
 # Classic zlib gives the same bytes across the releases we have compared;
 # zlib-ng does not, so record the toolchain and refuse zlib-ng unless asked.
-python3 - <<'PY'
-import os, platform, sys, zlib
+# Other zlib builds (vendor patches, hardware deflate) are caught by what
+# they produce: a fixed input must compress to the known bytes.
+RELEASE_PYTHON="3.13.18" # same pin as the workflows
+python3 - "$RELEASE_PYTHON" <<'PY'
+import hashlib, os, platform, sys, zlib
 runtime = zlib.ZLIB_RUNTIME_VERSION
 print(f"  toolchain: Python {platform.python_version()}, zlib {runtime}")
 if "ng" in runtime or hasattr(zlib, "ZLIBNG_VERSION"):
@@ -97,6 +100,15 @@ if "ng" in runtime or hasattr(zlib, "ZLIBNG_VERSION"):
         sys.exit(f"build.sh: {problem}. Use a Python with classic zlib, "
                  "or set ALLOW_ZLIB_NG=1 for a local build.")
     print(f"  warning: {problem}", file=sys.stderr)
+else:
+    probe = b"".join(b"%d,%x;" % (i * i, i * 7919 % 65521) for i in range(20000))
+    deflate = zlib.compressobj(9, zlib.DEFLATED, -15)
+    digest = hashlib.sha256(deflate.compress(probe) + deflate.flush()).hexdigest()
+    if digest != "9500838b796b69138d2a8344dd0c062b7b8456996c5c4909c7af2145dbd54433":
+        print("  warning: this zlib compresses differently from the release toolchain; "
+              "checksums will not match the published ones", file=sys.stderr)
+if platform.python_version() != sys.argv[1]:
+    print(f"  note: releases are built with Python {sys.argv[1]}", file=sys.stderr)
 PY
 create_archive() {
   local manifest="$1"

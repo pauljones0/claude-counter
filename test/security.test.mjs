@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import './helpers/fixed-clock.mjs';
-import { plain, runSource } from './helpers/vm-app.mjs';
+import { NOW } from './helpers/fixed-clock.mjs';
+import { makeClock, plain, runSource } from './helpers/vm-app.mjs';
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
 const SHARED = ['core', 'usage', 'i18n', 'analytics', 'advanced', 'reliability', 'storage', 'transfer', 'events'];
@@ -270,13 +270,14 @@ test('storage allowlist: real parser and forecast output is stored whole', () =>
 });
 
 /** Load bridge-client.js with a capturable message channel. */
-function loadClient() {
+function loadClient(extra = {}) {
 	let handler;
 	const sent = [];
 	const context = makeContext({
 		crypto: globalThis.crypto, location: { origin: 'https://claude.ai' },
 		addEventListener: (_type, fn) => { handler = fn; },
-		postMessage: (msg, target) => sent.push({ msg, target })
+		postMessage: (msg, target) => sent.push({ msg, target }),
+		...extra
 	});
 	runSource('src/content/bridge-client.js', context);
 	const win = vm.runInContext('window', context);
@@ -330,17 +331,18 @@ test('bridge client: unrequested responses and floods are dropped before the pay
 });
 
 test('bridge client: an event held back by the rate limit is validated before delivery', async () => {
-	const { bridge, fire } = loadClient();
+	const clock = makeClock(NOW);
+	const { bridge, fire } = loadClient({ Date: clock.FakeDate, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
 	const got = [];
 	bridge.on('cc:measured_usage', (usage) => got.push(usage.input_tokens));
 	const measured = (n) => ({ cc: 'ClaudeCounter', type: 'cc:measured_usage', payload: { input_tokens: n } });
 	for (const n of [1, 2, 3, 4, -5]) fire(measured(n));
-	const realNow = Date.now; const base = realNow(); Date.now = () => base + 1200; try {
-		await new Promise((r) => setTimeout(r, 1200));
-		assert.deepEqual(got, [1, 2, 3, 4]);
-		fire(measured(6));
-		assert.equal(got.at(-1), 6);
-	} finally { Date.now = realNow; }
+	await clock.advance(1200);
+	assert.deepEqual(got, [1, 2, 3, 4], 'the held event was invalid');
+	for (const n of [6, 7, 8, 9]) fire(measured(n));
+	assert.deepEqual(got.slice(4), [6], 'over the limit again: 7 to 9 wait');
+	await clock.advance(500);
+	assert.deepEqual(got.slice(4), [6, 9], 'the newest one is delivered');
 });
 
 test('early bridge: its script tag does not stay in the page', () => {
@@ -350,7 +352,7 @@ test('early bridge: its script tag does not stay in the page', () => {
 		chrome: { runtime: { getURL: (p) => `chrome-extension://self/${p}` } },
 		document: { createElement: () => script, head: { appendChild: (el) => elements.push(el) } }
 	});
-	vm.runInContext(read('src/content/early-bridge.js'), context);
+	runSource('src/content/early-bridge.js', context);
 	assert.equal(elements.length, 1);
 	script.onload();
 	assert.equal(elements.length, 0);
@@ -365,7 +367,7 @@ test('injected bridge: URLs on other hosts are not mistaken for claude.ai', asyn
 		postMessage: (m) => posted.push(m.type), addEventListener() {}
 	});
 	context.window = context;
-	vm.runInContext(read('src/injected/bridge.js'), context);
+	runSource('src/injected/bridge.js', context);
 	for (const url of ['//evil.test/completion', '/\\evil.test/completion', 'https://claude.ai.evil.test/completion', 'http://[/completion']) {
 		await context.fetch(url, { method: 'POST' });
 	}
@@ -410,7 +412,10 @@ test('injected bridge: a chat crosses postMessage without what is not counted or
 	const url = '/api/organizations/o/chat_conversations/c?tree=True';
 	const page = await context.fetch(url);
 	assert.equal((await page.json()).uuid, SECRET, 'the page gets its own copy whole');
-	while (!posted.length) await new Promise((r) => setTimeout(r, 5));
+	for (let i = 0; !posted.length; i++) {
+		assert.ok(i < 1000, 'the bridge never posted the conversation');
+		await new Promise((r) => { setTimeout(r, 5); });
+	}
 	await listeners.message({ source: vm.runInContext('window', context), origin: 'https://claude.ai',
 		data: { cc: 'ClaudeCounter', type: 'cc:request', requestId: 'r', kind: 'conversation', payload: { orgId: 'o', conversationId: 'c' } } });
 	assert.deepEqual(posted.map((m) => m.type), ['cc:conversation', 'cc:response']);

@@ -196,7 +196,7 @@
 				} catch (err) {
 					if (attempt >= 3 || !/Rate limited or replayed/.test(err?.message || '')) throw err;
 				}
-				await new Promise((resolve) => setTimeout(resolve, spacingMs));
+				await new Promise((resolve) => { setTimeout(resolve, spacingMs); });
 				if (!isCurrent()) throw new Error(`Bridge request superseded (${kind})`);
 			}
 		}

@@ -205,7 +205,7 @@ test('in-page UI: progressbars, tooltips and refresh are exposed to assistive te
 	assert.equal(ui.liveSpan.textContent, 'Refreshing…');
 	assert.equal(ui.refreshButton.getAttribute('aria-disabled'), 'true');
 	assert.ok(!ui.refreshButton.disabled); // disabling would drop focus
-	await new Promise((r) => setTimeout(r, 0));
+	await new Promise((r) => { setTimeout(r, 0); });
 	assert.equal(refreshed, 1);
 	assert.equal(ui.refreshButton.getAttribute('aria-disabled'), 'false');
 	assert.equal(ui.liveSpan.textContent, 'Session 27% left, Weekly 59% left');

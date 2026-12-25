@@ -230,7 +230,7 @@
 
 	function yieldToPage() {
 		return globalThis.scheduler?.yield ? globalThis.scheduler.yield()
-			: new Promise((resolve) => setTimeout(resolve, 0));
+			: new Promise((resolve) => { setTimeout(resolve, 0); });
 	}
 
 	/** End of the chunk starting at `at`. Cutting before a single space

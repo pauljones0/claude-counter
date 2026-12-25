@@ -80,7 +80,7 @@ const snapshot = {
 	state: 'ok', updatedAt: now, fetchedAt: now, source: 'usage', orgId: 'org-a'
 };
 const render = (settings = {}) => runPopup({ snapshot, settings, history: [] }).byId;
-const settle = () => new Promise((r) => setTimeout(r, 0));
+const settle = () => new Promise((r) => { setTimeout(r, 0); });
 const fire = async (doc, id, value) => {
 	const el = doc.byId.get(id);
 	if (value !== undefined) el.value = value;

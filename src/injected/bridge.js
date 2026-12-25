@@ -206,7 +206,7 @@
 	const PAGE_TREE_START_MS = 400; // a navigation is announced before its fetch
 	const PAGE_TREE_WAIT_MS = 10000;
 	let pageTree = null;
-	const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 	function trackPageTree(meta) {
 		const entry = { ...meta, tree: null, claimed: false };

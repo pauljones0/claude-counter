@@ -36,6 +36,17 @@ export default [
 			'no-self-compare': 'error',
 			'no-throw-literal': 'error',
 			'array-callback-return': 'error',
+			'no-constructor-return': 'error',
+			'no-promise-executor-return': 'error',
+			'no-template-curly-in-string': 'error',
+			'no-unmodified-loop-condition': 'error',
+			'no-unreachable-loop': 'error',
+			// require-atomic-updates is left out: it cannot see the sequence
+			// guards and serialized() queues that make those writes safe.
+			'no-restricted-syntax': ['error', {
+				selector: "CallExpression[callee.property.name='forEach'] > :function[async=true]",
+				message: 'forEach() does not wait for async callbacks and drops their errors; use for...of or Promise.all().'
+			}],
 			eqeqeq: ['error', 'smart']
 		}
 	},

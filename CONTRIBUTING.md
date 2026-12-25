@@ -23,12 +23,13 @@ npm run lint                    # ESLint flat config (if installed)
 bash build.sh                   # packages + content verification + SHA256SUMS
 npm run smoke                   # optional: use the built package in headless Chrome
 npm run smoke:firefox           # optional: the same in headless Firefox (needs openssl)
-npm run coverage                # optional, Node 22.8+: coverage with thresholds
+npm run coverage                # optional, Node 22.8+: coverage, total and per-file minimums
 ```
 
 CI runs the same checks plus syntax, shellcheck and manifest validation,
-Mozilla's addons-linter, and a build on a second Ubuntu/Python version
-whose checksums must match. The packages are then used in four pinned
+Mozilla's addons-linter, `npm test` on macOS, and a build on a second
+Ubuntu/Python version whose checksums must match. `build.sh` warns when the
+local zlib would give other checksums than the published ones. The packages are then used in four pinned
 browsers: current Chrome and Firefox, and the oldest version each manifest
 supports (`scripts/fetch-browser.sh`; update those pins by hand). Coverage
 counts all of `src/` except the vendored tokenizer, and `companion/`; load

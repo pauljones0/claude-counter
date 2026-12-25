@@ -124,7 +124,7 @@ function runBackground(stored) {
 	runSource('src/background.js', context);
 	return { created, tabsCreated, fireStorage: (c) => storageListener(c, 'local'), click: (id) => clickedListener(id) };
 }
-const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); };
+const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => { setTimeout(r, 0); }); };
 const snap = (session, weekly) => ({
 	usage: {
 		five_hour: { utilization: session, resets_at: new Date(now + 3600000).toISOString() },

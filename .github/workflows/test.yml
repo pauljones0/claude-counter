@@ -37,6 +37,22 @@ jobs:
           TZ: ${{ matrix.tz }}
         run: npm test
 
+  # The build script and tests on BSD tools and the old system bash.
+  test-macos:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.13.18"
+      - run: npm test
+
   static:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -55,14 +71,14 @@ jobs:
         run: git ls-files -z '*.js' '*.mjs' | xargs -0 -n 1 node --check
       - name: Shell scripts
         run: git ls-files -z '*.sh' | xargs -0 shellcheck
-      - name: Manifests valid, files exist, version consistent
+      - name: Versions agree
+        run: node scripts/check-versions.mjs
+      - name: Manifests valid, files exist
         run: |
           python3 - <<'PY'
           import json, os, sys
-          versions = set()
           for name in ["manifest.json", "manifest_firefox.json", "manifest_chrome.json"]:
               m = json.load(open(name))
-              versions.add(m["version"])
               paths = list(m.get("icons", {}).values())
               paths.append(m["action"]["default_popup"])
               bg = m.get("background", {})
@@ -75,12 +91,6 @@ jobs:
               if missing:
                   sys.exit(f"{name}: missing {missing}")
               print(name, "ok")
-          versions.add(json.load(open("package.json"))["version"])
-          lock = json.load(open("package-lock.json"))
-          versions |= {lock["version"], lock["packages"][""]["version"]}
-          if len(versions) != 1:
-              sys.exit(f"version disagreement: {versions}")
-          print("version consistent:", versions.pop())
           PY
       - name: Coverage thresholds
         run: npm run coverage

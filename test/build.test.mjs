@@ -214,6 +214,44 @@ test('bump-version --next: opens one section, which the next release then dates'
 	}
 });
 
+test('a release, then the next version, then its release: the documented cycle', (t) => {
+	const dir = sandbox(t);
+	const path = join(dir, 'CHANGELOG.md');
+	const bump = (args) => ok(sh(dir, `bash scripts/bump-version.sh ${args}`));
+	const notes = (v) => sh(dir, `node scripts/release-notes.mjs ${v}`);
+	writeFileSync(path, '# Changelog\n\n## [98.0.0] - Unreleased\n\n- First.\n');
+	assert.notEqual(notes('98.0.0').status, 0, 'not dated yet');
+	bump('98.0.0');
+	assert.match(ok(notes('98.0.0')).stdout, /^- First\./);
+	bump('--next 98.1.0');
+	ok(sh(dir, 'node scripts/check-versions.mjs 98.1.0'));
+	assert.notEqual(notes('98.1.0').status, 0, 'nothing in it yet');
+	writeFileSync(path, readFileSync(path, 'utf8').replace('- Unreleased\n', '- Unreleased\n\n- Second.\n'));
+	bump('98.1.0');
+	assert.match(ok(notes('98.1.0')).stdout, /^- Second\.\n\nPackages:/);
+	assert.match(readFileSync(path, 'utf8'),
+		/^# Changelog\n\n## \[Unreleased\]\n\n## \[98\.1\.0\] - \d{4}-\d\d-\d\d\n\n- Second\.\n\n## \[98\.0\.0\] - \d{4}-/);
+});
+
+test('check-versions: names every file that disagrees', (t) => {
+	const dir = sandbox(t);
+	const check = (v = '') => sh(dir, `node scripts/check-versions.mjs ${v}`);
+	ok(check());
+	ok(check(version));
+	assert.match(check('98.76.54').stderr, /expected 98\.76\.54 everywhere/);
+	assert.notEqual(check('v1').status, 0);
+	for (const name of ['manifest_chrome.json', 'manifest_firefox.json', 'package.json', 'package-lock.json', 'companion/lib.mjs']) {
+		const path = join(dir, name);
+		const text = readFileSync(path, 'utf8');
+		writeFileSync(path, text.replace(name.endsWith('.mjs') ? `version: '${version}'` : `"version": "${version}"`, (s) => s.replace(version, '0.0.1')));
+		const result = check();
+		assert.notEqual(result.status, 0, name);
+		assert.ok(result.stderr.includes(`${name} has 0.0.1`), result.stderr);
+		writeFileSync(path, text);
+	}
+	ok(check());
+});
+
 test('release notes: the version section plus how to verify, or a failure', (t) => {
 	const dir = sandbox(t);
 	const notes = (text, v = '1.2.3') => {
@@ -250,4 +288,16 @@ test('build: zlib-ng is refused unless asked for', (t) => {
 	assert.match(refused.stderr, /zlib-ng/);
 	assert.equal(existsSync(join(dir, 'dist', CHROME)), false);
 	assert.match(ok(sh(dir, 'bash build.sh chrome', { PYTHONPATH: site, ALLOW_ZLIB_NG: '1' })).stderr, /warning: zlib-ng/);
+});
+
+test('build: another zlib that compresses differently is reported', (t) => {
+	const dir = sandbox(t);
+	const site = join(dir, 'fake-python');
+	mkdirSync(site);
+	const warning = /this zlib compresses differently/;
+	// Other systems may really ship such a zlib.
+	if (process.platform === 'linux') assert.doesNotMatch(ok(sh(dir, 'bash build.sh chrome')).stderr, warning);
+	writeFileSync(join(site, 'sitecustomize.py'),
+		'import zlib\nreal = zlib.compressobj\nzlib.compressobj = lambda level=-1, *rest: real(1, *rest)\n');
+	assert.match(ok(sh(dir, 'bash build.sh chrome', { PYTHONPATH: site })).stderr, warning);
 });

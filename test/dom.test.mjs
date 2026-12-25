@@ -58,29 +58,52 @@ class El {
 	click() {}
 }
 
-function makeDocument() {
-	const byId = new Map();
-	for (const m of popupHtml.matchAll(/id="([^"]+)"/g)) {
-		if (!byId.has(m[1])) byId.set(m[1], new El());
+const VOID = new Set(['meta', 'link', 'input', 'br', 'hr', 'img', 'path']);
+/** The real popup.html as a tree of El: nesting, starting text and
+ * attributes included. Tags that are not properly nested fail here. */
+function parsePopup() {
+	const top = new El('#document');
+	const open = [top];
+	for (const [, close, tag, attrs, text] of popupHtml.matchAll(
+		/<!--[\s\S]*?-->|<!doctype[^>]*>|<(\/?)([a-z][\w-]*)((?:"[^"]*"|[^">])*)>|([^<]+)/gi)) {
+		const parent = open.at(-1);
+		if (text !== undefined) {
+			parent.appendChild(new El('#text')).textContent = text;
+		} else if (close) {
+			assert.equal(tag.toUpperCase(), open.pop().tagName, `popup.html: misplaced </${tag}>`);
+		} else if (tag) {
+			const el = parent.appendChild(new El(tag));
+			for (const [, name, value = ''] of attrs.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) {
+				el.setAttribute(name, value);
+				if (name === 'class') el.className = value;
+				else if (['hidden', 'checked', 'disabled'].includes(name)) el[name] = true;
+				else if (name === 'value' || name === 'title') el[name] = value;
+				else if (name.startsWith('data-')) el.dataset[name.slice(5).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = value;
+			}
+			if (!VOID.has(tag) && !attrs.endsWith('/')) open.push(el);
+		}
 	}
-	const i18n = [...popupHtml.matchAll(/data-i18n="([^"]+)"/g)].map((m) => {
-		const el = new El();
-		el.dataset.i18n = m[1];
-		return el;
-	});
-	const settingInputs = [...popupHtml.matchAll(/data-setting="([^"]+)"/g)].map((m) => {
-		const el = new El('input');
-		el.dataset.setting = m[1];
-		return el;
-	});
+	assert.deepEqual(open, [top], 'popup.html: unclosed tag');
+	return top;
+}
+const descendants = (el) => el.children.flatMap((child) => [child, ...descendants(child)]);
+
+function makeDocument() {
+	const top = parsePopup();
+	const all = descendants(top);
+	const withId = all.filter((el) => el.attributes.id);
+	const byId = new Map(withId.map((el) => [el.attributes.id, el]));
+	assert.equal(byId.size, withId.length, 'popup.html: duplicate id');
 	return {
-		byId,
-		settingInputs,
+		byId, top,
+		settingInputs: all.filter((el) => el.dataset.setting),
 		activeElement: null,
 		getElementById: (id) => byId.get(id) || null,
 		createElement: (tag) => new El(tag),
-		querySelectorAll: (sel) => (sel === '[data-i18n]' ? i18n
-			: sel === '[data-setting]' ? settingInputs : [])
+		querySelectorAll: (sel) => {
+			const [, attr, cls] = sel.match(/^(?:\[([\w-]+)\]|\.([\w-]+))$/) || assert.fail(`the DOM shim cannot match ${sel}`);
+			return all.filter((el) => (attr ? attr in el.attributes : el.classList.contains(cls)));
+		}
 	};
 }
 
@@ -172,8 +195,13 @@ test('popup renders limits-shape usage (both windows + buckets + peak/working ro
 	assert.equal(doc.byId.get('status'), undefined);
 	assert.equal(doc.byId.get('status-text'), undefined);
 	assert.ok(doc.byId.get('refresh')); // visible refresh affordance
-	// Peak row renders (or is hidden only if model says so); working pace renders.
-	assert.equal(typeof doc.byId.get('peak-info').hidden, 'boolean');
+	// 04:00 Pacific on a Thursday: one hour before the peak window.
+	assert.equal(doc.byId.get('peak-info').hidden, false);
+	assert.match(doc.byId.get('peak-info').textContent,
+		/^Peak starts at 5:00\sAM Pacific time \(heuristic\) · starts in ~1h: do heavy work first$/);
+	// Rendering fills the page in; it must not throw any of it away.
+	const attached = new Set(descendants(doc.top));
+	assert.deepEqual([...doc.byId].filter(([, el]) => !attached.has(el)).map(([id]) => id), [], 'elements lost in render');
 	assert.equal(doc.byId.get('working-pace').hidden, false);
 	// Bucket (55) does not bind before session (73): no binding bar,
 	// and the hero basis stays the quiet usual-length note.
@@ -184,6 +212,26 @@ test('popup renders limits-shape usage (both windows + buckets + peak/working ro
 	// Sparkline legend names both lines.
 	assert.equal(doc.byId.get('spark-legend').hidden, false);
 	assert.match(doc.byId.get('working-pace').textContent, /counting working hours only/);
+});
+
+test('popup peak row: during, outside and without peak hours', () => {
+	const row = (hour, settings = {}) => {
+		const at = Date.UTC(2026, 0, 15, hour);
+		const usage = { five_hour: { utilization: 20, resets_at: new Date(at + 3600000).toISOString(), window_hours: 5 }, seven_day: null };
+		return runPopup({
+			snapshot: { usage, state: 'ok', updatedAt: at, fetchedAt: at, source: 'usage', orgId: 'org-a' },
+			settings, history: [], context: null, profiles: null, draft: null, observations: []
+		}, makeClock(at)).byId.get('peak-info');
+	};
+	const during = row(14); // 06:00 Pacific
+	assert.equal(during.hidden, false);
+	assert.match(during.textContent, /^Peak hours 5:00\sAM–11:00\sAM Pacific time \(heuristic ×1\.25, not an official rule\) · ends in ~5h: /);
+	assert.match(row(20).textContent, /^Off-peak now \(heuristic: peak is weekdays 5:00\sAM–11:00\sAM Pacific time\)$/);
+	for (const settings of [{ showPeak: false }, { peakMode: 'off' }]) {
+		const off = row(14, settings);
+		assert.equal(off.hidden, true);
+		assert.equal(off.textContent, '');
+	}
 });
 
 test('popup renders free-plan / no-limits and null usage without zeros', () => {
