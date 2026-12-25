@@ -655,3 +655,18 @@ test('breakdown: by model, chat or project; chat rows open the chat', async () =
 	assert.ok(chats.some((t) => t.startsWith('Last open chat: ')) && chats.some((t) => t.startsWith('Chat aaaaaaaa: ')));
 	assert.ok($('attribution').children.some((row) => row.children[0].href === `https://claude.ai/chat/${id}`));
 });
+
+test('clear history is offered while anything it removes is stored', async () => {
+	const point = { t: now - 1000, session: 5, weekly: 5 };
+	for (const [stored, disabled] of [
+		[{}, true],
+		[{ ccProfiles: { b: { accountId: 'b', updatedAt: now, history: [] } } }, true],
+		[{ ccProfiles: { b: { accountId: 'b', updatedAt: now, history: [point] } } }, false],
+		[{ ccProfiles: { b: { accountId: 'b', updatedAt: now, history: [], context: { updatedAt: now, conversationId: 'c' } } } }, false],
+		[{ ccForecastLog: [{ t: now - 1000, window: 'session' }] }, false],
+		[{ ccContext: { updatedAt: now, conversationId: 'c' } }, false]
+	]) {
+		const { $ } = await openPopup({ stored });
+		assert.equal($('clear-history').disabled, disabled, JSON.stringify(stored));
+	}
+});

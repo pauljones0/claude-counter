@@ -53,15 +53,15 @@ function migrateStore() {
 }
 
 /** History is trimmed to its age limit as points are added. This
- * covers a store that gets no more points (recording off, or an
- * account no longer used). At most daily: it reads the bulk keys. */
+ * covers a store that gets no more points (recording off), and drops
+ * the record of an account not used for that long. At most daily: it reads the bulk keys. */
 function pruneStore() {
 	return onStoreChain(async () => {
 		const now = Date.now();
 		const { ccPrunedAt } = await ext.storage.local.get(['ccPrunedAt']);
 		if (ccPrunedAt <= now && now - ccPrunedAt < 86400000) return;
-		const stored = await ext.storage.local.get(['ccHistory', 'ccProfiles', 'ccForecastLog']);
-		if (!stored.ccHistory && !stored.ccProfiles && !stored.ccForecastLog) return;
+		const stored = await ext.storage.local.get(['ccHistory', 'ccProfiles', 'ccForecastLog', 'ccContext']);
+		if (!stored.ccHistory && !stored.ccProfiles && !stored.ccForecastLog && !stored.ccContext) return;
 		const cutoff = now - shared.HISTORY_MAX_AGE_MS;
 		await ext.storage.local.set({ ...shared.expiredHistoryPatch(stored, cutoff), ccPrunedAt: now });
 	});
@@ -261,7 +261,7 @@ const MESSAGE_HANDLERS = {
 		if (!request.ok) return request;
 		const opts = {
 			...request.opts,
-			allowSponsoredReset: message.allowSponsoredReset === true && isExtensionPage(sender),
+			fromPage: !isExtensionPage(sender),
 			userImport: message.userImport === true && isExtensionPage(sender)
 		};
 		return { ok: true, merged: await storeWrite(request.write, opts) };

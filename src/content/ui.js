@@ -685,7 +685,7 @@
 		}
 
 		_renderSponsored() {
-			if (!CC.shared?.SPONSORED?.enabled) return;
+			if (CC.shared?.SPONSORED?.enabled !== true) return;
 			const show = CC.shared.shouldShowSponsored(this.lastUsage, this.settings);
 			if (!this.sponsoredLine) {
 				if (!show || !this.usageLine) return;
