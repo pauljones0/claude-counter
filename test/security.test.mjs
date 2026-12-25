@@ -83,15 +83,63 @@ test('background: unknown keys and wrong-typed values are refused', async () => 
 	assert.deepEqual(Object.keys(stored).filter((k) => k !== 'ccSchemaVersion'), []);
 });
 
-test('background: only an extension page can undo a sponsored dismissal', async () => {
+test('background: nothing undoes a sponsored dismissal', async () => {
 	const { send, stored } = loadBackground({ ccSettings: { sponsoredDismissed: true } });
-	const write = { ccSettings: { sponsoredDismissed: false } };
-	await send(write, TAB, { allowSponsoredReset: true });
-	assert.equal(stored.ccSettings.sponsoredDismissed, true);
-	await send(write, TAB, { allowSponsoredReset: true, replace: true });
-	assert.equal(stored.ccSettings.sponsoredDismissed, true, 'replace is no way around it');
-	await send(write, POPUP, { allowSponsoredReset: true });
-	assert.equal(stored.ccSettings.sponsoredDismissed, false);
+	for (const sender of [TAB, POPUP]) {
+		for (const opts of [{}, { replace: true }, { allowSponsoredReset: true }]) {
+			await send({ ccSettings: { sponsoredDismissed: false } }, sender, opts);
+			assert.equal(stored.ccSettings.sponsoredDismissed, true);
+		}
+	}
+});
+
+test('background: a claude.ai tab changes only the settings it has a control for', async () => {
+	const { send, stored } = loadBackground({ ccSettings: { recordHistory: false, keepAccountProfiles: false, theme: 'dark' } });
+	const write = { ccSettings: { recordHistory: true, keepAccountProfiles: true, showSponsored: true, theme: 'light', compactRow: true } };
+	for (const opts of [{}, { replace: true }, { fromPage: false }]) {
+		assert.equal((await send(write, TAB, opts)).ok, true);
+		assert.deepEqual(plain(stored.ccSettings),
+			{ recordHistory: false, keepAccountProfiles: false, theme: 'dark', compactRow: true }, JSON.stringify(opts));
+	}
+	await send({ ccSettings: { recordHistory: true } }, TAB);
+	assert.equal(stored.ccSettings.recordHistory, false);
+	await send(write, POPUP);
+	assert.equal(stored.ccSettings.recordHistory, true);
+});
+
+test('clear history: no write brings back a chat ID from before it', async () => {
+	const clearedAt = Date.now() - 60000;
+	const context = (updatedAt) => ({ updatedAt, orgId: 'org-a', conversationId: 'chat-1' });
+	const write = (at) => ({
+		ccContext: context(at), ccForecastLog: [{ t: at, window: 'session', conversationId: 'chat-1' }],
+		ccProfiles: { 'org-a': { accountId: 'org-a', updatedAt: Date.now(), history: [], context: context(at) } }
+	});
+	for (const replace of [false, true]) {
+		const { send, stored } = loadBackground({ ccHistoryClearedAt: clearedAt, ccForecastLog: [] });
+		await send(write(clearedAt - 1), TAB, { replace });
+		assert.doesNotMatch(JSON.stringify(stored), /chat-1/);
+		await send(write(clearedAt + 1), TAB, { replace });
+		assert.equal(stored.ccContext.conversationId, 'chat-1');
+		assert.equal(stored.ccProfiles['org-a'].context.conversationId, 'chat-1');
+	}
+});
+
+test('expiry: records of accounts not used since the cutoff are deleted', () => {
+	const { shared: s } = makeContext({}).ClaudeCounter;
+	const old = { updatedAt: 10, conversationId: 'c' };
+	const patch = plain(s.expiredHistoryPatch({
+		ccContext: old,
+		ccProfiles: {
+			gone: { updatedAt: 10, usage: {}, history: [{ t: 10 }], context: old },
+			kept: { updatedAt: 10, history: [{ t: 10 }, { t: 200 }], context: old },
+			live: { updatedAt: 200, history: [] }
+		}
+	}, 100));
+	assert.deepEqual(patch, {
+		ccContext: null,
+		ccProfiles: { kept: { updatedAt: 10, history: [{ t: 200 }], context: null }, live: { updatedAt: 200, history: [] } }
+	});
+	assert.deepEqual(plain(s.expiredHistoryPatch({ ccProfiles: { live: { updatedAt: 200, history: [{ t: 150 }] } } }, 100)), {});
 });
 
 test('background: privacy settings hold against writes from a tab with older settings', async () => {
@@ -193,7 +241,7 @@ test('background: settings, reminder and fetch status keep known fields only', a
 		ccSettings: { ...settings, note: CHAT },
 		ccQueueReminder: { ...armed, draft: { text: CHAT } },
 		ccFetchStatus: { ...status, body: CHAT }
-	}, TAB)).ok, true);
+	}, POPUP)).ok, true);
 	assert.doesNotMatch(JSON.stringify(stored), /private chat/);
 	assert.deepEqual(plain(stored.ccSettings), settings);
 	assert.deepEqual(plain(stored.ccQueueReminder), armed);
@@ -327,6 +375,57 @@ test('injected bridge: URLs on other hosts are not mistaken for claude.ai', asyn
 	assert.deepEqual(posted, ['cc:generation_start', 'cc:generation_start']);
 });
 
+test('injected bridge: a chat crosses postMessage without what is not counted or exported', async () => {
+	const SECRET = 'must stay behind';
+	const usage = { input_tokens: 50, cache_read_input_tokens: 5, note: SECRET };
+	const png = { type: 'image', file_name: 'a.png', source: { media_type: 'image/png', width: 800, height: 600, data: SECRET } };
+	const tree = {
+		uuid: SECRET, name: 'My chat', model: 'claude-opus-5-6', current_leaf_message_uuid: 'm3', account: { email: SECRET },
+		settings: { model: 'claude-opus-5-6', paprika: SECRET }, project: { name: 'Plans', description: SECRET }, custom_instructions: 'be brief',
+		chat_messages: [
+			{ uuid: 'm1', sender: 'human', created_at: '2026-01-01T00:00:00Z', ip: SECRET,
+				content: [{ type: 'text', text: 'hello there', citations: [SECRET] }, png],
+				attachments: [{ id: SECRET, file_name: 'n.txt', file_type: 'txt', file_size: 9, extracted_content: 'attached words' }] },
+			{ uuid: 'other', parent_message_uuid: 'm1', sender: 'assistant', content: [{ type: 'text', text: SECRET }] },
+			{ content: [{ type: 'text', text: SECRET }] },
+			{ uuid: 'm2', parent_message_uuid: 'm1', sender: 'assistant', created_at: '2026-01-01T00:01:00Z', stop_reason: 'end_turn', usage, content: [
+				{ type: 'thinking', thinking: SECRET, signature: SECRET },
+				{ type: 'text', text: 'let me look' },
+				{ type: 'tool_use', id: 't', name: 'search', input: { q: 'x' }, integration: SECRET },
+				{ type: 'tool_result', tool_use_id: 't', is_error: false, meta: SECRET, content: [{ type: 'text', text: 'found it', uuid: SECRET }, png] },
+				{ type: 'web_page', title: 'A page', url: 'https://example.com', icon: SECRET }
+			] },
+			{ uuid: 'm3', parent_message_uuid: 'm2', sender: 'human', text: 'only the plain copy', content: [] }
+		]
+	};
+	const listeners = {};
+	const posted = [];
+	const context = makeContext({
+		Request, CustomEvent, AbortController, TextDecoder,
+		location: { origin: 'https://claude.ai' }, history: { pushState() {}, replaceState() {} },
+		fetch: async () => new globalThis.Response(JSON.stringify(tree)),
+		postMessage: (m) => posted.push(m), addEventListener: (type, fn) => { listeners[type] = fn; }
+	});
+	runSource('src/injected/bridge.js', context);
+	const url = '/api/organizations/o/chat_conversations/c?tree=True';
+	const page = await context.fetch(url);
+	assert.equal((await page.json()).uuid, SECRET, 'the page gets its own copy whole');
+	while (!posted.length) await new Promise((r) => setTimeout(r, 5));
+	await listeners.message({ source: vm.runInContext('window', context), origin: 'https://claude.ai',
+		data: { cc: 'ClaudeCounter', type: 'cc:request', requestId: 'r', kind: 'conversation', payload: { orgId: 'o', conversationId: 'c' } } });
+	assert.deepEqual(posted.map((m) => m.type), ['cc:conversation', 'cc:response']);
+	runSource('src/content/constants.js', context);
+	runSource('src/content/tokens.js', context);
+	const { tokens, shared } = context.ClaudeCounter;
+	const exportedAt = new Date(0);
+	for (const sent of [posted[0].payload.data, posted[1].payload]) {
+		assert.doesNotMatch(JSON.stringify(sent), new RegExp(SECRET));
+		assert.equal(sent.project.name, 'Plans');
+		assert.deepEqual(plain(await tokens.computeConversationMetrics(sent)), plain(await tokens.computeConversationMetrics(tree)));
+		assert.equal(shared.conversationToMarkdown(sent, { exportedAt }), shared.conversationToMarkdown(tree, { exportedAt }));
+	}
+});
+
 test('injected bridge: messages without an exact origin get no reply', async () => {
 	let handler;
 	const posted = [];
@@ -372,15 +471,20 @@ test('sponsored slot: disabled, plain text only, and strict about enabling', () 
 	assert.equal(shared.SPONSORED.enabled, false);
 	assert.deepEqual(Object.keys(shared.SPONSORED), ['enabled', 'text']);
 	assert.ok(Object.isFrozen(shared.SPONSORED));
-	const full = { five_hour: { utilization: 100 } };
-	assert.equal(shared.shouldShowSponsored(full, {}, { enabled: 'true', text: 'Ad' }), false);
-	assert.equal(shared.shouldShowSponsored(full, {}, { enabled: true, text: ' \n ' }), false);
+	assert.equal(shared.DEFAULT_SETTINGS.showSponsored, false);
+	const full = { five_hour: { utilization: 100, resets_at: new Date(Date.now() + 3600000).toISOString() } };
+	const on = { showSponsored: true };
+	assert.equal(shared.shouldShowSponsored(full, on, { enabled: true, text: 'Ad' }), true, 'the fixture would show');
+	assert.equal(shared.shouldShowSponsored(full, on, { enabled: 'true', text: 'Ad' }), false);
+	assert.equal(shared.shouldShowSponsored(full, on, { enabled: true, text: ' \n ' }), false);
+	assert.equal(shared.shouldShowSponsored(full, {}, { enabled: true, text: 'Ad' }), false, 'off unless turned on');
+	assert.equal(shared.t('sponsoredLabel', 'en'), 'Sponsored');
 	assert.equal(shared.sponsoredText({ text: 'One\nline\u202e only' }), 'One line only');
 	assert.equal(shared.sponsoredText({ text: 'x'.repeat(500) }).length, 140);
-	for (const f of ['src/content/ui.js', 'src/popup/popup.js']) {
-		assert.doesNotMatch(read(f), /SPONSORED\.(url|text)/, `${f}: must render via sponsoredText()`);
+	assert.doesNotMatch(read('src/content/ui.js'), /SPONSORED\.(url|text)/, 'must render via sponsoredText()');
+	for (const f of ['popup.html', 'popup.js', 'popup.css']) {
+		assert.doesNotMatch(read(`src/popup/${f}`), /sponsored/i, `${f}: one line at most, and not in the popup`);
 	}
-	assert.doesNotMatch(read('src/popup/popup.html'), /sponsored/i, 'popup markup must not expose sponsored UI');
 });
 
 test('privacy policy: both copies match and keep the core promises', () => {
@@ -389,6 +493,6 @@ test('privacy policy: both copies match and keep the core promises', () => {
 	const flat = policy.replace(/\s+/g, ' ');
 	for (const phrase of [
 		'claudecounter@pauljones0.uk', 'does not show ads or sponsored content',
-		'names of the API keys', 'labeled "Sponsored"', 'no user data would be shared with the sponsor'
+		'names of the API keys', 'Private windows', 'not been used for 90 days', 'labeled "Sponsored"', 'no user data would be shared with the sponsor'
 	]) assert.ok(flat.includes(phrase), phrase);
 });

@@ -138,7 +138,80 @@
 		return JSON.parse(text);
 	}
 
-	
+	/** Own properties of `o` named in `keys`. */
+	const pick = (o, keys) => Object.fromEntries(keys.filter((k) => Object.hasOwn(o, k)).map((k) => [k, o[k]]));
+	const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+	const isMedia = (item) => item?.type === 'image' || item?.type === 'document';
+	const USAGE_KEYS = ['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'];
+	const MEDIA_KEYS = ['width', 'height', 'pages', 'page_count', 'size', 'file_size', 'file_name', 'mime'];
+
+	/** A content block without what is neither counted nor exported:
+	 * thinking, image and document data, citations, signatures. */
+	function trimBlock(item) {
+		if (!isObject(item) || item.type === 'thinking' || item.type === 'redacted_thinking') return null;
+		if (isMedia(item)) {
+			return {
+				...pick(item, ['type', 'name', 'media_type', ...MEDIA_KEYS]),
+				...(isObject(item.source) && { source: pick(item.source, ['media_type', 'width', 'height']) })
+			};
+		}
+		if (item.type === 'text') return pick(item, ['type', 'text']);
+		if (item.type === 'tool_use') return pick(item, ['type', 'id', 'name', 'input']);
+		if (item.type === 'tool_result') {
+			return {
+				...pick(item, ['type', 'tool_use_id', 'is_error', 'content']),
+				...(Array.isArray(item.content) && {
+					content: item.content.filter((c) => !isMedia(c)).map((c) => (isObject(c) ? pick(c, ['type', 'text']) : c))
+				})
+			};
+		}
+		return pick(item, ['type', 'text', 'title', 'url', 'content']);
+	}
+
+	function trimMessage(msg) {
+		const usage = (o) => ({
+			...pick(o, ['stop_reason', ...USAGE_KEYS]),
+			...(isObject(o.usage) && { usage: pick(o.usage, USAGE_KEYS) }),
+			...(isObject(o.token_usage) && { token_usage: pick(o.token_usage, USAGE_KEYS) })
+		});
+		const content = (Array.isArray(msg.content) ? msg.content : []).map(trimBlock).filter(Boolean);
+		return {
+			...pick(msg, ['uuid', 'parent_message_uuid', 'sender', 'created_at', 'model', 'type', 'is_compaction_summary']),
+			...usage(msg),
+			...(isObject(msg.message) && { message: usage(msg.message) }),
+			// The plain copy matters only when no text block has it.
+			...(content.some((c) => c.type === 'text' && c.text) ? {} : pick(msg, ['text'])),
+			content,
+			attachments: (Array.isArray(msg.attachments) ? msg.attachments : []).filter(isObject)
+				.map((a) => pick(a, ['file_type', 'extracted_content', ...MEDIA_KEYS]))
+		};
+	}
+
+	/** Messages from the open leaf to the root; all if there is no leaf. */
+	function openBranch(messages, leaf) {
+		const byId = new Map(messages.filter((m) => m.uuid).map((m) => [m.uuid, m]));
+		if (!leaf || !byId.has(leaf)) return messages;
+		const branch = new Set();
+		for (let m = byId.get(leaf); m && !branch.has(m); m = byId.get(m.parent_message_uuid)) branch.add(m);
+		return [...branch].reverse();
+	}
+
+	/** What the counter and the Markdown export read of a chat, and no
+	 * more: replies cross window.postMessage, which any script on the
+	 * page can listen to. Other branches and account data stay behind. */
+	function trimTree(data) {
+		if (!isObject(data)) return null;
+		const messages = (Array.isArray(data.chat_messages) ? data.chat_messages : []).filter(isObject);
+		return {
+			...pick(data, ['name', 'model', 'current_leaf_message_uuid', 'project_name',
+				'project_context', 'custom_instructions', 'preferences', 'system_prompt']),
+			...(data.error && { error: true }),
+			...(isObject(data.settings) && { settings: pick(data.settings, ['model']) }),
+			...(isObject(data.project) && { project: pick(data.project, ['name']) }),
+			chat_messages: openBranch(messages, data.current_leaf_message_uuid).map(trimMessage)
+		};
+	}
+
 	const PAGE_TREE_KEEP_MS = 5000;
 	const PAGE_TREE_START_MS = 400; // a navigation is announced before its fetch
 	const PAGE_TREE_WAIT_MS = 10000;
@@ -174,7 +247,7 @@
 	async function handleConversationResponse({ orgId, conversationId }, response, shareTree) {
 		let data = null;
 		try {
-			if (response.ok) data = await readJsonCapped(response.clone(), MAX_CONVERSATION_BYTES);
+			if (response.ok) data = trimTree(await readJsonCapped(response.clone(), MAX_CONVERSATION_BYTES));
 		} catch { /* ignore */ }
 		if (!shareTree(data) && data) post('cc:conversation', { orgId, conversationId, data });
 	}
@@ -349,7 +422,7 @@
 						res.ok ? 'Conversation fetch: bad or oversized JSON' : `Conversation fetch ${res.status}`);
 					return;
 				}
-				postResponse(requestId, true, json, null);
+				postResponse(requestId, true, trimTree(json), null);
 				return;
 			}
 

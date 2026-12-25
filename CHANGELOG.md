@@ -148,7 +148,12 @@ earlier milestones listed below.
   existing data.
 - Turning off "Keep each account separate" deletes the saved account
   records. With history off, chat IDs are no longer saved.
-- History older than 90 days is removed even when nothing new is recorded.
+- History older than 90 days is removed even when nothing new is recorded,
+  and so is the saved record of an account not used for that long.
+- "Clear" can be used whenever any account has something to clear, and an
+  open tab no longer saves an old chat ID again afterwards.
+- A claude.ai tab can no longer change privacy settings, and the page
+  bridge passes on only the parts of a chat that are counted or exported.
 - Stricter checks on page messages and storage writes, and a strict content
   security policy on extension pages.
 - Plain-English privacy policy and a threat model in SECURITY.md.

@@ -23,6 +23,9 @@ Ordinary bugs belong in
 - The injected page bridge (`src/injected/bridge.js`) only reads
   claude.ai's own responses and answers `postMessage` RPC with two fixed
   claude.ai GET endpoints; it sends conversation content to no server.
+  Of a chat it passes on only the open branch and the fields that are
+  counted or exported, without thinking text, image data, or account
+  details.
 - Permissions are minimal: `storage`, content-script access to
   `https://claude.ai/*` only, and `notifications` as an *optional*
   permission requested only if you turn on an alert or import a backup
@@ -43,7 +46,16 @@ Ordinary bugs belong in
 - Your privacy settings are applied to every write in one place
   (`enforcePrivacy` in `src/shared/storage.js`), so a tab with older
   settings cannot undo them. With history off, no new history points are
-  saved, except from a file you import in the popup.
+  saved, except from a file you import in the popup. A claude.ai tab can
+  change only the two settings that have a control on the page
+  (`compactRow` and `sponsoredDismissed`), so it cannot turn history or
+  account records back on.
+- After "Clear", writes that carry history, cost estimates, or a chat's ID
+  from before it are filtered, so a tab left open cannot bring them back.
+- Private windows: the browser keeps the extension out unless you allow it
+  there. If you do, it uses the same persistent storage as in normal
+  windows. We leave that choice to you instead of blocking it in the
+  manifest.
 - Page-world usage events cannot be fully authenticated. They are
   rate-limited, schema-checked, and size-capped, and a sudden all-zero
   reading does not replace a good one before the reset time.
@@ -56,8 +68,9 @@ Ordinary bugs belong in
 - No ads or sponsored content are shown. The source has an unused module
   for one, switched off by a constant in the code (`SPONSORED.enabled` in
   `src/shared/usage.js`), with no setting or visible UI. Saved settings can
-  include its two unused keys, `showSponsored` (default `true`) and
-  `sponsoredDismissed`; neither can switch it on.
+  include its two unused keys, `showSponsored` (default `false`) and
+  `sponsoredDismissed`; neither can switch it on. The popup has no code
+  for it at all.
 
 ## Threat model
 
@@ -65,8 +78,10 @@ Ordinary bugs belong in
 | --- | --- | --- |
 | A page script forges or floods bridge messages | Same-window and exact-origin checks, schema and size limits, random request IDs, rate limits | Scripts on claude.ai can observe requests and forge plausible replies, so the counter could show wrong numbers. |
 | A page script uses the bridge to fetch data | Two fixed claude.ai GET endpoints, validated IDs, rate limits | None beyond what a claude.ai script can already fetch itself. |
-| Chat data is exposed by the bridge | Messages target claude.ai's own origin only | Anything already running in the claude.ai page, including other extensions there, can see them. It can also read the page directly. |
+| Chat data is exposed by the bridge | Messages target claude.ai's own origin only, and carry only the open branch and the fields that are counted or exported | Anything already running in the claude.ai page, including other extensions there, can see them. It can also read the page directly. |
+| A page script blocks the counter | The counter retries a few times, then shows its last reading as old | Request limits are shared by everything on the page, so a script that keeps sending requests can use them up and hold off the extension's own. It can also stop the bridge from starting. The numbers go stale; no data is exposed. |
 | Another site or extension writes to our storage | Sender ID and URL checks, key allowlist, shape and size checks | Code running as this extension on claude.ai is trusted. Shape checks do not prove the numbers are true. |
 | HTML injected through a chat, model, or project name | Text-only rendering, extension-page policy | None known. |
-| A page script identifies your install | The bridge script tag is removed once it has run | In Firefox the bridge address contains an ID unique to your install. A script that is already watching the page while it loads could still see it. |
+| A page script detects the extension | None: the bridge has to run in the page | Any claude.ai script can tell that Claude Counter is installed, from the `__claudeCounterBridgeV1` global, the wrapped `fetch`, the elements it adds, or its two web-accessible files. Other sites cannot load those files. |
+| A page script identifies your install | The bridge script tag is removed once it has run | In Firefox the bridge address contains an ID unique to your install, and claude.ai scripts should be assumed able to read it at any time. They can watch the page load, or have the bridge call their code (for example a getter in `fetch` options) and read the address from an error's stack trace. We found this by reading the code and have not reproduced it. In Chrome the ID is the same for everyone. |
 | Someone with access to your browser profile | Chat text is never stored | Usage history, IDs, project names, spending, and API key names are not encrypted by the extension. |

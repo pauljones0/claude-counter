@@ -112,7 +112,7 @@ test('bridge: SSE message_limit extracted, oversized event dropped, double-injec
 });
 
 test('bridge RPC: conversation payload delivered exactly once (response only)', async () => {
-	const conversation = { uuid: 'c1', chat_messages: [] };
+	const conversation = { name: 'c1', chat_messages: [] };
 	const { context, posted, listeners } = makeBridgeContext(async () => ({
 		ok: true, status: 200,
 		headers: { get: () => null },
@@ -133,7 +133,7 @@ test('bridge RPC: conversation payload delivered exactly once (response only)', 
 	});
 	const responses = posted.filter((m) => m.type === 'cc:response' && m.requestId === 'rc1');
 	assert.equal(responses.length, 1);
-	assert.equal(responses[0].payload.uuid, 'c1');
+	assert.equal(responses[0].payload.name, 'c1');
 	assert.equal(posted.filter((m) => m.type === 'cc:conversation').length, 0);
 });
 
@@ -158,11 +158,10 @@ test('bridge RPC validation: forged kinds and traversal ids get no fetch', async
 	assert.equal(replay.ok, false);
 });
 
-test('storage merge: sponsored reset opt-in, future tombstone clamped, junk forecast tolerated', () => {
+test('storage merge: sponsored dismissal sticks, future tombstone clamped, junk forecast tolerated', () => {
 	const stored = { ccSettings: { sponsoredDismissed: true }, ccForecastLog: 'junk' };
 	const write = { ccSettings: { sponsoredDismissed: false }, ccForecastLog: [{ t: Date.now(), window: 'session' }] };
 	assert.equal(s.mergeStorageWrite(stored, write).ccSettings.sponsoredDismissed, true);
-	assert.equal(s.mergeStorageWrite(stored, write, { allowSponsoredReset: true }).ccSettings.sponsoredDismissed, false);
 	const future = s.mergeStorageWrite({}, { ccHistoryClearedAt: Date.now() + 10 * 365 * 86400000 });
 	assert.ok(future.ccHistoryClearedAt <= Date.now() + 300000);
 	assert.equal(s.migrateStored({ ccSchemaVersion: 99 }).ccSchemaVersion, undefined);

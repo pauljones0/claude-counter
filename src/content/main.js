@@ -251,7 +251,8 @@
 			if (typeof changes.ccHistoryClearedAt?.newValue === 'number') {
 				// Clear-history tombstone from popup/another tab: drop
 				// everything at/before it so our next union-merge write
-				// cannot resurrect cleared points.
+				// cannot resurrect cleared points or the chat's ID.
+				if (!(org.context?.updatedAt >= changes.ccHistoryClearedAt.newValue)) org.context = null;
 				org.history = shared.applyClearTombstone(org.history, changes.ccHistoryClearedAt.newValue);
 				observationsState = observationsState.filter((o) => o.t > changes.ccHistoryClearedAt.newValue);
 				profilesState = shared.clearProfiles(profilesState, changes.ccHistoryClearedAt.newValue);
@@ -286,12 +287,12 @@
 		});
 		ui.onCompactChange = (compactRow) => {
 			currentSettings = { ...currentSettings, compactRow };
-			persistWrite({ ccSettings: currentSettings });
+			persistWrite({ ccSettings: { compactRow } });
 		};
 		ui.onSponsoredDismiss = () => {
 			currentSettings = { ...currentSettings, sponsoredDismissed: true };
 			ui.applySettings(currentSettings);
-			persistWrite({ ccSettings: currentSettings });
+			persistWrite({ ccSettings: { sponsoredDismissed: true } });
 		};
 	}
 
@@ -347,7 +348,7 @@
 		if (checkOrphaned() || !ext?.storage?.local) return;
 		let merged;
 		try {
-			merged = await shared.sendStorageWrite(ext, write, { replace, orgId });
+			merged = await shared.sendStorageWrite(ext, write, { replace, orgId, fromPage: true });
 		} catch (err) {
 			// Refused or unwritable: never force it past the writer.
 			// The next reading carries history and profiles again; a
