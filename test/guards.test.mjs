@@ -183,7 +183,7 @@ test('guard: shared load order identical in every inventory', () => {
 		.map((n) => `src/shared/${n}.js`);
 	// Extension pages also need the popup/notification strings; claude.ai
 	// pages must not carry them.
-	const extensionOrder = [...order.toSpliced(3, 0, 'src/shared/i18n-extension.js'), 'src/shared/events.js'];
+	const extensionOrder = [...order.toSpliced(3, 0, 'src/shared/i18n-extension.js'), 'src/shared/transfer.js', 'src/shared/events.js'];
 	for (const name of ['manifest.json', 'manifest_chrome.json', 'manifest_firefox.json']) {
 		const m = JSON.parse(read(name));
 		const main = m.content_scripts.flatMap((cs) => cs.js || [])

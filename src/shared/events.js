@@ -1,13 +1,15 @@
 /**
- * @file events.js — Event detection, attribution polish, locale helpers.
- * Pure, no DOM/network. Original code.
+ * @file events.js — What extension pages and the background derive from
+ * readings and history: events, badge, digest, forecasts, cost, advice.
+ * Pure, no DOM/network. Original code. claude.ai pages do not load it;
+ * files in and out are transfer.js, storage rules are storage.js.
  */
 (() => {
 	'use strict';
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 	const base = CC.shared || {};
 	if (!base.core) throw new Error('ClaudeCounter events.js loaded before core.js');
-	const { num } = base.core;
+	const { num, cleanText } = base.core;
 	const win = (u, k) => u?.[k] && typeof u[k] === 'object' ? u[k] : null;
 	const pct = (u, k) => num(win(u, k)?.utilization);
 	const resetMs = (u, k) => {
@@ -123,16 +125,6 @@
 			limits, text: `Page payload ${(pageBytes / 1024).toFixed(1)} KiB (budget ${(limits.pageBytes / 1024).toFixed(1)} KiB); slowest helper ${slowest ? `${slowest.name} ${slowest.ms.toFixed(2)}ms` : 'n/a'} (budget ${limits.helperMs}ms).` };
 	}
 
-	// Popup, welcome and background only; moved out of usage.js
-	// so claude.ai pages do not download them.
-	/** Quote per RFC 4180; defuse text a spreadsheet would run as a formula. */
-	function csvCell(value) {
-		if (value === null || value === undefined) return '';
-		if (typeof value !== 'string') return String(value);
-		const text = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-		return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-	}
-
 	/**
 	 * Short verdict for the popup reset line, integrated there rather
 	 * than as its own row: "On pace · Resets …" / "Burning too fast ·
@@ -203,40 +195,6 @@
 		return crossed;
 	}
 
-	// Exports carry the model/context fields but never account id,
-	// conversation id, or project name: these files get shared.
-	function historyToCsv(rawHistory) {
-		const rows = ['timestamp_iso,session_pct,weekly_pct,model,context_tokens,cache_warm,effort'];
-		for (const pt of base.normalizeHistory(rawHistory)) {
-			rows.push([
-				new Date(pt.t).toISOString(),
-				pt.session === null ? '' : pt.session.toFixed(2),
-				pt.weekly === null ? '' : pt.weekly.toFixed(2),
-				csvCell(pt.model), csvCell(pt.contextTokens), csvCell(pt.cacheWarm), csvCell(pt.effort)
-			].join(','));
-		}
-		return rows.join('\n') + '\n';
-	}
-
-	function historyToJson(rawHistory) {
-		return JSON.stringify({
-			exported_by: 'Claude Counter',
-			points: base.normalizeHistory(rawHistory).map((pt) => ({
-				timestamp: new Date(pt.t).toISOString(),
-				session_pct: pt.session,
-				weekly_pct: pt.weekly,
-				// undefined fields are dropped by JSON.stringify
-				model: pt.model,
-				context_tokens: pt.contextTokens,
-				weighted_tokens: pt.weightedTokens,
-				cache_warm: pt.cacheWarm,
-				effort: pt.effort,
-				credits_balance: pt.creditsBalance,
-				credits_spent: pt.creditsSpent
-			}))
-		}, null, 2) + '\n';
-	}
-
 	/** Sparkline-ready summary: normalized 0-100 series + 24h delta. */
 	function trendSummary(rawHistory, nowMs = Date.now()) {
 		const history = base.normalizeHistory(rawHistory, nowMs);
@@ -255,124 +213,6 @@
 			sessionDelta24h: delta('session'),
 			weeklyDelta24h: delta('weekly'),
 			latest: history[history.length - 1] || null
-		};
-	}
-
-	/** Stored history, profile histories, and forecasts without points
-	 * older than cutoffMs. Only the keys that change are returned. */
-	function expiredHistoryPatch({ ccHistory, ccProfiles, ccForecastLog } = {}, cutoffMs = 0) {
-		const old = (pt) => !(pt?.t >= cutoffMs);
-		const expired = (list) => Array.isArray(list) && list.some(old);
-		const keep = (list) => list.filter((pt) => !old(pt));
-		const patch = {};
-		if (expired(ccHistory)) patch.ccHistory = keep(ccHistory);
-		if (expired(ccForecastLog)) patch.ccForecastLog = keep(ccForecastLog);
-		const profiles = Object.entries(ccProfiles || {});
-		if (profiles.some(([, p]) => expired(p?.history))) {
-			patch.ccProfiles = Object.fromEntries(profiles.map(([id, p]) =>
-				[id, expired(p?.history) ? { ...p, history: keep(p.history) } : p]));
-		}
-		return patch;
-	}
-
-	// ---------- One-file backup (settings + history + profiles) ----------
-	// Continuity without sync: the user carries one JSON file between
-	// browsers/devices. Import is validated and size-capped, then the
-	// caller merges through mergeStorageWrite like every other write,
-	// so the clear-history tombstone and sticky dismissal still hold.
-	const BACKUP_KIND = 'claude-counter-backup';
-	const BACKUP_MAX_BYTES = 2 * 1024 * 1024; // matches the background write cap
-
-	const cleanText = (v, max) => (typeof v === 'string'
-		? v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max) || null : null);
-	const cleanWindow = (w) => {
-		if (!w || typeof w !== 'object' || typeof w.utilization !== 'number'
-			|| !Number.isFinite(w.utilization)) return null;
-		return {
-			utilization: Math.max(0, Math.min(100, w.utilization)),
-			resets_at: cleanText(w.resets_at, 40),
-			...(typeof w.window_hours === 'number' && w.window_hours > 0
-				? { window_hours: Math.min(w.window_hours, 24 * 31) } : {})
-		};
-	};
-	/** Shallow-allowlist a usage object from an untrusted backup file:
-	 * windows, buckets, plan only. Org names/context never ride along. */
-	function cleanUsage(usage) {
-		if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return null;
-		const out = {
-			five_hour: cleanWindow(usage.five_hour),
-			seven_day: cleanWindow(usage.seven_day)
-		};
-		const buckets = (Array.isArray(usage.buckets) ? usage.buckets : []).slice(0, 32)
-			.filter((b) => b && typeof b === 'object' && typeof b.pct === 'number' && Number.isFinite(b.pct))
-			.map((b) => ({
-				key: cleanText(b.key, 80) || 'limit',
-				label: cleanText(b.label, 60) || 'Limit',
-				pct: Math.max(0, Math.min(100, b.pct)),
-				resets_at: cleanText(b.resets_at, 40),
-				...(typeof b.window_hours === 'number' && b.window_hours > 0
-					? { window_hours: Math.min(b.window_hours, 24 * 31) } : {})
-			}));
-		if (buckets.length) out.buckets = buckets;
-		const plan = cleanText(usage.plan, 60);
-		if (plan) out.plan = plan;
-		return out.five_hour || out.seven_day || buckets.length ? out : null;
-	}
-	/** Profiles reduced to what continuity needs: identity key, last
-	 * usage, history. Context (chat-derived) is dropped. */
-	function cleanProfiles(raw) {
-		if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-		const out = {};
-		for (const [id, p] of Object.entries(raw).slice(0, 50)) {
-			if (id === '__proto__' || id === 'constructor' || id === 'prototype') continue;
-			if (!p || typeof p !== 'object' || Array.isArray(p)) continue;
-			out[id.slice(0, 128)] = {
-				accountId: id.slice(0, 128),
-				usage: cleanUsage(p.usage),
-				history: base.normalizeHistory
-					? base.normalizeHistory(Array.isArray(p.history) ? p.history.slice(-2000) : [])
-					: [],
-				updatedAt: typeof p.updatedAt === 'number' && Number.isFinite(p.updatedAt)
-					? Math.min(p.updatedAt, Date.now() + 300000) : 0
-			};
-		}
-		return base.mergeProfiles ? base.mergeProfiles({}, out) : out;
-	}
-
-	function buildBackup({ settings = null, history = [], profiles = null } = {}, nowMs = Date.now()) {
-		return {
-			kind: BACKUP_KIND,
-			version: 1,
-			exported_at: new Date(nowMs).toISOString(),
-			settings: base.normalizeSettings ? base.normalizeSettings(settings) : {},
-			history: base.normalizeHistory ? base.normalizeHistory(history) : [],
-			profiles: cleanProfiles(profiles)
-		};
-	}
-
-	/** Parse + validate a backup file's text. Null on anything off:
-	 * wrong kind/version, oversize, wrong shapes. Absent sections
-	 * stay absent (null) so import only touches what the file has. */
-	function parseBackup(text) {
-		if (typeof text !== 'string' || !text || text.length > BACKUP_MAX_BYTES) return null;
-		let data;
-		try { data = JSON.parse(text); } catch { return null; }
-		if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
-		if (data.kind !== BACKUP_KIND || data.version !== 1) return null;
-		const has = (k) => Object.prototype.hasOwnProperty.call(data, k);
-		if (!has('settings') && !has('history') && !has('profiles')) return null;
-		if (has('settings') && (!data.settings || typeof data.settings !== 'object' || Array.isArray(data.settings))) return null;
-		if (has('history') && !Array.isArray(data.history)) return null;
-		if (has('profiles') && (!data.profiles || typeof data.profiles !== 'object' || Array.isArray(data.profiles))) return null;
-		if (Array.isArray(data.history) && data.history.length > 5000) return null;
-		const exportedAt = typeof data.exported_at === 'string' ? Date.parse(data.exported_at) : NaN;
-		return {
-			exportedAtMs: Number.isFinite(exportedAt) ? exportedAt : null,
-			settings: has('settings') && base.normalizeSettings ? base.normalizeSettings(data.settings) : null,
-			history: has('history')
-				? (base.compactHistory ? base.compactHistory(data.history) : base.normalizeHistory(data.history))
-				: null,
-			profiles: has('profiles') ? cleanProfiles(data.profiles) : null
 		};
 	}
 
@@ -980,28 +820,6 @@
 		}
 		return resets;
 	}
-	/** Parse exported history JSON (our format or raw points) for import. */
-	function parseHistoryImport(text) {
-		let data;
-		try { data = JSON.parse(text); } catch { return null; }
-		const rawPoints = Array.isArray(data) ? data : Array.isArray(data?.points) ? data.points : null;
-		if (!rawPoints) return null;
-		const points = rawPoints.filter((p) => p && typeof p === 'object').map((p) => ({
-			t: num(p.t) ?? (p.timestamp ? Date.parse(p.timestamp) : null),
-			session: num(p.session) ?? num(p.session_pct),
-			weekly: num(p.weekly) ?? num(p.weekly_pct),
-			// normalizeHistory below type-checks and drops absent fields.
-			model: p.model,
-			effort: p.effort,
-			cacheWarm: p.cacheWarm ?? p.cache_warm,
-			contextTokens: p.contextTokens ?? p.context_tokens,
-			weightedTokens: p.weightedTokens ?? p.weighted_tokens,
-			creditsBalance: p.creditsBalance ?? p.credits_balance,
-			creditsSpent: p.creditsSpent ?? p.credits_spent
-		})).filter((p) => num(p.t) > 0 && (p.session !== null || p.weekly !== null));
-		return base.normalizeHistory ? base.normalizeHistory(points) : points;
-	}
-
 	// Popup/background-only helpers moved from advanced.js for page payload.
 	/** Rows describing where each headline number comes from. */
 	function provenanceRows(usage, context = null) {
@@ -1168,7 +986,7 @@
 		};
 	}
 
-	const api = { sessionForecast, activityWeights, weeklyForecast, creditsBurn, drainAnomaly, detectResets, parseHistoryImport, provenanceRows, pdfPageCountFromText, dailyBudget, profileLabel, listProfiles, attributionBreakdown, periodComparison, workingPace, burnRateSplit, usageHeatmap, advisorTips, replyCostStats, apiEquivalentCost, wasteMath, planFit, expiredHistoryPatch, weekKey, shouldSendWeeklyDigest, weeklyDigest, snapshotExport, BACKUP_KIND, BACKUP_MAX_BYTES, buildBackup, parseBackup, summaryText, diagnosticsText, csvCell, paceVerdictShort, badgeText, badgeColor, crossedThresholds, historyToCsv, historyToJson, trendSummary, detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
+	const api = { sessionForecast, activityWeights, weeklyForecast, creditsBurn, drainAnomaly, detectResets, provenanceRows, pdfPageCountFromText, dailyBudget, profileLabel, listProfiles, attributionBreakdown, periodComparison, workingPace, burnRateSplit, usageHeatmap, advisorTips, replyCostStats, apiEquivalentCost, wasteMath, planFit, weekKey, shouldSendWeeklyDigest, weeklyDigest, snapshotExport, summaryText, diagnosticsText, paceVerdictShort, badgeText, badgeColor, crossedThresholds, trendSummary, detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
 	CC.events = api;
 	// Merge into shared so popup/content can use one namespace.
 	Object.assign(base, api);

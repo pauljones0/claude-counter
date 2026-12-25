@@ -11,7 +11,7 @@
 'use strict';
 
 if (typeof importScripts === 'function' && !globalThis.ClaudeCounter?.shared) {
-	importScripts('shared/core.js', 'shared/usage.js', 'shared/i18n.js', 'shared/i18n-extension.js', 'shared/analytics.js', 'shared/advanced.js', 'shared/reliability.js', 'shared/storage.js', 'shared/events.js');
+	importScripts('shared/core.js', 'shared/usage.js', 'shared/i18n.js', 'shared/i18n-extension.js', 'shared/analytics.js', 'shared/advanced.js', 'shared/reliability.js', 'shared/storage.js', 'shared/transfer.js', 'shared/events.js');
 }
 
 const shared = globalThis.ClaudeCounter.shared;

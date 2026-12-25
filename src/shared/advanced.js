@@ -19,7 +19,7 @@
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 	const base = CC.shared || {};
 	base.core.assertDeps('advanced.js', ['normalizeSettings', 'medianOf', 'pastTime', 'parseUsageBuckets']);
-	const { num, clamp100, quantile } = base.core;
+	const { num, clamp100, quantile, ID_MAX_CHARS } = base.core;
 	const median = base.medianOf;
 
 	// ---------- 1. Modern limits[] array + no-5h plans ----------
@@ -228,7 +228,7 @@
 				weightedTokens: o.weightedTokens,
 				predictedPct: num(o.predictedPct), actualPct: o.actualPct,
 				model: typeof o.model === 'string' ? o.model.slice(0, 80) : null,
-				conversationId: typeof o.conversationId === 'string' ? o.conversationId.slice(0, 80) : null,
+				conversationId: typeof o.conversationId === 'string' ? o.conversationId.slice(0, ID_MAX_CHARS) : null,
 				...(typeof o.accountId === 'string' ? { accountId: o.accountId.slice(0, 128) } : {})
 			})).slice(-200);
 	}
@@ -345,7 +345,7 @@
 			predictedPct: num(observation.predictedPct),
 			actualPct: observation.actualPct,
 			model: typeof observation.model === 'string' ? observation.model.slice(0, 80) : null,
-			conversationId: typeof observation.conversationId === 'string' ? observation.conversationId.slice(0, 80) : null,
+			conversationId: typeof observation.conversationId === 'string' ? observation.conversationId.slice(0, ID_MAX_CHARS) : null,
 			...(typeof observation.accountId === 'string' ? { accountId: observation.accountId.slice(0, 128) } : {})
 		}].slice(-200);
 	}
@@ -461,19 +461,27 @@
 	}
 
 	// ---------- 8. Multi-account profiles + Enterprise/API defensive ----------
+	/** Every profile write carries all accounts in one message (2 MB cap),
+	 * so only the latest two keep the whole live history (200 KB at most).
+	 * Switching to another account and back loses no points. */
+	const MAX_PROFILES = 10, FULL_HISTORY_PROFILES = 2, OLDER_PROFILE_POINTS = 600;
+	function capProfiles(profiles) {
+		return Object.fromEntries(Object.entries(profiles)
+			.filter(([, p]) => p && typeof p === 'object')
+			.sort((a, b) => rankTime(b[1]) - rankTime(a[1]))
+			.slice(0, MAX_PROFILES)
+			.map(([id, p], i) => [id, i >= FULL_HISTORY_PROFILES && p.history?.length > OLDER_PROFILE_POINTS
+				? { ...p, history: p.history.slice(-OLDER_PROFILE_POINTS) } : p]));
+	}
 	function upsertProfile(rawProfiles, accountId, patch = {}, nowMs = Date.now()) {
 		const profiles = (rawProfiles && typeof rawProfiles === 'object' && !Array.isArray(rawProfiles)) ? { ...rawProfiles } : {};
 		if (!accountId || accountId === '__proto__' || accountId === 'constructor') return profiles;
 		const prev = profiles[accountId] || {};
 		profiles[accountId] = {
 			...prev, ...patch, accountId,
-			...(Array.isArray(patch.history) ? { history: patch.history.slice(-600) } : {}),
 			updatedAt: nowMs
 		};
-		// Cap stored profiles so storage stays bounded.
-		const entries = Object.entries(profiles).filter(([, v]) => v && typeof v === 'object')
-			.sort((a, b) => rankTime(b[1]) - rankTime(a[1]));
-		return Object.fromEntries(entries.slice(0, 10));
+		return capProfiles(profiles);
 	}
 	/** For choosing which profiles to keep: a future-dated one counts as
 	 * current, so a clock set back cannot evict (or favour) it. */
@@ -487,7 +495,7 @@
 			if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
 			for (const [k, v] of Object.entries(raw)) {
 				if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-				if (v && typeof v === 'object') out[k] = { ...v, history: Array.isArray(v.history) ? v.history.slice(-600) : [] };
+				if (v && typeof v === 'object') out[k] = { ...v, history: Array.isArray(v.history) ? v.history : [] };
 			}
 			return out;
 		};
@@ -504,8 +512,7 @@
 				updatedAt: newer.updatedAt || 0
 			};
 		}
-		const entries = Object.entries(out).sort((x, y) => rankTime(y[1]) - rankTime(x[1]));
-		return Object.fromEntries(entries.slice(0, 10));
+		return capProfiles(out);
 	}
 	/** Enterprise / API Console spend, only if a payload carries it. */
 	function parseSpendBuckets(raw) {

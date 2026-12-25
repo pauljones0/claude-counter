@@ -11,7 +11,7 @@ const welcomeHtml = read('src/welcome/welcome.html');
 const popupCss = read('src/popup/popup.css');
 const contentCss = read('src/styles.css');
 const LOCALES = ['en', 'de', 'fr', 'es', 'pt', 'ja'];
-const SHARED = ['core', 'usage', 'i18n', 'i18n-extension', 'analytics', 'advanced', 'reliability', 'storage', 'events'];
+const SHARED = ['core', 'usage', 'i18n', 'i18n-extension', 'analytics', 'advanced', 'reliability', 'storage', 'transfer', 'events'];
 
 const channels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 const lum = (hex) => channels(hex).map((c) => c / 255)

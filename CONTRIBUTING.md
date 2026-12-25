@@ -72,7 +72,7 @@ different version from the published one.
   PRIVACY.md update in the same PR.
 - Pure logic goes in the matching `src/shared/` module with a test
   (load order: core -> usage -> i18n -> analytics -> advanced -> reliability
-  -> storage -> events; `i18n-extension.js` follows i18n outside claude.ai pages;
+  -> storage -> transfer -> events; `i18n-extension.js` follows i18n outside claude.ai pages;
   see ARCHITECTURE.md). DOM work stays in
   `src/content/ui.js`; storage merge semantics belong in
   `src/shared/storage.js`, never inline at a call site.

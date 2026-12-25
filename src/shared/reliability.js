@@ -14,7 +14,7 @@
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 	const base = CC.shared || {};
 	base.core.assertDeps('reliability.js', ['normalizeSettings', 'parseResetMs', 'formatDurationMs']);
-	const { num } = base.core;
+	const { num, isId } = base.core;
 
 	/**
 	 * @typedef {Object} UsageWindow
@@ -427,9 +427,6 @@
 		'cc:response', 'cc:generation_start', 'cc:conversation',
 		'cc:message_limit', 'cc:measured_usage', 'cc:limit_refused'
 	]);
-	const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
-	// No String() coercion: ['a'] would pass, {toString: 1} would throw.
-	const isId = (v) => typeof v === 'string' && ID_RE.test(v);
 
 	/** Validate an inbound bridge request (page side). */
 	function validateBridgeRequest(data) {

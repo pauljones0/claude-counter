@@ -9,7 +9,7 @@ import { runSource } from './helpers/vm-app.mjs';
 // feedback: the popup/welcome scripts run against a small DOM shim
 // and a fake extension API, so the real handlers are exercised.
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
-const SHARED = ['core', 'usage', 'i18n', 'i18n-extension', 'analytics', 'advanced', 'reliability', 'storage', 'events'];
+const SHARED = ['core', 'usage', 'i18n', 'i18n-extension', 'analytics', 'advanced', 'reliability', 'storage', 'transfer', 'events'];
 const now = Date.now();
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); };

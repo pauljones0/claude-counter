@@ -8,6 +8,9 @@ const shared = require('../src/shared/core.js');
 require('../src/shared/usage.js');
 require('../src/shared/events.js');
 require('../src/shared/i18n.js');
+require('../src/shared/analytics.js');
+require('../src/shared/advanced.js');
+require('../src/shared/transfer.js');
 
 const usage = (session, weekly) => ({
 	five_hour: session === null ? null : { utilization: session, resets_at: null },
