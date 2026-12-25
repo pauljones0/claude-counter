@@ -134,7 +134,8 @@ silently degrading parsing. `i18n.js` holds only the strings used on
 claude.ai; `i18n-extension.js` (popup, welcome page, notifications)
 loads right after it everywhere except the content scripts, which also
 stop at `storage.js`: `transfer.js` (CSV/JSON export, import, backup
-files) and `events.js` (badge, digest, forecasts, cost, advice) are for
+files) and `events.js` (badge, digest, messages left, forecasts, cost,
+advice, the reference `validateBridgeRequest`) are for
 extension pages and the background. Guard tests assert the order is
 identical in every inventory and that `build.sh` packages every
 manifest-referenced file.

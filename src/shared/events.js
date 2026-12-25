@@ -1,6 +1,7 @@
 /**
  * @file events.js — What extension pages and the background derive from
- * readings and history: events, badge, digest, forecasts, cost, advice.
+ * readings and history: events, badge, digest, messages left, forecasts,
+ * cost, advice. Also the bridge request rule that tests check bridge.js by.
  * Pure, no DOM/network. Original code. claude.ai pages do not load it;
  * files in and out are transfer.js, storage rules are storage.js.
  */
@@ -9,7 +10,7 @@
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 	const base = CC.shared || {};
 	if (!base.core) throw new Error('ClaudeCounter events.js loaded before core.js');
-	const { num, cleanText } = base.core;
+	const { num, cleanText, isId } = base.core;
 	const win = (u, k) => u?.[k] && typeof u[k] === 'object' ? u[k] : null;
 	const pct = (u, k) => num(win(u, k)?.utilization);
 	const resetMs = (u, k) => {
@@ -504,7 +505,7 @@
 		const since = Math.max(...obs.map((o) => o.t)) - 7 * 86400000;
 		const recent = obs.filter((o) => o.t >= since
 			&& (!model || !o.model || base.modelFamily(o.model) === base.modelFamily(model))).map((o) => o.actualPct);
-		const left = remaining === null || !base.hasCost(recent) ? null : base.countLeft(remaining, recent);
+		const left = remaining === null || !hasCost(recent) ? null : countLeft(remaining, recent);
 		const repliesLeft = left && {
 			low: left.low, high: left.high, median: Math.floor(left.mid)
 		};
@@ -528,6 +529,91 @@
 	}
 
 	// Popup/background-only helpers moved from analytics.js for page payload.
+	// ---------- Messages left ----------
+	const Z80 = 1.2816; // two-sided 80% normal quantile
+	const MIN_VISIBLE_RISES = 3;
+	/** Enough sends that visibly moved the reading to have a mean cost. */
+	function hasCost(costs) { return costs.filter((c) => c > 0).length >= MIN_VISIBLE_RISES; }
+	/**
+	 * How many more messages fit in `remaining`, from 3+ past costs. The
+	 * point divides by the mean: costs are right-skewed, so the median
+	 * overstates the count. Nominal 80% range: cost noise over that many
+	 * messages plus how loosely n samples pin the mean (wider for small
+	 * n), and never under 15%. Assumes future costs resemble past ones.
+	 */
+	function countLeft(remaining, costs) {
+		const n = costs.length;
+		const mean = costs.reduce((a, c) => a + c, 0) / n;
+		const mid = remaining / mean;
+		const cv2 = costs.reduce((a, c) => a + (c - mean) ** 2, 0) / (n - 1) / mean ** 2;
+		const half = Math.max(0.15 * mid, Z80 * (1 + 0.95 / (n - 1)) * Math.sqrt(cv2 * (mid + mid * mid / n)));
+		return { mid, low: Math.max(0, Math.floor(mid - half)), high: Math.floor(mid + half) };
+	}
+	/** Weekly points burned per session point over the last week, or null.
+	 * A ratio of sums, so weekly readings rounded to whole percents,
+	 * which often do not move for one message, still average out. */
+	function weeklyPerSession(history) {
+		const pts = base.historyPoints(history, 'session').filter((pt) => num(pt.weekly) !== null);
+		const since = pts.length ? pts[pts.length - 1].t - 7 * 86400000 : 0;
+		let session = 0, weekly = 0;
+		for (let i = 1; i < pts.length; i++) {
+			const dSession = pts[i].session - pts[i - 1].session, dWeekly = pts[i].weekly - pts[i - 1].weekly;
+			if (pts[i].t < since || pts[i].t - pts[i - 1].t >= 6 * 3600000
+				|| dSession < 0 || dSession >= 50 || dWeekly < 0 || dWeekly >= 50) continue;
+			session += dSession;
+			weekly += dWeekly;
+		}
+		return session > 0 && weekly > 0 ? weekly / session : null;
+	}
+	/**
+	 * Messages left before the first of the session and weekly limits
+	 * runs out; `window` names it. `fresh`/`range` are for a chat of your
+	 * usual size, `thisChat`/`chatRange` for one holding contextTokens.
+	 * Null when a needed window has ended or there is too little history.
+	 */
+	function messagesLeftV2(history, usage, { model = null, contextTokens = null, nowMs = Date.now() } = {}) {
+		const live = base.liveUsage(usage, nowMs);
+		const session = num(live?.five_hour?.utilization), weekly = num(live?.seven_day?.utilization);
+		const spent = weekly >= 100 ? 'weekly' : session >= 100 ? 'session' : null;
+		if (spent) return { window: spent, fresh: 0, thisChat: 0, range: { low: 0, high: 0 }, chatRange: { low: 0, high: 0 } };
+		if (live?.five_hour?.ended || (session === null && weekly === null)) return null;
+		// No-5h plans: weekly jumps, not session jumps at weekly scale.
+		let window = session === null ? 'weekly' : 'session';
+		const jumps = base.costJumps(history, window, model);
+		const values = jumps.map((j) => j.jump);
+		// Sends that moved nothing count, but two visible rises are not a cost.
+		if (jumps.length < 3 || !hasCost(values)) return null;
+		let costs = values, remaining = 100 - (session ?? weekly);
+		let left = countLeft(remaining, costs);
+		const ratio = session !== null && weekly !== null ? weeklyPerSession(history) : null;
+		// A nearly spent week whose cost per message is unknown: no promise.
+		if (!ratio && session !== null && weekly !== null && weekly >= 90 && weekly > session) return null;
+		if (ratio) {
+			const weeklyCosts = values.map((v) => v * ratio);
+			const weeklyLeft = countLeft(100 - weekly, weeklyCosts);
+			if (weeklyLeft.mid < left.mid) {
+				window = 'weekly';
+				costs = weeklyCosts;
+				remaining = 100 - weekly;
+				left = weeklyLeft;
+			}
+		}
+		// This-chat messages scale with context size vs typical jump context.
+		let factor = 1;
+		const contexts = jumps.map((j) => j.contextTokens).filter((c) => num(c) > 0);
+		if (num(contextTokens) > 0 && contexts.length >= 3) {
+			factor = Math.max(0.5, Math.min(4, contextTokens / Math.max(1000, base.medianOf(contexts))));
+		} else if (num(contextTokens) > 100000) {
+			factor = 2; // large-context heuristic, labelled estimate
+		}
+		const chat = factor === 1 ? left : countLeft(remaining, costs.map((c) => c * factor));
+		return {
+			window, fresh: Math.floor(left.mid + 1e-9), thisChat: Math.floor(chat.mid + 1e-9),
+			range: { low: left.low, high: left.high }, chatRange: { low: chat.low, high: chat.high },
+			medianJump: base.medianOf(values), samples: jumps.length
+		};
+	}
+
 	/**
 	 * Recency-weighted burn rate: decayed total burn over decayed total
 	 * time, so a 1-minute gap cannot outvote an idle hour the way an
@@ -599,7 +685,7 @@
 		const costs = base.sessionJumps(history).map((j) => j.jump);
 		const unit = (costs.length >= 3 ? base.medianOf(costs) : 1) ** 2;
 		const half = remainingH === null ? null
-			: Math.max(0.15 * rate.perHour * remainingH, base.Z80 * Math.sqrt(
+			: Math.max(0.15 * rate.perHour * remainingH, Z80 * Math.sqrt(
 				Math.max(rate.rateVar, unit / rate.hours ** 2) * remainingH ** 2
 				+ Math.max(rate.burstVar, unit / rate.hours) * remainingH));
 		const range = projected === null ? null : {
@@ -986,7 +1072,62 @@
 		};
 	}
 
-	const api = { sessionForecast, activityWeights, weeklyForecast, creditsBurn, drainAnomaly, detectResets, provenanceRows, pdfPageCountFromText, dailyBudget, profileLabel, listProfiles, attributionBreakdown, periodComparison, workingPace, burnRateSplit, usageHeatmap, advisorTips, replyCostStats, apiEquivalentCost, wasteMath, planFit, weekKey, shouldSendWeeklyDigest, weeklyDigest, snapshotExport, summaryText, diagnosticsText, paceVerdictShort, badgeText, badgeColor, crossedThresholds, trendSummary, detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
+	// Moved from usage.js for page payload.
+	function paceText(pace, nowMs = Date.now()) {
+		if (!pace || pace.status === 'unknown') return '';
+		if (pace.pct >= 100) return 'Limit reached';
+		const gap = base.formatDurationMs(Math.abs(pace.timeOverMs || 0));
+		if (pace.status === 'over') {
+			return pace.willHitLimit && pace.etaToLimitMs
+				? `Burning too fast — runs out in ~${base.formatDurationMs(Math.max(0, pace.etaToLimitMs - nowMs))} at this rate, before the reset`
+				: `Burning too fast — ${gap} more used than the clock allows`;
+		}
+		if (pace.status === 'under') return `On track — ${gap} to spare against the clock`;
+		return 'On track with the clock';
+	}
+
+	/** Staleness description for UI: {stale, ageMs, label} or null. */
+	function snapshotStaleInfo(snapshot, nowMs = Date.now()) {
+		if (!snapshot || !num(snapshot.updatedAt)) return null;
+		const ageMs = Math.max(0, nowMs - snapshot.updatedAt);
+		const stale = base.isStale ? base.isStale(snapshot.updatedAt, nowMs) : ageMs > 20 * 60000;
+		return {
+			stale, ageMs,
+			source: snapshot.source || null, orgId: snapshot.orgId || null,
+			label: stale
+				? `stale · updated ${base.formatAge ? base.formatAge(snapshot.updatedAt, nowMs) : ''}${snapshot.source ? ` via ${snapshot.source}` : ''}`
+				: `updated ${base.formatAge ? base.formatAge(snapshot.updatedAt, nowMs) : 'recently'}`
+		};
+	}
+
+	// ---------- Bridge request contract ----------
+	const BRIDGE_KINDS = Object.freeze(['usage', 'conversation', 'ping']);
+	/**
+	 * The rule for an inbound bridge request. The page-world bridge cannot
+	 * load shared code and keeps its own copy; tests hold it to this one.
+	 * @typedef {Object} BridgeRequest
+	 * @property {'ClaudeCounter'} cc
+	 * @property {'cc:request'} type
+	 * @property {string} requestId
+	 * @property {'usage'|'conversation'|'ping'} kind
+	 * @property {Object} payload
+	 */
+	function validateBridgeRequest(data) {
+		if (!data || typeof data !== 'object' || Array.isArray(data)) return { ok: false, error: 'not an object' };
+		if (data.cc !== 'ClaudeCounter' || data.type !== 'cc:request') return { ok: false, error: 'bad marker/type' };
+		if (typeof data.requestId !== 'string' || data.requestId.length > 128) return { ok: false, error: 'bad requestId' };
+		if (!BRIDGE_KINDS.includes(data.kind)) return { ok: false, error: 'bad kind' };
+		const payload = data.payload;
+		if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { ok: false, error: 'bad payload' };
+		if (data.kind === 'usage' && !isId(payload.orgId)) return { ok: false, error: 'bad orgId' };
+		if (data.kind === 'conversation'
+			&& (!isId(payload.orgId) || !isId(payload.conversationId))) {
+			return { ok: false, error: 'bad orgId/conversationId' };
+		}
+		return { ok: true, requestId: data.requestId, kind: data.kind, payload };
+	}
+
+	const api = { hasCost, countLeft, messagesLeftV2, paceText, snapshotStaleInfo, BRIDGE_KINDS, validateBridgeRequest, sessionForecast, activityWeights, weeklyForecast, creditsBurn, drainAnomaly, detectResets, provenanceRows, pdfPageCountFromText, dailyBudget, profileLabel, listProfiles, attributionBreakdown, periodComparison, workingPace, burnRateSplit, usageHeatmap, advisorTips, replyCostStats, apiEquivalentCost, wasteMath, planFit, weekKey, shouldSendWeeklyDigest, weeklyDigest, snapshotExport, summaryText, diagnosticsText, paceVerdictShort, badgeText, badgeColor, crossedThresholds, trendSummary, detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
 	CC.events = api;
 	// Merge into shared so popup/content can use one namespace.
 	Object.assign(base, api);
