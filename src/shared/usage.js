@@ -6,6 +6,7 @@
  */
 (() => {
 	'use strict';
+	const { median, ID_MAX_CHARS } = globalThis.ClaudeCounter.shared.core;
 
 	const STALE_AFTER_MS = 20 * 60 * 1000;
 	const ALERT_THRESHOLDS = Object.freeze([80, 95]);
@@ -93,14 +94,6 @@
 			}
 		}
 		return out;
-	}
-
-	/** True median: averages the middle pair on even-sized samples. */
-	function medianOf(values) {
-		if (!values.length) return null;
-		const s = [...values].sort((a, b) => a - b);
-		const mid = s.length >> 1;
-		return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 	}
 
 	// Below 2% of a window (6 min of 5h, ~3.4h of 7d) one message sets
@@ -558,8 +551,8 @@
 				...(typeof pt.creditsSpent === 'number' && Number.isFinite(pt.creditsSpent) ? { creditsSpent: pt.creditsSpent } : {}),
 				...(typeof pt.contextTokens === 'number' && Number.isFinite(pt.contextTokens) ? { contextTokens: pt.contextTokens } : {}),
 				...(typeof pt.weightedTokens === 'number' && Number.isFinite(pt.weightedTokens) ? { weightedTokens: pt.weightedTokens } : {}),
-				...(typeof pt.accountId === 'string' && pt.accountId ? { accountId: pt.accountId.slice(0, 80) } : {}),
-				...(typeof pt.conversationId === 'string' && pt.conversationId ? { conversationId: pt.conversationId.slice(0, 80) } : {}),
+				...(typeof pt.accountId === 'string' && pt.accountId ? { accountId: pt.accountId.slice(0, ID_MAX_CHARS) } : {}),
+				...(typeof pt.conversationId === 'string' && pt.conversationId ? { conversationId: pt.conversationId.slice(0, ID_MAX_CHARS) } : {}),
 				...(typeof pt.project === 'string' && pt.project ? { project: pt.project.slice(0, 80) } : {}),
 				...(typeof pt.cacheWarm === 'boolean' ? { cacheWarm: pt.cacheWarm } : {}),
 				...(typeof pt.effort === 'string' && pt.effort ? { effort: pt.effort.slice(0, 20) } : {})
@@ -642,8 +635,8 @@
 			...(typeof usage?.credits?.spent === 'number' ? { creditsSpent: usage.credits.spent } : {}),
 			...(typeof meta.contextTokens === 'number' ? { contextTokens: meta.contextTokens } : {}),
 			...(typeof meta.weightedTokens === 'number' ? { weightedTokens: meta.weightedTokens } : {}),
-			...(typeof meta.accountId === 'string' && meta.accountId ? { accountId: meta.accountId.slice(0, 80) } : {}),
-			...(typeof meta.conversationId === 'string' && meta.conversationId ? { conversationId: meta.conversationId.slice(0, 80) } : {}),
+			...(typeof meta.accountId === 'string' && meta.accountId ? { accountId: meta.accountId.slice(0, ID_MAX_CHARS) } : {}),
+			...(typeof meta.conversationId === 'string' && meta.conversationId ? { conversationId: meta.conversationId.slice(0, ID_MAX_CHARS) } : {}),
 			...(typeof meta.project === 'string' && meta.project ? { project: meta.project.slice(0, 80) } : {}),
 			...(typeof meta.cacheWarm === 'boolean' ? { cacheWarm: meta.cacheWarm } : {}),
 			...(typeof meta.effort === 'string' && meta.effort ? { effort: meta.effort.slice(0, 20) } : {})
@@ -781,7 +774,7 @@
 		DEFAULT_SETTINGS,
 		SPONSORED,
 		normalizeSettings,
-		medianOf,
+		medianOf: median,
 		windowPct,
 		liveUsage,
 		MIN_PROJECTION_FRACTION,

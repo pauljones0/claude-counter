@@ -19,6 +19,7 @@ require('../src/shared/advanced.js');
 require('../src/shared/reliability.js');
 require('../src/shared/i18n-extension.js');
 require('../src/shared/storage.js');
+require('../src/shared/transfer.js');
 const s = require('../src/popup/details-text.js');
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
@@ -117,7 +118,7 @@ function runBackground(stored) {
 	});
 	context.window = context;
 	context.globalThis = context;
-	for (const file of ['core.js', 'usage.js', 'i18n.js', 'i18n-extension.js', 'analytics.js', 'advanced.js', 'reliability.js', 'storage.js', 'events.js']) {
+	for (const file of ['core.js', 'usage.js', 'i18n.js', 'i18n-extension.js', 'analytics.js', 'advanced.js', 'reliability.js', 'storage.js', 'transfer.js', 'events.js']) {
 		runSource(`src/shared/${file}`, context);
 	}
 	runSource('src/background.js', context);

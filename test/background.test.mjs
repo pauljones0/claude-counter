@@ -6,7 +6,7 @@ import vm from 'node:vm';
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
 const plain = (v) => JSON.parse(JSON.stringify(v)); // strip vm-realm prototypes
-const SHARED = ['core', 'usage', 'i18n', 'i18n-extension', 'analytics', 'advanced', 'reliability', 'storage', 'events'];
+const SHARED = ['core', 'usage', 'i18n', 'i18n-extension', 'analytics', 'advanced', 'reliability', 'storage', 'transfer', 'events'];
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); };
 
 function loadShared(extra = {}) {
@@ -163,6 +163,31 @@ test('storage merge: org isolation across a switch', () => {
 	// Same org, older snapshot: history still unions.
 	const same = s.mergeStorageWrite({ ccSnapshot: { orgId: 'org-a', updatedAt: now }, ccHistory: [] }, write, { orgId: 'org-a' });
 	assert.equal(same.ccHistory.length, 1);
+});
+
+test('storage merge: clearing empties the stored profiles, not the sender\'s old copy', () => {
+	const t = Date.now();
+	const profile = (accountId) => ({ accountId, updatedAt: t, usage: null, context: { planningTokens: 1 }, history: [{ t: t - 5000, session: 1, weekly: 1 }] });
+	const merged = s.mergeStorageWrite(
+		{ ccProfiles: { 'org-a': profile('org-a'), 'org-new': profile('org-new') } },
+		{ ccHistory: [], ccProfiles: { 'org-a': { ...profile('org-a'), history: [], context: null } }, ccHistoryClearedAt: t },
+		{ replace: true });
+	assert.deepEqual(plain(Object.keys(merged.ccProfiles)), ['org-a', 'org-new']);
+	for (const p of Object.values(merged.ccProfiles)) assert.deepEqual([p.history.length, p.context], [0, null]);
+});
+
+test('profiles: the two latest accounts keep a full history, and long IDs stay whole', () => {
+	const t = Date.now();
+	const id = 'o'.repeat(128);
+	const history = Array.from({ length: 700 }, (_, i) => ({ t: t - (700 - i) * 1000, session: i % 100, weekly: 1, accountId: id }));
+	let profiles = {};
+	for (const [i, org] of [id, 'org-b', 'org-c'].entries()) profiles = s.upsertProfile(profiles, org, { history }, t - i * 1000);
+	const counts = (map) => [id, 'org-b', 'org-c'].map((org) => map[org].history.length);
+	assert.deepEqual(counts(profiles), [700, 700, 600]);
+	assert.deepEqual(counts(s.mergeProfiles(profiles, profiles)), [700, 700, 600]);
+	const merged = s.mergeStorageWrite({ ccHistory: history }, { ccHistory: history }, { orgId: id });
+	assert.equal(merged.ccHistory.length, 700);
+	assert.equal(merged.ccHistory[0].accountId, id);
 });
 
 test('storage merge: org-switch replace honours the clear tombstone', () => {

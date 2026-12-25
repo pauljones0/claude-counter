@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import './helpers/fixed-clock.mjs';
-import { runSource, settle } from './helpers/vm-app.mjs';
+import { plain, runSource } from './helpers/vm-app.mjs';
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
-const SHARED = ['core', 'usage', 'i18n', 'analytics', 'advanced', 'reliability', 'storage', 'events'];
+const SHARED = ['core', 'usage', 'i18n', 'analytics', 'advanced', 'reliability', 'storage', 'transfer', 'events'];
 
 function makeContext(extra) {
 	const context = vm.createContext({ console, setTimeout, clearTimeout, URL, Intl, Date, Math, JSON, ...extra });
@@ -36,10 +36,12 @@ function loadBackground(stored = {}) {
 	});
 	runSource('src/background.js', context);
 	const send = async (write, sender, opts = {}) => {
-		let reply;
-		for (const fn of handlers) fn({ type: 'cc:storage-write', write, ...opts }, sender, (r) => { reply = r; });
-		await settle();
-		return reply;
+		// The listener returns true when it will answer: wait for that,
+		// not for a guessed number of microtasks.
+		return new Promise((resolve) => {
+			const answers = handlers.map((fn) => fn({ type: 'cc:storage-write', write, ...opts }, sender, resolve));
+			if (!answers.includes(true)) resolve(undefined);
+		});
 	};
 	return { stored, send };
 }
@@ -179,9 +181,27 @@ test('background: fields outside the allowlist are never stored', async () => {
 	assert.equal(stored.ccProfiles['org-a'].history.length, 1);
 });
 
+test('background: settings, reminder and fetch status keep known fields only', async () => {
+	const { stored, send } = loadBackground();
+	const t = Date.now();
+	const CHAT = 'text of a private chat';
+	const { shared } = makeContext({}).ClaudeCounter;
+	const settings = { ...plain(shared.normalizeSettings(null)), planPrice: 20, alertThresholds: [50, 90] };
+	const armed = { resetMs: t, window: 'session', notifiedForMs: null, orgId: 'org-a' };
+	const status = { state: 'error', at: t, retryAtMs: t + 1000, status: 429 };
+	assert.equal((await send({
+		ccSettings: { ...settings, note: CHAT },
+		ccQueueReminder: { ...armed, draft: { text: CHAT } },
+		ccFetchStatus: { ...status, body: CHAT }
+	}, TAB)).ok, true);
+	assert.doesNotMatch(JSON.stringify(stored), /private chat/);
+	assert.deepEqual(plain(stored.ccSettings), settings);
+	assert.deepEqual(plain(stored.ccQueueReminder), armed);
+	assert.deepEqual(plain(stored.ccFetchStatus), status);
+});
+
 test('storage allowlist: real parser and forecast output is stored whole', () => {
 	const { shared: s } = makeContext({}).ClaudeCounter;
-	const plain = (v) => JSON.parse(JSON.stringify(v));
 	const at = new Date(Date.now() + 3600000).toISOString();
 	const usage = s.parseUsageEndpoint({
 		limits: [{ kind: 'session', percent: 40, resets_at: at }, { kind: 'weekly_all', percent: 20, resets_at: at }],

@@ -13,6 +13,7 @@ require('../src/shared/analytics.js');
 require('../src/shared/advanced.js');
 const s = require('../src/shared/reliability.js');
 require('../src/shared/storage.js');
+require('../src/shared/transfer.js');
 const ev = require('../src/shared/events.js');
 
 // Deterministic PRNG (mulberry32) so failures reproduce exactly.
@@ -278,12 +279,12 @@ test('fuzz: storage messages and backup files are refused or come out clean', ()
 	}
 	assert.ok(accepted > 300, `only ${accepted} accepted`);
 
-	const backup = ev.buildBackup({ settings: { theme: 'dark' }, history: good.ccHistory, profiles: good.ccProfiles });
+	const backup = s.buildBackup({ settings: { theme: 'dark' }, history: good.ccHistory, profiles: good.ccProfiles });
 	let parsed = 0;
 	for (let i = 0; i < 3000; i++) {
 		let text = JSON.stringify(mutate(rand, backup)) ?? '';
 		if (rand() < 0.1) text = text.slice(0, Math.floor(rand() * text.length));
-		const out = ev.parseBackup(text);
+		const out = s.parseBackup(text);
 		if (!out) continue;
 		parsed++;
 		for (const pt of [...(out.history || []), ...Object.values(out.profiles || {}).flatMap((p) => p.history)]) {

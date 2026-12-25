@@ -64,6 +64,7 @@ COMMON_FILES=(
   src/shared/advanced.js
   src/shared/reliability.js
   src/shared/storage.js
+  src/shared/transfer.js
   src/shared/events.js
   src/welcome/welcome.css
   src/welcome/welcome.html

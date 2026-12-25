@@ -206,6 +206,18 @@ test('writer: a refusal is final; only an unreachable worker allows a direct wri
 	assert.equal('ccSchemaVersion' in offline.sets[0], false); // never migrates
 });
 
+test('writer: a dropped reply is asked once more before writing directly', async () => {
+	let asked = 0;
+	const app = await startMain({ sendMessage: (msg) => {
+		if (msg.write?.ccSnapshot && ++asked === 1) throw new Error('message port closed before a response was received');
+		return { ok: true, merged: msg.write };
+	} });
+	app.handlers['cc:message_limit'](sse(0.1, app.clock.now() + HOUR));
+	await app.clock.advance(1500);
+	assert.equal(asked, 2);
+	assert.deepEqual(app.sets, []); // the restarted worker did the write
+});
+
 test('org: a late reply for the previous org is not adopted by the new one', async () => {
 	const reply = deferred();
 	const leaked = { t: 5, session: 99, accountId: 'org-a' };
@@ -235,7 +247,40 @@ test('org: stream readings follow the request org, and late ones are dropped', a
 	send(0.5, 'org-b');
 	send(0.9, 'org-a');
 	await app.clock.advance(1500);
-	assert.deepEqual(app.writes('ccSnapshot').map((x) => [x.orgId, x.usage.five_hour.utilization]), [['org-b', 50]]);
+	// Only the page-writable cookie names org-b: shown, not stored yet.
+	assert.equal(app.shown.at(-1).five_hour.utilization, 50);
+	assert.equal(app.writes('ccSnapshot').length, 0);
+	assert.equal(app.usageCalls.at(-1).orgId, 'org-b'); // confirmation asked for
+	send(0.6, 'org-b'); // newer than the answer below, which only confirms
+	app.usageCalls.at(-1).resolve(body(1, app.clock.now() + HOUR));
+	await app.clock.advance(1500);
+	assert.equal(app.rpc.find((m) => m.write?.ccSnapshot).replace, true);
+	assert.deepEqual(app.writes('ccSnapshot').map((x) => [x.orgId, x.usage.five_hour.utilization]), [['org-b', 60]]);
+	assert.deepEqual(app.writes('ccHistory').at(-1).map((pt) => pt.accountId), ['org-b', 'org-b']);
+});
+
+test('org: a held reading is stored once another tab confirms the account', async () => {
+	const app = await startMain({ path: '/new' });
+	app.document.cookie = 'lastActiveOrg=org-b';
+	app.handlers['cc:message_limit'](sse(0.5, app.clock.now() + HOUR, { orgId: 'org-b' }));
+	await app.clock.advance(1500);
+	assert.equal(app.writes('ccSnapshot').length, 0);
+	app.changed({ ccSnapshot: { newValue: { orgId: 'org-b', updatedAt: 1, usage: { five_hour: { utilization: 1 } } } } });
+	await app.clock.advance(1500);
+	assert.equal(app.writes('ccSnapshot').at(-1).usage.five_hour.utilization, 50);
+});
+
+test('org: startup on an account storage does not know keeps the old state until confirmed', async () => {
+	const t = Date.now();
+	const app = await startMain({ path: '/new', org: 'org-b', stored: {
+		ccSnapshot: { orgId: 'org-a', updatedAt: t, usage: { five_hour: { utilization: 9 } } }
+	} });
+	app.handlers['cc:message_limit'](sse(0.5, app.clock.now() + HOUR, { orgId: 'org-b' }));
+	await app.clock.advance(1500);
+	assert.equal(app.writes('ccSnapshot').length, 0);
+	app.usageCalls.at(-1).resolve(body(51, app.clock.now() + HOUR));
+	await app.clock.advance(1500);
+	assert.equal(app.writes('ccSnapshot').at(-1).orgId, 'org-b');
 });
 
 test('org: a no-limits answer also confirms a switch and replaces old live state', async () => {

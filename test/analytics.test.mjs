@@ -7,6 +7,8 @@ require('../src/shared/usage.js');
 require('../src/shared/events.js');
 require('../src/shared/i18n.js');
 const s = require('../src/shared/analytics.js');
+require('../src/shared/advanced.js');
+require('../src/shared/transfer.js');
 const H = 3600000, D = 24 * H, now = Date.parse('2026-12-23T12:00:00Z');
 
 test('buckets: per-model/credits/routines/plan parsed, absent stays absent', () => {

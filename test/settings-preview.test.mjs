@@ -64,7 +64,7 @@ function runPopup(demo) {
 	});
 	context.window = context;
 	context.globalThis = context;
-	for (const file of ['core.js', 'usage.js', 'i18n.js', 'i18n-extension.js', 'analytics.js', 'advanced.js', 'reliability.js', 'storage.js', 'events.js']) {
+	for (const file of ['core.js', 'usage.js', 'i18n.js', 'i18n-extension.js', 'analytics.js', 'advanced.js', 'reliability.js', 'storage.js', 'transfer.js', 'events.js']) {
 		runSource(`src/shared/${file}`, context);
 	}
 	runSource('src/popup/details-text.js', context);

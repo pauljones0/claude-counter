@@ -1142,7 +1142,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 	$('export-backup').addEventListener('click', () => {
 		if (!shared.buildBackup) return;
 		const backup = shared.buildBackup({ settings, history, profiles });
-		download('claude-counter-backup.json', JSON.stringify(backup, null, 2) + '\n', 'application/json');
+		download('claude-counter-backup.json', `${JSON.stringify(backup)}\n`, 'application/json');
 		detailsStatus(tr('backupExported'));
 	});
 	let pendingBackup = null; // read and shown, waiting for Import or Cancel

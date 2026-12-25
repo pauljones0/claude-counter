@@ -25,7 +25,6 @@
 		return match ? match[1] : null;
 	}
 
-	const ORG_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 	function getOrgIdFromCookie() {
 		try {
 			// Cookie is page-writable: only a well-formed ID may drive
@@ -35,7 +34,7 @@
 				.find((row) => row.startsWith('lastActiveOrg='))
 				?.split('=')[1] || null;
 			const decoded = raw ? decodeURIComponent(raw) : null;
-			return decoded && ORG_ID_RE.test(decoded) ? decoded : null;
+			return shared.core.isId(decoded) ? decoded : null;
 		} catch {
 			return null;
 		}
@@ -79,29 +78,54 @@
 	const parseUsageFromMessageLimit = shared.parseMessageLimit;
 
 	let currentConversationId = null;
-	let currentOrgId = null;
+	/** Everything known about one account. A switch replaces the whole
+	 * object, so nothing of the previous account can be left behind.
+	 * What outlives a switch (settings, other accounts' profiles, the
+	 * 429 backoff) is kept outside it. */
+	const newOrgState = (id, profile = null) => ({
+		id,
+		usage: profile?.usage || null, // last reading
+		history: shared.normalizeHistory(profile?.history),
+		context: profile?.context || null,
+		updatedAtMs: (profile?.usage && profile.updatedAt) || 0, // age of `usage`
+		resetMs: parseResetTimes(profile?.usage),
+		sseAtMs: 0,
+		fetchAtMs: 0,
+		fetching: false,
+		meta: {}, // the open chat: model, contextTokens, cachedUntil...
+		// Export fallback only. Weak: a tree can be many MB, so it must
+		// not stay in memory for as long as the chat is open.
+		conversationRef: null,
+		draft: { forecast: null, label: '', signature: '' },
+		sentForecast: null, // the message whose cost is not known yet
+		zeroSinceMs: 0, // first of the endpoint's unexplained all-zero readings
+		zeroRecheckMs: 0,
+		rollover: { five_hour: null, seven_day: null }, // {resetMs, tries, nextMs}
+		// Named by the page-writable cookie only: until /usage answers
+		// for it, its readings are shown but not stored.
+		unconfirmed: false,
+		heldSnapshot: null
+	});
+	/** Reset times, parsed once per reading rather than per tick. */
+	function parseResetTimes(usage) {
+		const parse = (w) => shared.parseResetMs(w?.resets_at) ?? null;
+		return { five_hour: parse(usage?.five_hour), seven_day: parse(usage?.seven_day) };
+	}
+	let org = newOrgState(null);
+	/** Replace the reading and its reset times together, or rollover
+	 * watches the wrong window. */
+	function holdUsage(usage, atMs) {
+		org.usage = usage;
+		org.updatedAtMs = atMs;
+		org.resetMs = parseResetTimes(usage);
+	}
 	/** Untagged state predates org tags and is accepted. */
-	const isCurrentOrg = (orgId) => !orgId || !currentOrgId || orgId === currentOrgId;
+	const isCurrentOrg = (orgId) => !orgId || !org.id || orgId === org.id;
 
-	let usageState = null; // last snapshot
-	let historyState = [];
-	// Export fallback only. Weak: a tree can be many MB, so it must not
-	// stay in memory for as long as the chat is open.
-	let lastConversationRef = null;
-	let usageResetMs = { five_hour: null, seven_day: null }; // cached parsed timestamps
-	let lastUsageSseMs = 0;
-	let usageFetchInFlight = false;
 	let usageFetchSeq = 0;
 	let usageFailures = 0;
-	let lastUsageFetchMs = 0;
-	let lastContextMeta = {};
-	let lastUsageUpdateMs = 0;
 	let profilesState = {};
 	let observationsState = [];
-	let contextState = null;
-	let lastDraftForecast = null;
-	let lastDraftLabel = '';
-	let pendingForecast = null;
 	let nextUsageRetryMs = 0;
 	let queueArmed = null;
 	let retryStatus = null; // HTTP status behind nextUsageRetryMs, null for a local failure
@@ -113,15 +137,10 @@
 	let tickTimer = null;
 	let conversationSeq = 0;
 	let conversationInFlight = false;
-	let pendingOrgReplace = null; // cookie org awaiting endpoint confirmation
 	let conversationPending = null;
 	let treeSeenFor = null; // chat whose tree arrived since we opened it
 	let recountDue = false; // shown count is an estimate nobody will redo yet
-	let lastDraftSignature = '';
-	const rollover = { five_hour: null, seven_day: null }; // {resetMs, tries, nextMs}
 	const ZERO_CONFIRM_MS = 5 * 60000;
-	let zeroSinceMs = 0; // first of the endpoint's unexplained all-zero readings
-	let zeroRecheckMs = 0;
 	let conversationRetryTimer = null;
 
 	/** 0 for a time ahead of the clock (it was set back since). */
@@ -134,22 +153,15 @@
 	}
 
 	/** Judged when asked: a cache warm at load goes cold while you type. */
-	const isCacheWarm = () => (lastContextMeta.cachedUntil || 0) > Date.now();
-
-	/** Cache parsed reset times (no Date.parse per tick). Call wherever
-	 * usageState is replaced, or rollover watches the wrong window. */
-	function cacheResetTimes(usage) {
-		const parse = (w) => shared.parseResetMs(w?.resets_at) ?? null;
-		usageResetMs = { five_hour: parse(usage?.five_hour), seven_day: parse(usage?.seven_day) };
-	}
+	const isCacheWarm = () => (org.meta.cachedUntil || 0) > Date.now();
 
 	const ui = new CC.ui.CounterUI({
 		/** False when no new reading came of it. */
 		onUsageRefresh: async () => {
-			const before = lastUsageUpdateMs;
-			const underway = usageFetchInFlight;
+			const before = org.updatedAtMs;
+			const underway = org.fetching;
 			await refreshUsage({ force: true });
-			return underway || lastUsageUpdateMs !== before;
+			return underway || org.updatedAtMs !== before;
 		}
 	});
 	ui.initialize();
@@ -177,32 +189,31 @@
 			adoptFetchStatus(stored.ccFetchStatus);
 			// Show last known usage immediately, marked stale if old,
 			// instead of blank bars until the first fetch lands.
-			if (!historyState.length) historyState = shared.applyClearTombstone(shared.normalizeHistory(stored.ccHistory), stored.ccHistoryClearedAt);
+			if (!org.history.length) org.history = shared.applyClearTombstone(shared.normalizeHistory(stored.ccHistory), stored.ccHistoryClearedAt);
 			if (!Object.keys(profilesState).length) profilesState = shared.clearProfiles(stored.ccProfiles, stored.ccHistoryClearedAt) || {};
 			if (!observationsState.length) observationsState = shared.normalizeObservations(stored.ccForecastLog);
 			scheduleTick(); // a hidden tab wakes only for an armed reminder
 			const cookieOrg = getOrgIdFromCookie();
 			const contextOrg = stored.ccContext?.orgId;
-			if (!contextState && isCurrentOrg(contextOrg) && (!contextOrg || !cookieOrg || contextOrg === cookieOrg)) {
-				contextState = stored.ccContext || null;
+			if (!org.context && isCurrentOrg(contextOrg) && (!contextOrg || !cookieOrg || contextOrg === cookieOrg)) {
+				org.context = stored.ccContext || null;
 			}
 			if (!queueArmed) queueArmed = stored.ccQueueReminder || null;
 			const snapOrg = stored.ccSnapshot?.orgId || null;
-			if (stored.ccSnapshot?.usage && !usageState && (!snapOrg || !cookieOrg || snapOrg === cookieOrg)) {
-				usageState = stored.ccSnapshot.usage;
-				lastUsageUpdateMs = stored.ccSnapshot.updatedAt || 0;
-				cacheResetTimes(usageState);
-				if (snapOrg && !currentOrgId) currentOrgId = snapOrg;
-				ui.setUsage(usageState, lastUsageUpdateMs);
+			if (stored.ccSnapshot?.usage && !org.usage && (!snapOrg || !cookieOrg || snapOrg === cookieOrg)) {
+				holdUsage(stored.ccSnapshot.usage, stored.ccSnapshot.updatedAt || 0);
+				if (snapOrg && !org.id) org.id = snapOrg;
+				ui.setUsage(org.usage, org.updatedAtMs);
 				// A window that ended while no tab was open refreshes now.
 				if (!document.hidden) tick();
 				scheduleTick();
 			} else if (snapOrg && cookieOrg && snapOrg !== cookieOrg) {
 				// Different account than last session: don't restore its
 				// history/context as current; profiles keep it separate.
-				historyState = shared.normalizeHistory(profilesState[cookieOrg]?.history);
-				contextState = profilesState[cookieOrg]?.context || null;
-				currentOrgId = cookieOrg;
+				org.history = shared.normalizeHistory(profilesState[cookieOrg]?.history);
+				org.context = profilesState[cookieOrg]?.context || null;
+				org.id = cookieOrg;
+				if (!org.usage && !profilesState[cookieOrg]) org.unconfirmed = true;
 			}
 			if (!snapOrg || !cookieOrg || snapOrg === cookieOrg) showStoredRefusal(stored.ccSnapshot);
 		}).catch(() => {});
@@ -218,13 +229,11 @@
 			// our next write. Own-write echoes are no-ops by timestamp.
 			adoptFetchStatus(changes.ccFetchStatus?.newValue);
 			const snap = changes.ccSnapshot?.newValue;
-			const snapIsNewer = pastTime(snap?.updatedAt) > pastTime(lastUsageUpdateMs);
+			const snapIsNewer = pastTime(snap?.updatedAt) > pastTime(org.updatedAtMs);
 			if (snap?.usage && snapIsNewer
 				&& isCurrentOrg(snap.orgId)) {
-				usageState = snap.usage;
-				lastUsageUpdateMs = snap.updatedAt || 0;
-				cacheResetTimes(usageState);
-				ui.setUsage(usageState, lastUsageUpdateMs);
+				holdUsage(snap.usage, snap.updatedAt || 0);
+				ui.setUsage(org.usage, org.updatedAtMs);
 				scheduleTick();
 				refreshOpenDraft();
 			} else if (snap?.state === 'no-limits' && snapIsNewer
@@ -232,11 +241,18 @@
 				clearUsage(snap.updatedAt);
 			}
 			if (snap && isCurrentOrg(snap.orgId)) showStoredRefusal(snap);
+			// Another tab got the answer that confirms this org.
+			if (org.unconfirmed && snap?.orgId === org.id) {
+				const held = org.heldSnapshot;
+				org.unconfirmed = false;
+				org.heldSnapshot = null;
+				if (held) persistWrite({ ccSnapshot: held });
+			}
 			if (typeof changes.ccHistoryClearedAt?.newValue === 'number') {
 				// Clear-history tombstone from popup/another tab: drop
 				// everything at/before it so our next union-merge write
 				// cannot resurrect cleared points.
-				historyState = shared.applyClearTombstone(historyState, changes.ccHistoryClearedAt.newValue);
+				org.history = shared.applyClearTombstone(org.history, changes.ccHistoryClearedAt.newValue);
 				observationsState = observationsState.filter((o) => o.t > changes.ccHistoryClearedAt.newValue);
 				profilesState = shared.clearProfiles(profilesState, changes.ccHistoryClearedAt.newValue);
 			}
@@ -244,15 +260,15 @@
 			// An empty list alone is another tab switching to an account
 			// without history. Only the tombstone above means "cleared".
 			if (Array.isArray(hist) && hist.length
-				&& (hist[hist.length - 1]?.t || 0) > (historyState[historyState.length - 1]?.t || 0)) {
-				let union = shared.mergeHistory(historyState, hist);
-				if (currentOrgId) union = union.filter((pt) => !pt.accountId || pt.accountId === currentOrgId);
-				historyState = union;
+				&& (hist[hist.length - 1]?.t || 0) > (org.history[org.history.length - 1]?.t || 0)) {
+				let union = shared.mergeHistory(org.history, hist);
+				if (org.id) union = union.filter((pt) => !pt.accountId || pt.accountId === org.id);
+				org.history = union;
 			}
 			const profs = changes.ccProfiles?.newValue;
 			if (profs) profilesState = shared.mergeProfiles(profilesState, profs);
 			const ctx = changes.ccContext?.newValue;
-			if (ctx && isCurrentOrg(ctx.orgId) && pastTime(ctx.updatedAt) > pastTime(contextState?.updatedAt)) contextState = ctx;
+			if (ctx && isCurrentOrg(ctx.orgId) && pastTime(ctx.updatedAt) > pastTime(org.context?.updatedAt)) org.context = ctx;
 			if (changes.ccQueueReminder) queueArmed = changes.ccQueueReminder.newValue || null;
 			if (changes.ccQueueReminder || changes.ccSettings) scheduleTick();
 			// Popup refresh button: storage flag, no extra permission.
@@ -319,15 +335,15 @@
 		}
 		// A write belongs to the org it was made under, not whichever
 		// org is current when the timer fires.
-		if (coalescedWrite && coalescedWrite.orgId !== currentOrgId) flushCoalescedWrite();
-		coalescedWrite = { values: { ...coalescedWrite?.values, ...write }, orgId: currentOrgId };
+		if (coalescedWrite && coalescedWrite.orgId !== org.id) flushCoalescedWrite();
+		coalescedWrite = { values: { ...coalescedWrite?.values, ...write }, orgId: org.id };
 		if (!coalesceTimer) coalesceTimer = setTimeout(flushCoalescedWrite, 1000);
 		return Promise.resolve();
 	}
 	// Closing the tab must not drop the last second of readings.
 	window.addEventListener('pagehide', () => { flushCoalescedWrite(); });
 
-	async function persistWriteNow(write, { replace = false, orgId = currentOrgId } = {}) {
+	async function persistWriteNow(write, { replace = false, orgId = org.id } = {}) {
 		if (checkOrphaned() || !ext?.storage?.local) return;
 		let merged;
 		try {
@@ -342,7 +358,7 @@
 		// Adopt only if memory still holds what we sent: an org switch,
 		// clear-history, or newer point during the round trip wins.
 		if (!merged) return;
-		if (merged.ccHistory && historyState === write.ccHistory) historyState = merged.ccHistory;
+		if (merged.ccHistory && org.history === write.ccHistory) org.history = merged.ccHistory;
 		if (merged.ccProfiles && profilesState === write.ccProfiles) profilesState = merged.ccProfiles;
 		if (merged.ccForecastLog && observationsState === write.ccForecastLog) observationsState = merged.ccForecastLog;
 	}
@@ -353,16 +369,26 @@
 	function persistOrgSwitch(extra = {}) {
 		if (keepsProfiles()) persistWrite({ ccProfiles: profilesState });
 		return persistWrite({
-			ccHistory: historyState, ccContext: contextState, ccDraft: null, ...extra,
+			ccHistory: org.history, ccContext: org.context, ccDraft: null, ...extra,
 			...(keepsProfiles() ? {} : { ccProfiles: {}, ccForecastLog: observationsState })
 		}, { replace: true });
 	}
 
 	/** The usage endpoint answered for the org the cookie named. */
 	function confirmOrgSwitch(source) {
-		if (source !== 'usage' || !pendingOrgReplace || pendingOrgReplace !== currentOrgId) return;
-		pendingOrgReplace = null;
-		persistOrgSwitch();
+		if (source !== 'usage' || !org.unconfirmed) return;
+		const held = org.heldSnapshot;
+		org.unconfirmed = false;
+		org.heldSnapshot = null;
+		persistOrgSwitch(held ? { ccSnapshot: held } : {});
+	}
+
+	/** Store a reading, or hold it while its org is unconfirmed: the
+	 * switch then stores it with the history and profile in memory. */
+	function persistReading(write) {
+		if (!org.unconfirmed) { persistWrite(write); return; }
+		org.heldSnapshot = write.ccSnapshot;
+		refreshUsage().catch(() => {}); // ask; poll spacing and backoff apply
 	}
 
 	/** Does an SSE reading only repeat what we hold? Frames are partial,
@@ -394,10 +420,8 @@
 
 	/** This account has no limits: old bars must not linger. */
 	function clearUsage(atMs) {
-		usageState = null;
-		lastUsageUpdateMs = atMs;
-		zeroSinceMs = zeroRecheckMs = 0;
-		cacheResetTimes(null);
+		holdUsage(null, atMs);
+		org.zeroSinceMs = org.zeroRecheckMs = 0;
 		ui.setUsage(null, atMs);
 	}
 
@@ -441,116 +465,114 @@
 			// explain instead of showing zeros or a stale snapshot.
 			if (noLimits) {
 				clearUsage(now);
-				persistWrite({ ccSnapshot: shared.makeSnapshot({ usage: null, state: 'no-limits', source, orgId: currentOrgId, nowMs: now }) });
-			} else if (usageState) ui.setUsage(usageState, lastUsageUpdateMs); // unreadable: keep, mark stale
+				persistWrite({ ccSnapshot: shared.makeSnapshot({ usage: null, state: 'no-limits', source, orgId: org.id, nowMs: now }) });
+			} else if (org.usage) ui.setUsage(org.usage, org.updatedAtMs); // unreadable: keep, mark stale
 			return;
 		}
 		// Merged first: a frame with only a zero session window is not
 		// an all-zero reading while weekly usage is known.
-		let normalized = mergeReading(reading, usageState, source, raw);
+		let normalized = mergeReading(reading, org.usage, source, raw);
 		// Snapshot integrity: an implausible all-zero reading (forged
 		// event, upstream glitch) never overwrites a good one before its
 		// reset time, unless the endpoint still says so minutes later:
 		// then the limits really were reset early.
-		const zeroConfirmed = source === 'usage' && zeroSinceMs > 0 && now - zeroSinceMs >= ZERO_CONFIRM_MS;
-		if (usageState) {
-			const snapshotOf = (usage, nowMs) => shared.makeSnapshot({ usage, source, orgId: currentOrgId, nowMs });
-			if (shared.mergeSnapshot(snapshotOf(usageState, lastUsageUpdateMs || now),
-				snapshotOf(normalized, now), now, { zeroConfirmed }).usage === usageState) {
+		const zeroConfirmed = source === 'usage' && org.zeroSinceMs > 0 && now - org.zeroSinceMs >= ZERO_CONFIRM_MS;
+		if (org.usage) {
+			const snapshotOf = (usage, nowMs) => shared.makeSnapshot({ usage, source, orgId: org.id, nowMs });
+			if (shared.mergeSnapshot(snapshotOf(org.usage, org.updatedAtMs || now),
+				snapshotOf(normalized, now), now, { zeroConfirmed }).usage === org.usage) {
 				if (source === 'usage') {
-					zeroSinceMs = zeroSinceMs || now;
-					zeroRecheckMs = zeroSinceMs + ZERO_CONFIRM_MS;
+					org.zeroSinceMs = org.zeroSinceMs || now;
+					org.zeroRecheckMs = org.zeroSinceMs + ZERO_CONFIRM_MS;
 				}
-				ui.setUsage(usageState, lastUsageUpdateMs); // stale, not zero
+				ui.setUsage(org.usage, org.updatedAtMs); // stale, not zero
 				return;
 			}
 		}
-		zeroSinceMs = zeroRecheckMs = 0;
+		org.zeroSinceMs = org.zeroRecheckMs = 0;
 		// Identical event: refresh UI clock only. Replayed/forged
 		// events must not rewrite storage or keep a dead snapshot
 		// looking fresh via updatedAt. An identical endpoint reading
 		// is confirmation: it renews updatedAt and clears a stored
 		// limit-refused state.
-		if (usageState && source !== 'usage' && !pendingForecast
-			&& repeatsReading(reading, usageState)) {
-			ui.setUsage(usageState, lastUsageUpdateMs);
+		if (org.usage && source !== 'usage' && !org.sentForecast
+			&& repeatsReading(reading, org.usage)) {
+			ui.setUsage(org.usage, org.updatedAtMs);
 			return;
 		}
 		// The message this reading pays for, as forecast when it was sent.
 		// A poll can land before the reply is billed: unless something rose,
 		// keep waiting for the stream's own reading.
 		const rose = (w, prev) => !!w && prev !== null && w.utilization > prev;
-		const paid = source === 'sse' || rose(reading.five_hour, pendingForecast?.prevSession ?? null)
-			|| rose(reading.seven_day, pendingForecast?.prevWeekly ?? null);
-		const sent = pendingForecast && paid && now - pendingForecast.t < 10 * 60 * 1000 ? pendingForecast.forecast : null;
+		const paid = source === 'sse' || rose(reading.five_hour, org.sentForecast?.prevSession ?? null)
+			|| rose(reading.seven_day, org.sentForecast?.prevWeekly ?? null);
+		const sent = org.sentForecast && paid && now - org.sentForecast.t < 10 * 60 * 1000 ? org.sentForecast.forecast : null;
 		// Forecast-error feedback: compare the pre-send prediction made
 		// at generation start with the actual usage jump.
 		if (sent) {
 			const f = sent;
-			const actualSession = reading.five_hour && pendingForecast.prevSession !== null
-				? reading.five_hour.utilization - pendingForecast.prevSession : null;
-			const actualWeekly = reading.seven_day && pendingForecast.prevWeekly !== null
-				? reading.seven_day.utilization - pendingForecast.prevWeekly : null;
+			const actualSession = reading.five_hour && org.sentForecast.prevSession !== null
+				? reading.five_hour.utilization - org.sentForecast.prevSession : null;
+			const actualWeekly = reading.seven_day && org.sentForecast.prevWeekly !== null
+				? reading.seven_day.utilization - org.sentForecast.prevWeekly : null;
 			// No visible rise is recorded too (as 0): see learnedLimitSizes.
 			if (actualSession !== null && actualSession >= 0 && actualSession < 50) {
 				observationsState = shared.recordForecastObservation(observationsState, {
 					t: now, window: 'session', weightedTokens: f.weightedTokens,
-					predictedPct: f.session?.pct ?? null, actualPct: actualSession, model: lastContextMeta.model, conversationId: currentConversationId,
-					accountId: currentOrgId
+					predictedPct: f.session?.pct ?? null, actualPct: actualSession, model: org.meta.model, conversationId: currentConversationId,
+					accountId: org.id
 				});
 			}
 			if (actualWeekly !== null && actualWeekly >= 0 && actualWeekly < 50) {
 				observationsState = shared.recordForecastObservation(observationsState, {
 					t: now, window: 'weekly', weightedTokens: f.weightedTokens,
-					predictedPct: f.weekly?.pct ?? null, actualPct: actualWeekly, model: lastContextMeta.model, conversationId: currentConversationId,
-					accountId: currentOrgId
+					predictedPct: f.weekly?.pct ?? null, actualPct: actualWeekly, model: org.meta.model, conversationId: currentConversationId,
+					accountId: org.id
 				});
 			}
-			pendingForecast = null;
+			org.sentForecast = null;
 			if (ext?.storage?.local) persistWrite({ ccForecastLog: observationsState });
 		}
 		// Free/no-5h plans: the held reading is a floor for partial stream
 		// frames until reset. The endpoint may correct it downwards.
-		if (usageState && source === 'sse') {
+		if (org.usage && source === 'sse') {
 			const freeish = !normalized.five_hour || /free/i.test(normalized.plan || '');
-			normalized = shared.applyUsageFloor(usageState, normalized, { apply: freeish, nowMs: now });
+			normalized = shared.applyUsageFloor(org.usage, normalized, { apply: freeish, nowMs: now });
 		}
-		const previousUsage = usageState;
-		const previousUsageAt = lastUsageUpdateMs || null;
-		usageState = normalized;
-		lastUsageUpdateMs = now;
-		if (source === 'sse') lastUsageSseMs = now;
-		cacheResetTimes(normalized);
+		const previousUsage = org.usage;
+		const previousUsageAt = org.updatedAtMs || null;
+		holdUsage(normalized, now);
+		if (source === 'sse') org.sseAtMs = now;
 		ui.setUsage(normalized, now);
 		if (ext?.storage?.local) {
-			const snap = shared.makeSnapshot({ usage: normalized, source, orgId: currentOrgId, nowMs: now });
+			const snap = shared.makeSnapshot({ usage: normalized, source, orgId: org.id, nowMs: now });
 			snap.previousUsage = previousUsage || null;
 			snap.previousUsageAt = previousUsage ? previousUsageAt : null;
 			const write = { ccSnapshot: snap };
 			if (currentSettings.recordHistory) {
 				const meta = {
-					...lastContextMeta,
-					accountId: currentOrgId || undefined,
+					...org.meta,
+					accountId: org.id || undefined,
 					conversationId: currentConversationId || undefined,
 					weightedTokens: sent?.weightedTokens || undefined,
-					cacheWarm: sent ? sent.cacheWarm : lastContextMeta.cachedUntil ? isCacheWarm() : undefined,
+					cacheWarm: sent ? sent.cacheWarm : org.meta.cachedUntil ? isCacheWarm() : undefined,
 					// The level this message was sent with; "auto" says nothing.
 					effort: [sent?.effort, currentSettings.effortLevel].find((e) => e && e !== 'auto')
 				};
-				const nextHistory = shared.appendHistory(historyState, normalized, now, meta);
-				if (nextHistory !== historyState && nextHistory.length !== historyState.length) {
-					historyState = nextHistory;
-					write.ccHistory = historyState;
+				const nextHistory = shared.appendHistory(org.history, normalized, now, meta);
+				if (nextHistory !== org.history && nextHistory.length !== org.history.length) {
+					org.history = nextHistory;
+					write.ccHistory = org.history;
 				} else if (nextHistory.length && nextHistory[nextHistory.length - 1]?.t === now) {
-					historyState = nextHistory;
-					write.ccHistory = historyState;
+					org.history = nextHistory;
+					write.ccHistory = org.history;
 				}
 			}
 			// Keep a per-account profile so switching orgs shows each
 			// account's own numbers side by side in the popup.
-			if (currentOrgId && keepsProfiles()) {
-				profilesState = shared.upsertProfile(profilesState, currentOrgId, {
-					usage: normalized, history: historyState, context: contextState
+			if (org.id && keepsProfiles()) {
+				profilesState = shared.upsertProfile(profilesState, org.id, {
+					usage: normalized, history: org.history, context: org.context
 				}, now);
 				// Profile embeds the full history; persisting it on every
 				// usage update rewrote ~200KB to storage each time. The
@@ -561,7 +583,7 @@
 					lastProfileWriteMs = now;
 				}
 			}
-			persistWrite(write);
+			persistReading(write);
 		}
 		checkQueueReminder();
 		scheduleTick();
@@ -571,7 +593,7 @@
 	/** Local-only queue-at-reset reminder: notify once, never auto-send. */
 	function checkQueueReminder() {
 		if (!currentSettings.queueReminder) return;
-		const result = shared.queueReminderState(usageState, currentSettings, queueArmed, Date.now(), currentOrgId);
+		const result = shared.queueReminderState(org.usage, currentSettings, queueArmed, Date.now(), org.id);
 		// When notify is due, background must consume it — persisting
 		// the advanced armed here first would eat the notification.
 		const changed = !result.shouldNotify
@@ -585,64 +607,32 @@
 		}
 	}
 
+	/** Account/org switch: never show the previous account's numbers as
+	 * current. With profiles on, each account keeps its own reading and
+	 * history; otherwise everything cached is dropped. */
 	function updateOrgIdIfNeeded(newOrgId) {
-		if (newOrgId && typeof newOrgId === 'string' && newOrgId !== currentOrgId) {
-			// Account/org switch: never show the previous account's numbers
-			// as current. With profiles on, each account keeps its own
-			// snapshot/history; otherwise everything cached is cleared.
-			if (shared.shouldClearOnAccountChange(currentOrgId, newOrgId)) {
-				let restoredAtMs = 0;
-				if (keepsProfiles()) {
-					profilesState = shared.upsertProfile(profilesState, currentOrgId, {
-						usage: usageState, history: historyState, context: contextState
-					}, lastUsageUpdateMs || Date.now()); // reading's age, not the switch time
-					const target = profilesState[newOrgId];
-					usageState = target?.usage || null;
-					if (usageState) restoredAtMs = target.updatedAt || 0;
-					historyState = shared.normalizeHistory(target?.history);
-					contextState = target?.context || null;
-					lastConversationRef = null;
-					ui.setUsage(usageState, target?.updatedAt || 0);
-					if (ext?.storage?.local) {
-						// Cookie is page-writable: an unknown org does not
-						// authorize a destructive replace until the usage
-						// endpoint confirms it (applyUsageUpdate flushes).
-						if (target) {
-							pendingOrgReplace = null;
-							persistOrgSwitch({
-								ccSnapshot: usageState ? { usage: usageState, state: 'ok', updatedAt: target?.updatedAt || Date.now(), source: 'profile', orgId: newOrgId } : null
-							});
-						} else {
-							pendingOrgReplace = newOrgId;
-						}
-					}
-				} else {
-					usageState = null;
-					historyState = [];
-					contextState = null;
-					profilesState = {};
-					observationsState = [];
-					lastConversationRef = null;
-					ui.setUsage(null);
-					if (ext?.storage?.local) pendingOrgReplace = newOrgId;
-				}
-				lastDraftForecast = null;
-				pendingForecast = null;
-				lastDraftSignature = '';
-				lastContextMeta = {};
-				usageFetchInFlight = false;
-				// The previous org's clocks must not age, throttle, or
-				// suppress this one. 429 backoff deliberately carries over.
-				lastUsageUpdateMs = restoredAtMs;
-				lastUsageFetchMs = 0;
-				lastUsageSseMs = 0;
-				zeroSinceMs = zeroRecheckMs = 0;
-				cacheResetTimes(usageState);
-				ui.setPreSend(null);
-				ui.setRefused(null); // it was the other account's limit
-			}
-			currentOrgId = newOrgId;
+		if (!newOrgId || typeof newOrgId !== 'string' || newOrgId === org.id) return;
+		if (!shared.shouldClearOnAccountChange(org.id, newOrgId)) { org.id = newOrgId; return; }
+		if (keepsProfiles()) {
+			profilesState = shared.upsertProfile(profilesState, org.id, {
+				usage: org.usage, history: org.history, context: org.context
+			}, org.updatedAtMs || Date.now()); // reading's age, not the switch time
+		} else {
+			profilesState = {};
+			observationsState = [];
 		}
+		const known = profilesState[newOrgId];
+		org = newOrgState(newOrgId, known);
+		ui.setUsage(org.usage, org.updatedAtMs);
+		ui.setPreSend(null);
+		ui.setRefused(null); // it was the other account's limit
+		if (!ext?.storage?.local) return;
+		// The cookie is page-writable: an unknown org does not authorize
+		// a destructive replace until the usage endpoint confirms it.
+		if (!known) { org.unconfirmed = true; return; }
+		persistOrgSwitch({
+			ccSnapshot: org.usage ? { usage: org.usage, state: 'ok', updatedAt: org.updatedAtMs || Date.now(), source: 'profile', orgId: org.id } : null
+		});
 	}
 
 	/** Tell the popup and other tabs how the last fetch went. Written when
@@ -693,39 +683,39 @@
 	async function refreshUsage({ force = false } = {}) {
 		const bridgeUp = await ensureBridge();
 		// Cookie first, so a switch without navigation is noticed.
-		const orgId = getOrgIdFromCookie() || currentOrgId;
+		const orgId = getOrgIdFromCookie() || org.id;
 		if (!orgId) { reportFetch('signed-out'); return false; }
 		updateOrgIdIfNeeded(orgId);
 
-		if (usageFetchInFlight) return false;
+		if (org.fetching) return false;
 		// Backoff always applies (even with no snapshot — otherwise a
 		// persistent 429 gets hammered every tick/click). The poll
 		// interval is bypassed only by explicit force (rollover/click).
 		if (waitLeft(nextUsageRetryMs)) { reportFetch('error', nextUsageRetryMs); return false; }
-		if (!force && !shared.shouldPoll('usage', pastTime(lastUsageFetchMs), Date.now(), usageFailures)) return false;
+		if (!force && !shared.shouldPoll('usage', pastTime(org.fetchAtMs), Date.now(), usageFailures)) return false;
 		// Nobody to ask: say so now. Not an upstream failure, so no backoff.
 		if (!bridgeUp) {
 			reportFetch('error');
-			if (usageState) ui.setUsage(usageState, lastUsageUpdateMs); // stale, not zero
+			if (org.usage) ui.setUsage(org.usage, org.updatedAtMs); // stale, not zero
 			return false;
 		}
-		usageFetchInFlight = true;
+		org.fetching = true;
 		const seq = ++usageFetchSeq;
 		const fetchOrgId = orgId;
-		const sseAtStart = lastUsageSseMs;
-		lastUsageFetchMs = Date.now();
+		const sseAtStart = org.sseAtMs;
+		org.fetchAtMs = Date.now();
 		// Refreshes for a new org are refused while the old org's fetch
 		// is in flight, so that fetch hands over when it settles.
 		const handOverIfSwitched = () => {
-			if (fetchOrgId === currentOrgId) return false;
+			if (fetchOrgId === org.id) return false;
 			if (seq !== usageFetchSeq) return true;
-			usageFetchInFlight = false;
+			org.fetching = false;
 			refreshUsage({ force: true }).catch(() => {});
 			return true;
 		};
 		let reply; // {status, body}, checked by the bridge client
 		try {
-			reply = await CC.bridge.requestUsage(orgId, { isCurrent: () => fetchOrgId === currentOrgId });
+			reply = await CC.bridge.requestUsage(orgId, { isCurrent: () => fetchOrgId === org.id });
 		} catch (e) {
 			if (handOverIfSwitched()) return false;
 			// Bridge rate-limit/replay guard is not an upstream failure:
@@ -733,10 +723,10 @@
 			if (/Rate limited or replayed/.test(e?.message || '')) { if (fetchAnswerDue) reportFetch('error'); return false; }
 			backOff(null);
 			reportFetch('error', nextUsageRetryMs);
-			if (usageState) ui.setUsage(usageState, lastUsageUpdateMs); // stale, not zero
+			if (org.usage) ui.setUsage(org.usage, org.updatedAtMs); // stale, not zero
 			return false;
 		} finally {
-			if (seq === usageFetchSeq) usageFetchInFlight = false;
+			if (seq === usageFetchSeq) org.fetching = false;
 		}
 		// Backoff first: a 429 counts even if the reading is discarded.
 		const { status, body, retryAfterSec } = reply;
@@ -751,7 +741,7 @@
 			// user's own limit, so it is never "Limit reached" (only
 			// a refused message is, see handleLimitRefused).
 			reportFetch(status === 401 ? 'signed-out' : 'error', retryable ? nextUsageRetryMs : null);
-			if (usageState) ui.setUsage(usageState, lastUsageUpdateMs);
+			if (org.usage) ui.setUsage(org.usage, org.updatedAtMs);
 			return !retryable;
 		}
 		usageFailures = 0;
@@ -760,7 +750,7 @@
 		const readable = !!parsed || shared.classifyUsage(body, null) === 'no-limits';
 		// A slow fetch must not overwrite a newer stream reading, but its
 		// answer still confirms the account.
-		if (lastUsageSseMs === sseAtStart) applyUsageUpdate(parsed, 'usage', body);
+		if (org.sseAtMs === sseAtStart) applyUsageUpdate(parsed, 'usage', body);
 		else if (readable) confirmOrgSwitch('usage');
 		reportFetch(readable ? 'ok' : 'error');
 		return true;
@@ -775,7 +765,7 @@
 			return;
 		}
 
-		const orgId = getOrgIdFromCookie() || currentOrgId;
+		const orgId = getOrgIdFromCookie() || org.id;
 		if (!orgId) return;
 		updateOrgIdIfNeeded(orgId);
 
@@ -810,11 +800,11 @@
 	}
 
 	function handleGenerationStart() {
-		if (lastDraftForecast) {
-			pendingForecast = {
-				forecast: lastDraftForecast, t: Date.now(),
-				prevSession: usageState?.five_hour?.utilization ?? null,
-				prevWeekly: usageState?.seven_day?.utilization ?? null
+		if (org.draft.forecast) {
+			org.sentForecast = {
+				forecast: org.draft.forecast, t: Date.now(),
+				prevSession: org.usage?.five_hour?.utilization ?? null,
+				prevWeekly: org.usage?.seven_day?.utilization ?? null
 			};
 			// Sent: the composer is emptied by script, which may fire no
 			// input event. Look again shortly in case this was a retry
@@ -827,7 +817,7 @@
 	/** For the open chat and org, and an actual tree. */
 	function isUsablePayload({ orgId, conversationId, data }) {
 		return !!conversationId && conversationId === currentConversationId
-			&& !(orgId && currentOrgId && orgId !== currentOrgId)
+			&& !(orgId && org.id && orgId !== org.id)
 			&& !!data && !data.error;
 	}
 
@@ -862,12 +852,12 @@
 		recountDue = !needsTokenizer();
 		if (recountDue) return;
 		const seq = conversationSeq;
-		const ref = payload ? new WeakRef(payload.data) : lastConversationRef;
+		const ref = payload ? new WeakRef(payload.data) : org.conversationRef;
 		const held = document.hidden ? null : payload;
 		CC.tokenizer?.ensureLoadedIdle().then((loaded) => {
 			if (!loaded || seq !== conversationSeq) return undefined;
 			const data = held?.data ?? ref?.deref();
-			return data ? handleConversationPayload({ orgId: currentOrgId, conversationId: currentConversationId, data })
+			return data ? handleConversationPayload({ orgId: org.id, conversationId: currentConversationId, data })
 				: refreshConversation();
 		}).catch(() => {});
 	}
@@ -877,12 +867,12 @@
 		const { orgId, data } = payload;
 		updateOrgIdIfNeeded(orgId);
 		const seq = ++conversationSeq;
-		lastConversationRef = new WeakRef(data);
+		org.conversationRef = new WeakRef(data);
 		const metrics = await CC.tokens.computeConversationMetrics(data,
 			{ isStale: () => seq !== conversationSeq });
 		// Superseded, or the chat or account changed during the count.
 		if (!metrics || seq !== conversationSeq || !isUsablePayload(payload)) return;
-		lastContextMeta = {
+		org.meta = {
 			model: metrics.model || undefined, contextTokens: metrics.planningTokens,
 			conversationId: currentConversationId || undefined,
 			project: data?.project?.name || data?.project_name || undefined,
@@ -893,14 +883,14 @@
 		refreshOpenDraft();
 		recountDue = false;
 		if (metrics.tokenizerLoaded === false) recountWhenLoaded(payload);
-		contextState = {
+		org.context = {
 				planningTokens: metrics.planningTokens, calibrated: metrics.calibrated,
 				composition: metrics.composition, turnsToFull: metrics.turnsToFull,
 				compaction: metrics.compaction, cache: metrics.cache, model: metrics.model,
-				contextLimit: metrics.contextLimit, conversationId: currentConversationId, orgId: currentOrgId, updatedAt: Date.now()
+				contextLimit: metrics.contextLimit, conversationId: currentConversationId, orgId: org.id, updatedAt: Date.now()
 			};
 		if (ext?.storage?.local) {
-			persistWrite({ ccContext: contextState });
+			persistWrite({ ccContext: org.context });
 		}
 	}
 
@@ -910,8 +900,8 @@
 	 * stream from the previous account. */
 	function isEventForCurrentOrg(orgId) {
 		if (!orgId) return true;
-		if (!currentOrgId || orgId === getOrgIdFromCookie()) updateOrgIdIfNeeded(orgId);
-		return orgId === currentOrgId;
+		if (!org.id || orgId === getOrgIdFromCookie()) updateOrgIdIfNeeded(orgId);
+		return orgId === org.id;
 	}
 
 	function handleLimitRefused(payload) {
@@ -923,9 +913,9 @@
 			// Keep last good usage; record refused state + reset floor.
 			// updatedAt stays the age of the numbers: a refusal carries
 			// no new reading and must not make old ones look fresh.
-			persistWrite({ ccSnapshot: {
-				usage: usageState, state: 'limit-refused', source: 'sse', orgId: currentOrgId,
-				updatedAt: (usageState && lastUsageUpdateMs) || now, fetchedAt: now, resetsAtMs: refused.resetsAtMs
+			persistReading({ ccSnapshot: {
+				usage: org.usage, state: 'limit-refused', source: 'sse', orgId: org.id,
+				updatedAt: (org.usage && org.updatedAtMs) || now, fetchedAt: now, resetsAtMs: refused.resetsAtMs
 			} });
 		}
 		ui.setRefused({ at: now, resetsAtMs: refused.resetsAtMs });
@@ -942,10 +932,10 @@
 	let exporting = false;
 	ui.onExportConversation = async () => {
 		const conversationId = currentConversationId;
-		const orgId = currentOrgId || getOrgIdFromCookie();
+		const orgId = org.id || getOrgIdFromCookie();
 		if (!conversationId || exporting) return;
 		// Fetched on demand, so the export is also up to date.
-		const cached = lastConversationRef;
+		const cached = org.conversationRef;
 		exporting = true;
 		let data = null;
 		try {
@@ -974,11 +964,11 @@
 		if (!shared.isFinalMeasuredUsage(usage)) return;
 		// A stream may end after its chat was left: not this chat's size.
 		if (!isCurrentOrg(orgId) || (conversationId
-			&& (conversationId !== currentConversationId || conversationId !== contextState?.conversationId))) return;
+			&& (conversationId !== currentConversationId || conversationId !== org.context?.conversationId))) return;
 		const tokens = shared.measuredInputTokensFinal(usage);
-		if (tokens && contextState) {
-			contextState = { ...contextState, measuredTokens: tokens };
-			if (ext?.storage?.local) persistWrite({ ccContext: contextState });
+		if (tokens && org.context) {
+			org.context = { ...org.context, measuredTokens: tokens };
+			if (ext?.storage?.local) persistWrite({ ccContext: org.context });
 		}
 	});
 
@@ -993,9 +983,9 @@
 			stopBranchWatch(); // it would pin the old chat's DOM
 			treeSeenFor = null;
 			recountDue = false;
-			lastConversationRef = null;
-			lastContextMeta = {};
-			lastDraftSignature = '';
+			org.conversationRef = null;
+			org.meta = {};
+			org.draft.signature = '';
 		}
 
 		// Attach usage line and header independently - they have different anchor elements
@@ -1007,21 +997,21 @@
 		waitForAnyElement(CC.DOM.USAGE_ANCHORS, 60000, { signal }).then((el) => {
 			if (signal.aborted) return;
 			if (el) ui.attachUsageLine();
-			else if (usageState) ui._showFloating?.();
+			else if (org.usage) ui._showFloating?.();
 		});
 		waitForAnyElement(CC.DOM.HEADER_ANCHORS, 60000, { signal }).then((el) => {
 			if (el && !signal.aborted) ui.attachHeader();
 		});
 		// Best-effort orgId from cookie. Before the no-chat return:
 		// switching accounts usually lands on a page without a chat.
-		const prevOrgId = currentOrgId;
+		const prevOrgId = org.id;
 		updateOrgIdIfNeeded(getOrgIdFromCookie());
 
 		// Side by side: a hung chat fetch must not hold up the usage bars.
 		const conversation = refreshConversation(1, { reuse: true }); // clears the metrics when no chat is open
 		await storedReady; // a fresh stored reading saves the usage fetch
-		if (!usageState || shared.isStale(lastUsageUpdateMs)
-			|| (prevOrgId && currentOrgId !== prevOrgId)) await refreshUsage();
+		if (!org.usage || shared.isStale(org.updatedAtMs)
+			|| (prevOrgId && org.id !== prevOrgId)) await refreshUsage();
 		await conversation;
 	}
 
@@ -1104,49 +1094,47 @@
 		// Counted on every typing pause: long drafts are sampled.
 		const sample = text.slice(0, DRAFT_SAMPLE_CHARS);
 		const rawCount = Math.ceil(CC.tokenizer.countTokens(sample) * text.length / sample.length);
-		return shared.calibrateTokens({ rawCount, model: lastContextMeta.model })?.estimate ?? null;
+		return shared.calibrateTokens({ rawCount, model: org.meta.model })?.estimate ?? null;
 	}
 
 	/** Everything the forecast depends on, not just the draft. */
 	function draftSignature(text, attachments, effort) {
-		return JSON.stringify([effort, lastContextMeta.contextTokens, lastContextMeta.model, isCacheWarm(),
-			!!CC.tokenizer?.isLoaded?.(), usageState?.five_hour?.utilization, usageState?.seven_day?.utilization,
-			(usageState?.buckets || []).map((b) => b?.pct), attachments, text]);
+		return JSON.stringify([effort, org.meta.contextTokens, org.meta.model, isCacheWarm(),
+			!!CC.tokenizer?.isLoaded?.(), org.usage?.five_hour?.utilization, org.usage?.seven_day?.utilization,
+			(org.usage?.buckets || []).map((b) => b?.pct), attachments, text]);
 	}
 
 	function clearDraftForecast() {
-		lastDraftForecast = null;
-		lastDraftLabel = '';
-		lastDraftSignature = '';
+		org.draft = { forecast: null, label: '', signature: '' };
 		ui.setPreSend(null);
 		if (ext?.storage?.local) persistWrite({ ccDraft: null });
 	}
 
 	function updateDraftForecast() {
 		if (!currentSettings.showPreSendForecast) {
-			if (lastDraftForecast) { lastDraftForecast = null; ui.setPreSend(null); }
+			if (org.draft.forecast) { org.draft.forecast = null; ui.setPreSend(null); }
 			return;
 		}
 		const { text, attachments, effort } = readDraft();
 		const signature = draftSignature(text, attachments, effort);
-		if (signature === lastDraftSignature) return; // unchanged draft: skip forecast
-		lastDraftSignature = signature;
+		if (signature === org.draft.signature) return; // unchanged draft: skip forecast
+		org.draft.signature = signature;
 		if (!text && !attachments.length) {
-			if (lastDraftForecast) clearDraftForecast();
+			if (org.draft.forecast) clearDraftForecast();
 			return;
 		}
 		const forecast = shared.preSendForecast({
 			draftTokens: countDraftTokens(text) ?? 0, draftChars: text.length, attachments,
-			contextTokens: lastContextMeta.contextTokens || 0,
+			contextTokens: org.meta.contextTokens || 0,
 			cacheWarm: isCacheWarm(),
-			model: lastContextMeta.model, effort,
-			usage: usageState, history: historyState,
-			observations: shared.observationsForOrg(observationsState, currentOrgId), settings: currentSettings
+			model: org.meta.model, effort,
+			usage: org.usage, history: org.history,
+			observations: shared.observationsForOrg(observationsState, org.id), settings: currentSettings
 		});
-		lastDraftForecast = forecast;
+		org.draft.forecast = forecast;
 		ui.setPreSend(forecast);
-		if (forecast && forecast.label !== lastDraftLabel) {
-			lastDraftLabel = forecast.label;
+		if (forecast && forecast.label !== org.draft.label) {
+			org.draft.label = forecast.label;
 			if (ext?.storage?.local) {
 				persistWrite({ ccDraft: { forecast, updatedAt: Date.now() } });
 			}
@@ -1161,17 +1149,17 @@
 		try { ui.tick(); } catch (err) { console.warn('Claude Counter tick', err); }
 		try { checkQueueReminder(); } catch (err) { console.warn('Claude Counter queue', err); }
 		// The cache ran out under an open draft: sending now costs more.
-		if (lastDraftForecast && lastDraftForecast.cacheWarm !== isCacheWarm()) refreshOpenDraft();
+		if (org.draft.forecast && org.draft.forecast.cacheWarm !== isCacheWarm()) refreshOpenDraft();
 
 		// Refresh usage when a window ends (5h / 7d). SSE won't fire at rollover unless a message is sent.
 		const now = Date.now();
 		checkOrphaned();
 
 		for (const key of ['five_hour', 'seven_day']) {
-			const resetMs = usageResetMs[key];
+			const resetMs = org.resetMs[key];
 			if (!resetMs || now < resetMs) continue;
-			if (rollover[key]?.resetMs !== resetMs) rollover[key] = { resetMs, tries: 0, nextMs: 0 };
-			const state = rollover[key];
+			if (org.rollover[key]?.resetMs !== resetMs) org.rollover[key] = { resetMs, tries: 0, nextMs: 0 };
+			const state = org.rollover[key];
 			if (now < state.nextMs) continue;
 			// An answer that still names the old window (server lag, fast
 			// clock, unreadable body) is asked again after 1, 2, 4... min.
@@ -1182,10 +1170,10 @@
 		}
 
 		if (document.hidden) return;
-		if (zeroRecheckMs && now >= zeroRecheckMs) {
-			zeroRecheckMs = 0;
+		if (org.zeroRecheckMs && now >= org.zeroRecheckMs) {
+			org.zeroRecheckMs = 0;
 			refreshUsage({ force: true }).catch(() => {});
-		} else if (shared.isStale(Math.max(pastTime(lastUsageUpdateMs), pastTime(lastUsageSseMs)))) {
+		} else if (shared.isStale(Math.max(pastTime(org.updatedAtMs), pastTime(org.sseAtMs)))) {
 			refreshUsage().catch(() => {}); // once the bars say "old numbers"
 		}
 	}
@@ -1201,7 +1189,7 @@
 		const delay = shared.nextTickDelayMs({
 			hidden: document.hidden,
 			cacheUntilMs: ui.lastCachedUntilMs,
-			resetMsList: [usageResetMs.five_hour, usageResetMs.seven_day],
+			resetMsList: [org.resetMs.five_hour, org.resetMs.seven_day],
 			reminderMs: currentSettings.queueReminder ? queueArmed?.resetMs : null
 		});
 		if (delay === null) return; // hidden: visibilitychange re-arms
@@ -1215,7 +1203,7 @@
 
 	/** New usage or context: a warning already shown may be outdated. */
 	function refreshOpenDraft() {
-		if (lastDraftForecast) scheduleDraftForecast();
+		if (org.draft.forecast) scheduleDraftForecast();
 	}
 	document.addEventListener('input', (e) => {
 		if (e.target?.closest?.('[data-cc]')) return;

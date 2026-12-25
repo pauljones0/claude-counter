@@ -16,7 +16,8 @@
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 	const base = CC.shared || {};
 	if (!base.core) throw new Error('ClaudeCounter storage.js loaded before core.js');
-	base.core.assertDeps('storage.js', ['pastTime', 'normalizeHistory', 'mergeHistory', 'mergeProfiles']);
+	const { isId } = base.core;
+	base.core.assertDeps('storage.js', ['DEFAULT_SETTINGS', 'pastTime', 'normalizeHistory', 'mergeHistory', 'mergeProfiles']);
 
 	/**
 	 * Ordered migrations: MIGRATIONS[n] takes a store from version n to
@@ -77,7 +78,6 @@
 
 	// ---------- cc:storage-write message contract ----------
 	const STORAGE_MESSAGE_MAX_CHARS = 2 * 1024 * 1024;
-	const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 	const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 	const isTimestamp = (v) => typeof v === 'number' && Number.isFinite(v);
 	const optional = (check) => (v) => v === undefined || v === null || check(v);
@@ -97,7 +97,7 @@
 		ccSettings: (v) => isObject(v) && Object.values(v).every((x) => isPlain(x)
 			|| (Array.isArray(x) && x.length <= 100 && x.every(isTimestamp))),
 		ccSnapshot: (v) => isDated(v) && isUsage(v.usage) && isUsage(v.previousUsage) && isTime(v.resetsAtMs)
-			&& optional((id) => typeof id === 'string' && ID_RE.test(id))(v.orgId),
+			&& optional(isId)(v.orgId),
 		ccHistory: (v) => isPoints(v, 5000),
 		ccHistoryClearedAt: isTimestamp,
 		ccProfiles: (v) => isObject(v) && Object.values(v).every(optional((p) => isDated(p)
@@ -117,7 +117,7 @@
 	const number = (v) => (isTimestamp(v) ? v : undefined);
 	const flag = (v) => (typeof v === 'boolean' ? v : undefined);
 	const text = (max) => (v) => (typeof v === 'string' ? v.slice(0, max) : undefined);
-	const id = (v) => (typeof v === 'string' && ID_RE.test(v) ? v : undefined);
+	const id = (v) => (isId(v) ? v : undefined);
 	const listOf = (shape, max) => (v) => (Array.isArray(v)
 		? v.slice(0, max).map((x) => keep(shape, x)).filter((x) => x !== undefined && x !== null) : undefined);
 	/** Copy of `value` with only the fields `shape` names. Null stays:
@@ -175,7 +175,16 @@
 	};
 	const points = (v) => (Array.isArray(v) ? base.normalizeHistory(v) : undefined);
 	const PROFILE = { accountId: id, updatedAt: number, usage: USAGE, context: CONTEXT, history: points };
+	/** One checker per known setting, by the type of its default. Values
+	 * are judged by normalizeSettings when read, not here. */
+	const SETTINGS = Object.fromEntries(Object.entries(base.DEFAULT_SETTINGS).map(([key, value]) => [key,
+		typeof value === 'boolean' ? flag : typeof value === 'string' ? label
+			: Array.isArray(value) ? listOf(number, 100) : number]));
+	/** Every key a message may write that is not a bare timestamp. */
 	const FIELDS = Object.freeze({
+		ccSettings: SETTINGS,
+		ccQueueReminder: { resetMs: number, window: label, notifiedForMs: number, orgId: id },
+		ccFetchStatus: { state: label, at: number, retryAtMs: number, status: number },
 		ccSnapshot: SNAPSHOT,
 		ccContext: CONTEXT,
 		ccDraft: DRAFT,
@@ -218,7 +227,7 @@
 				replace: message.replace === true,
 				userImport: message.userImport === true,
 				allowSponsoredReset: message.allowSponsoredReset === true,
-				orgId: typeof orgId === 'string' && ID_RE.test(orgId) ? orgId : null
+				orgId: isId(orgId) ? orgId : null
 			}
 		};
 	}
@@ -247,6 +256,23 @@
 			profile && Array.isArray(profile.history)
 				? { ...profile, history: applyClearTombstone(profile.history, clearedAtMs) }
 				: profile]));
+	}
+
+	/** Stored history, profile histories, and forecasts without points
+	 * older than cutoffMs. Only the keys that change are returned. */
+	function expiredHistoryPatch({ ccHistory, ccProfiles, ccForecastLog } = {}, cutoffMs = 0) {
+		const old = (pt) => !(pt?.t >= cutoffMs);
+		const expired = (list) => Array.isArray(list) && list.some(old);
+		const keep = (list) => list.filter((pt) => !old(pt));
+		const patch = {};
+		if (expired(ccHistory)) patch.ccHistory = keep(ccHistory);
+		if (expired(ccForecastLog)) patch.ccForecastLog = keep(ccForecastLog);
+		const profiles = Object.entries(ccProfiles || {});
+		if (profiles.some(([, p]) => expired(p?.history))) {
+			patch.ccProfiles = Object.fromEntries(profiles.map(([id, p]) =>
+				[id, expired(p?.history) ? { ...p, history: keep(p.history) } : p]));
+		}
+		return patch;
 	}
 
 	/**
@@ -323,6 +349,12 @@
 			if (write.ccHistoryClearedAt) merged.ccHistoryClearedAt = clearedAt;
 			if (write.ccHistory) merged.ccHistory = applyClearTombstone(write.ccHistory, clearedAt);
 			if (write.ccProfiles) merged.ccProfiles = clearProfiles(write.ccProfiles, clearedAt);
+			// Clear history: the sender's copy of the profiles may be
+			// old, so the stored ones are what gets emptied.
+			if (write.ccHistoryClearedAt && write.ccProfiles && stored.ccProfiles) {
+				merged.ccProfiles = Object.fromEntries(Object.entries(clearProfiles(stored.ccProfiles, clearedAt))
+					.map(([id, p]) => [id, p && { ...p, context: null }]));
+			}
 			return merged;
 		}
 		if (clearedAt) merged.ccHistoryClearedAt = clearedAt;
@@ -483,14 +515,17 @@
 	/**
 	 * Sender side of cc:storage-write (content tabs and popup). An
 	 * {ok: false} reply is the single writer's final answer and rejects.
-	 * Only when no worker answers (e.g. mid-update) does the sender
-	 * write directly, under the same validation and merge, one tab at a
-	 * time (Web Locks are per origin: claude.ai tabs, or popup pages).
+	 * A worker stopped mid-message drops the reply, and the next message
+	 * starts a new one, so silence is asked once more (merging the same
+	 * write twice changes nothing). Only when no worker answers then
+	 * (e.g. mid-update) does the sender write directly, under the same
+	 * validation and merge, one tab at a time (Web Locks are per origin: claude.ai tabs, or
+	 * popup pages).
 	 */
 	async function sendStorageWrite(ext, write, opts = {}) {
 		const message = { type: 'cc:storage-write', write, ...opts };
 		let reply = null;
-		if (ext.runtime?.sendMessage) {
+		for (let tries = 0; tries < 2 && typeof reply?.ok !== 'boolean' && ext.runtime?.sendMessage; tries++) {
 			try { reply = await ext.runtime.sendMessage(message); } catch { /* unreachable */ }
 		}
 		if (reply?.ok) return reply.merged;
@@ -502,7 +537,7 @@
 
 	Object.assign(base, {
 		SCHEMA_VERSION, STORAGE_KEYS, migrateStored, validateStorageWrite,
-		applyClearTombstone, clearProfiles, mergeStorageWrite, trimProfilesForQuota,
+		applyClearTombstone, clearProfiles, expiredHistoryPatch, mergeStorageWrite, trimProfilesForQuota,
 		isQuotaError, quotaFallbackWrites, setWithQuotaRecovery,
 		applyStorageWrite, sendStorageWrite
 	});

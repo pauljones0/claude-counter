@@ -22,7 +22,8 @@ union-merge, snapshot/context/draft newer-wins (future timestamps
 clamped), forecast log dedupe-by-key, sponsored dismissal sticky,
 and a clear-history tombstone (`ccHistoryClearedAt`) so a stale
 tab's union-merge can never resurrect cleared points. Org switch
-and clear use `replace: true` (wholesale, no union), and the
+and clear use `replace: true` (wholesale, no union; a clear empties the
+profiles in storage, not the sender's copy of them), and the
 tombstone still applies to them. An org switch still merges
 `ccProfiles`, since one tab's copy may lack points other tabs stored.
 
@@ -36,12 +37,18 @@ the live snapshot's. Forecast-log entries carry `accountId` and the
 queue reminder carries `orgId`; readers ignore another org's. Tabs
 read the org from the cookie first, and stream events carry the org of
 the request they came from. An org the cookie names but storage does
-not know replaces stored state only after `/usage` answers for it.
+not know replaces stored state only after `/usage` answers for it (in
+this tab or another); until then its stream readings are shown and held
+in memory, not stored. In a tab, everything about the account on screen
+lives in one object (`newOrgState` in `main.js`). A switch replaces that
+object whole, so no field can be forgotten.
 
 The background is the single writer: content tabs and popup send
 `cc:storage-write` runtime messages and the background merges on one
 serialized chain. `validateStorageWrite` holds the message contract
 (writable keys, shape per key, 2MB cap); the sender is checked first.
+Each stored object has a field allowlist (`FIELDS`), settings, reminder
+and fetch status included: a field it does not name is dropped.
 Every merge, `replace: true` included, ends in `enforcePrivacy`:
 no organization names, no profiles or chat IDs the user turned off,
 and a sticky sponsored dismissal. Once a day at worker start the
@@ -49,9 +56,12 @@ background also drops history older than 90 days.
 The reply is `{ok: true, merged}` or `{ok: false, error}`. This
 exists because Web Locks are origin-scoped — content (claude.ai)
 and extension contexts cannot lock against each other. Senders share
-one function, `sendStorageWrite`: a refusal is final and rejects, and
-a direct write happens only when no worker answers, with the same
-validation, merge, and quota recovery.
+one function, `sendStorageWrite`: a refusal is final and rejects. No
+reply is asked once more, since a worker stopped mid-message is started
+again by the next one. Only if that also goes unanswered is there a
+direct write, with the same validation, merge, and quota recovery. It
+never migrates or stamps a version: an old store stays marked old, and
+the next worker start migrates it.
 Popup refresh uses a leader lock so N tabs produce one `/usage`
 fetch. Unauthenticated bridge events are token-bucket rate-limited
 in the client, and stream events that repeat the current reading skip
@@ -113,16 +123,19 @@ Shared pure logic loads in one fixed order everywhere (manifests,
 popup, background `importScripts`, tests):
 
 ```
-core -> usage -> i18n -> analytics -> advanced -> reliability -> storage -> events
+core -> usage -> i18n -> analytics -> advanced -> reliability -> storage -> transfer -> events
 ```
 
 `core.js` owns the primitives (`num`, `clamp100`, `median`,
-`quantile`, `sliceStr`) and `assertDeps`; each module asserts its
+`quantile`, `sliceStr`, `cleanText`, the ID rule `isId`) and `assertDeps`; each module asserts its
 dependencies at load and merges into `ClaudeCounter.shared` —
 never overwrites it. A wrong order throws immediately instead of
 silently degrading parsing. `i18n.js` holds only the strings used on
 claude.ai; `i18n-extension.js` (popup, welcome page, notifications)
-loads right after it everywhere except the content scripts. Guard tests assert the order is
+loads right after it everywhere except the content scripts, which also
+stop at `storage.js`: `transfer.js` (CSV/JSON export, import, backup
+files) and `events.js` (badge, digest, forecasts, cost, advice) are for
+extension pages and the background. Guard tests assert the order is
 identical in every inventory and that `build.sh` packages every
 manifest-referenced file.
 
@@ -143,7 +156,8 @@ manifest-referenced file.
 - The background store is a merge serializer, not a database:
   whole-object values, no per-org keying or CAS versions yet.
 - No `alarms` permission is requested, so the badge greys out, rotates,
-  and reminds only when storage changes or the worker starts.
+  and reminds only when something wakes the worker: a storage change, a
+  worker start, or (badge only) switching tabs.
 - Page-world events remain forgeable in principle; the mitigations
   bound the damage (schema, caps, integrity merge) rather than
   authenticate the sender.

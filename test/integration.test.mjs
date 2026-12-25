@@ -252,8 +252,10 @@ test('bridge events: every type has its own shape check', () => {
 	assert.equal(ok('cc:message_limit', { windows: {}, orgId: ['o'] }), false);
 });
 
-test('events.js fails loudly when loaded before core.js', () => {
-	assert.throws(() => vm.runInContext(read('src/shared/events.js'), vm.createContext({})), /before core\.js/);
+test('events.js and transfer.js fail loudly when loaded before core.js', () => {
+	for (const name of ['events', 'transfer']) {
+		assert.throws(() => vm.runInContext(read(`src/shared/${name}.js`), vm.createContext({})), /before core\.js/);
+	}
 });
 
 test('companion MCP server: answers over stdio, survives junk, reloads the export', (t) => {

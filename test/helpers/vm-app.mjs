@@ -9,7 +9,7 @@ export const runSource = (rel, context) => {
 	const url = new URL(`../../${rel}`, import.meta.url);
 	return vm.runInContext(readFileSync(url, 'utf8'), context, { filename: url.href });
 };
-export const SHARED = ['core', 'usage', 'i18n', 'analytics', 'advanced', 'reliability', 'storage', 'events']
+export const SHARED = ['core', 'usage', 'i18n', 'analytics', 'advanced', 'reliability', 'storage', 'transfer', 'events']
 	.map((n) => `src/shared/${n}.js`);
 export const plain = (v) => JSON.parse(JSON.stringify(v));
 export const settle = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
