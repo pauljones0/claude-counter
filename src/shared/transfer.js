@@ -1,6 +1,7 @@
 /**
  * @file transfer.js — What leaves and enters the browser as a file:
  * history CSV/JSON export, history import, and the one-file backup.
+ * Also store upkeep: schema migrations and history expiry.
  * Pure, no DOM/network. Popup and background only: claude.ai pages do
  * not load it. Files are untrusted input, so imports are allowlisted
  * and size-capped here, then merged through storage.js like any write.
@@ -12,6 +13,74 @@
 	if (!base.core) throw new Error('ClaudeCounter transfer.js loaded before core.js');
 	base.core.assertDeps('transfer.js', ['normalizeSettings', 'normalizeHistory', 'compactHistory', 'mergeProfiles']);
 	const { num, cleanText } = base.core;
+
+	// ---------- Store upkeep: migrations and expiry (background only) ----------
+	/**
+	 * Ordered migrations: MIGRATIONS[n] takes a store from version n to
+	 * n + 1. Each step gets the stored state with earlier steps already
+	 * applied and returns only the keys it changes. Append; never edit
+	 * or reorder a released step.
+	 */
+	const MIGRATIONS = Object.freeze([
+		// 0 -> 1: adopts pre-versioning stores; no shape changed.
+		() => ({}),
+		// 1 -> 2: organization names (often an email address) are no
+		// longer kept, nor profiles left from before they were turned off.
+		(stored) => ({
+			...base.dropOrgNames(stored),
+			...(stored.ccProfiles && stored.ccSettings?.keepAccountProfiles === false ? { ccProfiles: {} } : {})
+		})
+	]);
+	const SCHEMA_VERSION = MIGRATIONS.length;
+	const STORAGE_KEYS = Object.freeze([
+		'ccSchemaVersion', 'ccSettings', 'ccSnapshot', 'ccHistory',
+		'ccHistoryClearedAt', 'ccProfiles', 'ccForecastLog', 'ccContext',
+		'ccDraft', 'ccQueueReminder', 'ccDigestLastWeek', 'ccRefreshRequest',
+		'ccFetchStatus', 'ccPrunedAt'
+	]);
+
+	/** Patch needed to bring stored state to the current schema. */
+	function migrateStored(stored, steps = MIGRATIONS) {
+		stored = stored && typeof stored === 'object' ? stored : {};
+		const found = stored.ccSchemaVersion;
+		const version = Number.isFinite(found) && found > 0 ? Math.floor(found) : 0;
+		let patch = {};
+		for (const step of steps.slice(version)) patch = { ...patch, ...step({ ...stored, ...patch }) };
+		// Never stamp a future schema back down; unknown-newer stores
+		// are left alone (consumers normalize defensively).
+		if (version < steps.length) patch.ccSchemaVersion = steps.length;
+		// Repair, not migration: corruption can happen at any version.
+		if (stored.ccHistoryClearedAt !== undefined
+			&& !(typeof stored.ccHistoryClearedAt === 'number' && Number.isFinite(stored.ccHistoryClearedAt))) {
+			patch.ccHistoryClearedAt = null;
+		}
+		return patch;
+	}
+
+	/** Stored history, forecasts, chat contexts and account records
+	 * without what is older than cutoffMs. A record goes entirely once
+	 * its account has not been read since then and no point is left.
+	 * Only the keys that change are returned. */
+	function expiredHistoryPatch({ ccHistory, ccProfiles, ccForecastLog, ccContext } = {}, cutoffMs = 0) {
+		const old = (pt) => !(pt?.t >= cutoffMs);
+		const expired = (list) => Array.isArray(list) && list.some(old);
+		const keep = (list) => list.filter((pt) => !old(pt));
+		const patch = {};
+		if (expired(ccHistory)) patch.ccHistory = keep(ccHistory);
+		if (expired(ccForecastLog)) patch.ccForecastLog = keep(ccForecastLog);
+		const oldContext = (context) => !!context && !(context.updatedAt >= cutoffMs);
+		if (oldContext(ccContext)) patch.ccContext = null;
+		const profiles = Object.entries(ccProfiles || {});
+		const unused = (p) => p?.updatedAt < cutoffMs && !(Array.isArray(p.history) && p.history.some((pt) => !old(pt)));
+		if (profiles.some(([, p]) => unused(p) || expired(p?.history) || oldContext(p?.context))) {
+			patch.ccProfiles = Object.fromEntries(profiles.filter(([, p]) => p && !unused(p)).map(([id, p]) => [id, {
+				...p,
+				...(expired(p.history) && { history: keep(p.history) }),
+				...(oldContext(p.context) && { context: null })
+			}]));
+		}
+		return patch;
+	}
 
 	// ---------- History export and import ----------
 	/** Quote per RFC 4180; defuse text a spreadsheet would run as a formula. */
@@ -177,7 +246,10 @@
 		};
 	}
 
-	const api = { csvCell, historyToCsv, historyToJson, parseHistoryImport, BACKUP_KIND, BACKUP_MAX_BYTES, buildBackup, parseBackup };
+	const api = {
+		SCHEMA_VERSION, STORAGE_KEYS, migrateStored, expiredHistoryPatch,
+		csvCell, historyToCsv, historyToJson, parseHistoryImport, BACKUP_KIND, BACKUP_MAX_BYTES, buildBackup, parseBackup
+	};
 	Object.assign(base, api);
 	if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();
