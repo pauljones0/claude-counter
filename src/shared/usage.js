@@ -678,6 +678,14 @@
 
 	// --- Conversation export (Markdown, generated locally) ---
 
+	/** A code block that text containing its own ``` cannot close early. */
+	function fenced(text) {
+		const longest = (text.match(/`{3,}/g) || []).reduce((max, run) => Math.max(max, run.length), 2);
+		const fence = '`'.repeat(longest + 1);
+		return `${fence}\n${text}\n${fence}`;
+	}
+	const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
+
 	function messageTextForExport(message) {
 		const parts = [];
 		for (const item of Array.isArray(message?.content) ? message.content : []) {
@@ -696,13 +704,24 @@
 				parts.push(`_[${item.type} attachment omitted]_`);
 			}
 		}
-		for (const a of Array.isArray(message?.attachments) ? message.attachments : []) {
-			if (a?.file_name) parts.push(`_[attachment: ${a.file_name}]_`);
-			if (typeof a?.extracted_content === 'string' && a.extracted_content) {
-				parts.push(a.extracted_content);
-			}
-		}
 		if (!parts.length && typeof message?.text === 'string') parts.push(message.text);
+		const named = new Set();
+		const nameFile = (file) => {
+			if (typeof file?.file_name !== 'string' || !file.file_name) return;
+			const name = oneLine(file.file_name);
+			if (named.has(name)) return;
+			named.add(name);
+			parts.push(`_[attachment: ${name}]_`);
+		};
+		for (const a of Array.isArray(message?.attachments) ? message.attachments : []) {
+			nameFile(a);
+			// Fenced: a file's own headings are not part of the chat.
+			if (typeof a?.extracted_content === 'string' && a.extracted_content) parts.push(fenced(a.extracted_content));
+		}
+		// Uploaded images and PDFs are listed here, by name only.
+		for (const list of [message?.files, message?.files_v2]) {
+			if (Array.isArray(list)) list.forEach(nameFile);
+		}
 		return parts.join('\n\n').trim();
 	}
 
@@ -727,7 +746,7 @@
 
 	function conversationToMarkdown(conversation, { exportedAt = new Date() } = {}) {
 		const title = typeof conversation?.name === 'string' && conversation.name.trim()
-			? conversation.name.trim() : 'Claude conversation';
+			? oneLine(conversation.name) : 'Claude conversation';
 		const lines = [`# ${title}`, '', `_Exported ${exportedAt.toISOString()} with Claude Counter (local export, thinking blocks omitted)._`, ''];
 		for (const msg of conversationTrunk(conversation)) {
 			const body = messageTextForExport(msg);
@@ -739,8 +758,9 @@
 	}
 
 	function exportFilename(title, ext) {
-		const slug = String(title || 'claude-conversation').toLowerCase()
-			.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'claude-conversation';
+		// Letters of any script: Japanese titles must not all share one name.
+		const words = String(title || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '-');
+		const slug = [...words.replace(/^-/, '')].slice(0, 60).join('').replace(/-$/, '') || 'claude-conversation';
 		return `${slug}.${ext}`;
 	}
 

@@ -688,3 +688,76 @@ test('Details draft line names a model cap, not just session and week', () => {
 	assert.doesNotMatch(line('weekly'), /Opus \S+ runs out first/);
 	assert.match(line('weekly'), /runs out first/);
 });
+
+test('in-page: draft preview quotes the limit that runs out first', () => {
+	const ui = makeUi();
+	const w = (window, pct, afterPct, extra = {}) => ({ window, pct, afterPct, fits: true, ...extra });
+	const text = (windows) => {
+		ui.setPreSend({ draftTokens: 2000, attachmentTokens: 0, label: '', ...windows });
+		return ui.preSendSpan.textContent;
+	};
+	assert.match(text({ session: w('session', 3, 40), weekly: w('weekly', 0.4, 90) }), /~0\.4% of weekly/);
+	assert.match(text({ session: w('session', 3, 95), weekly: w('weekly', 0.4, 90) }), /~3\.0% of session/);
+	assert.match(text({ session: w('session', 3, 40), weekly: w('weekly', 0.4, 60),
+		bucket: w('weekly', 0.6, 92, { label: 'Opus' }) }), /~0\.6% of Opus weekly/);
+	assert.equal(text({ session: null, weekly: null, bucket: null }), 'draft ~2,000 tokens');
+});
+
+test('in-page: the cache tooltip says when the cache ends, only while it runs', () => {
+	const ui = makeUi();
+	const until = Date.now() + 4 * 60000;
+	ui.setConversationMetrics({ planningTokens: 5000, cachedUntil: until });
+	const clock = s.formatClock(new Date(until));
+	assert.ok(ui.cacheTooltip.textContent.startsWith(`cached for 4m (${clock})\n`), ui.cacheTooltip.textContent);
+	ui.lastCachedUntilMs = Date.now() - 1;
+	ui.tick();
+	assert.match(ui.cacheTooltip.textContent, /^Messages sent while cached/);
+});
+
+test('chat export: uploads are named once, attached text cannot break out', () => {
+	const md = s.conversationToMarkdown({ name: 'Two\nlines', chat_messages: [{
+		sender: 'human', text: 'see files',
+		attachments: [{ file_name: 'a.md', extracted_content: '# Not a chat heading\n```js\nx\n```' }],
+		files: [{ file_name: 'photo.png' }, null, { file_name: 7 }], files_v2: [{ file_name: 'photo.png' }, { file_name: 'b.pdf' }]
+	}] }, { exportedAt: new Date(0) });
+	assert.match(md, /^# Two lines\n/);
+	assert.match(md, /## Human\n\nsee files\n/, 'legacy text survives next to attachments');
+	assert.ok(md.includes('_[attachment: a.md]_\n\n````\n# Not a chat heading\n```js\nx\n```\n````'));
+	assert.equal(md.split('photo.png').length, 2);
+	assert.match(md, /_\[attachment: b\.pdf\]_/);
+});
+
+test('chat export: file names keep every script and stay safe', () => {
+	assert.equal(s.exportFilename('日本語の タイトル', 'md'), '日本語の-タイトル.md');
+	assert.equal(s.exportFilename('Re\u0301sumé für Müller', 'md'), 'résumé-für-müller.md');
+	assert.equal(s.exportFilename('../../etc/pass:wd\u202e', 'md'), 'etc-pass-wd.md');
+	assert.equal(s.exportFilename('🎉🎉', 'md'), 'claude-conversation.md');
+	assert.equal([...s.exportFilename('𠮷'.repeat(80), 'md')].length, 63);
+});
+
+test('companion: --tightest and context size', () => {
+	const later = iso(now + 26 * 3600000);
+	const snapshot = {
+		exported_at: iso(now),
+		usage: {
+			five_hour: { utilization: 99, resets_at: iso(now - 1000) }, seven_day: { utilization: 41, resets_at: later },
+			buckets: [{ key: 'seven_day_opus', label: 'Opus', pct: 60, resets_at: later }], credits: { pct: 5 }
+		},
+		context: { planningTokens: 50000, contextLimit: 200000, model: 'claude-opus-5-6\u001b' }
+	};
+	assert.equal(lib.statuslineText(snapshot, { nowMs: now, tightest: true }), 'Claude Opus 60%');
+	assert.equal(lib.statuslineText(snapshot, { nowMs: now, tightest: true, resets: true }), 'Claude Opus 60% (1d 2h)');
+	assert.equal(lib.statuslineText({ usage: { five_hour: snapshot.usage.five_hour } }, { nowMs: now, tightest: true }), 'Claude session reset');
+	assert.deepEqual(lib.usageSummary(snapshot, now).context,
+		{ tokens: 50000, limit: 200000, pct: 25, model: 'claude-opus-5-6', provenance: 'estimated' });
+	assert.equal(lib.usageSummary({ usage: snapshot.usage, context: { planningTokens: 'x' } }, now).context, null);
+	const usage = JSON.stringify({ usage: { five_hour: { utilization: 20 }, seven_day: { utilization: 70 } } });
+	assert.equal(runStatusline(['--tightest', '-'], usage), 'Claude weekly 70%');
+	const live = JSON.stringify({ context_window: { used_percentage: 8 },
+		rate_limits: { five_hour: { used_percentage: 20 }, seven_day: { used_percentage: 70 } } });
+	assert.equal(runStatusline(['-', '--tightest'], live), 'Claude weekly 70% · context 8%');
+	const call = (args) => lib.handleMcpMessage({ id: 1, method: 'tools/call',
+		params: { name: 'get_statusline', arguments: args } }, JSON.parse(usage)).result.content[0].text;
+	assert.equal(call({ tightest: true }), 'Claude weekly 70%');
+	assert.equal(call(undefined), 'Claude session 20% · weekly 70%');
+});

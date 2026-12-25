@@ -61,15 +61,25 @@ function listWindows(usage, nowMs) {
 	return out;
 }
 
-/** One line of usage; `resets` adds a countdown after each window. */
-export function statuslineText(snapshot, { nowMs = Date.now(), resets = false } = {}) {
+/** The window closest to its cap, or null once every window has reset. */
+function tightestWindow(windows) {
+	return windows.filter((w) => !w.reset).reduce((best, w) => (!best || w.pct > best.pct ? w : best), null);
+}
+
+/**
+ * One line of usage; `resets` adds a countdown after each window,
+ * `tightest` keeps only the limit that runs out first.
+ */
+export function statuslineText(snapshot, { nowMs = Date.now(), resets = false, tightest = false } = {}) {
 	const usage = snapshot?.usage || snapshot || null;
-	const parts = listWindows(usage, nowMs).map((w) => {
+	const windows = listWindows(usage, nowMs);
+	const first = tightest ? tightestWindow(windows) : null;
+	const parts = (first ? [first] : windows).map((w) => {
 		if (w.reset) return `${w.label} reset`;
 		const until = resets && w.resetMs !== null ? ` (${formatUntil(w.resetMs - nowMs)})` : '';
 		return `${w.label} ${Math.round(w.pct)}%${until}`;
 	});
-	if (num(usage?.credits?.pct) !== null) parts.push(`credits ${Math.round(clampPct(usage.credits.pct))}%`);
+	if (!first && num(usage?.credits?.pct) !== null) parts.push(`credits ${Math.round(clampPct(usage.credits.pct))}%`);
 	const exportedMs = Date.parse(snapshot?.exported_at || '');
 	const age = Number.isFinite(exportedMs) && nowMs - exportedMs > 3600000
 		? ` (export ${Math.round((nowMs - exportedMs) / 3600000)}h old)` : '';
@@ -107,12 +117,24 @@ export function fromClaudeCode(input) {
  * Line for Claude Code: live limits when it reports them, otherwise the
  * exported snapshot (which labels its own age).
  */
-export function claudeCodeStatusline(live, fallbackSnapshot = null, { nowMs = Date.now() } = {}) {
+export function claudeCodeStatusline(live, fallbackSnapshot = null, { nowMs = Date.now(), tightest = false } = {}) {
 	const snapshot = live?.usage ? { usage: live.usage } : fallbackSnapshot;
 	const context = num(live?.contextPct) === null ? '' : `context ${Math.round(live.contextPct)}%`;
 	if (!snapshot) return context ? `Claude ${context}` : 'Claude usage unknown';
-	const limits = statuslineText(snapshot, { nowMs, resets: true });
+	const limits = statuslineText(snapshot, { nowMs, resets: true, tightest });
 	return context ? `${limits} · ${context}` : limits;
+}
+
+/** Size of the chat that was open at export time, or null. */
+function contextSummary(context) {
+	const tokens = num(context?.planningTokens);
+	if (!(tokens > 0)) return null;
+	const limit = num(context.contextLimit) > 0 ? context.contextLimit : null;
+	return {
+		tokens, limit, pct: limit ? Math.round(clampPct((tokens / limit) * 100)) : null,
+		model: typeof context.model === 'string' ? sanitizeText(context.model) : null,
+		provenance: 'estimated'
+	};
 }
 
 /** Structured get_usage result for MCP clients. Percentages official. */
@@ -134,8 +156,7 @@ export function usageSummary(snapshot, nowMs = Date.now()) {
 		provenance: 'official'
 	} : null);
 	const isMain = (w) => w.key === 'five_hour' || w.key === 'seven_day';
-	const tightest = windows.filter((w) => !w.reset)
-		.reduce((best, w) => (!best || w.pct > best.pct ? w : best), null);
+	const tightest = tightestWindow(windows);
 	const exportedMs = Date.parse(snapshot.exported_at || '');
 	return {
 		available: true,
@@ -144,24 +165,32 @@ export function usageSummary(snapshot, nowMs = Date.now()) {
 		session_5h: summary(windows.find((w) => w.key === 'five_hour')),
 		weekly_7d: summary(windows.find((w) => w.key === 'seven_day')),
 		buckets: windows.filter((w) => !isMain(w)).map((w) => ({ label: w.label, ...summary(w) })),
+		context: contextSummary(snapshot.context),
 		credits: usage.credits || null,
 		plan: usage.plan || null,
 		binding: tightest ? { key: tightest.key, pct: tightest.pct, label: tightest.label } : null,
 		history_points: Array.isArray(snapshot.history) ? snapshot.history.length : 0,
-		note: 'Percentages are official values as of exported_at; a null pct with reset_since_export means that window has reset since. Forecasts are not included.'
+		note: 'Percentages are official values as of exported_at; a null pct with reset_since_export means that window has reset since. context is an estimate for the chat open at export. Forecasts are not included.'
 	};
 }
 
 export const MCP_TOOLS = [
 	{
 		name: 'get_usage',
-		description: 'Get current Claude session/weekly usage percentages, per-model buckets, credits, and reset times from a local Claude Counter snapshot export.',
+		description: 'Get current Claude session/weekly usage percentages, per-model buckets, credits, reset times, and the open chat\'s context size from a local Claude Counter snapshot export.',
 		inputSchema: { type: 'object', properties: {}, additionalProperties: false }
 	},
 	{
 		name: 'get_statusline',
 		description: 'Get a one-line Claude usage statusline, e.g. "Claude session 73% · weekly 41%".',
-		inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+		inputSchema: {
+			type: 'object',
+			properties: {
+				resets: { type: 'boolean', description: 'Add the time until each limit resets.' },
+				tightest: { type: 'boolean', description: 'Only the limit that runs out first.' }
+			},
+			additionalProperties: false
+		}
 	}
 ];
 
@@ -188,7 +217,9 @@ export function handleMcpMessage(message, snapshot) {
 				return reply({ content: [{ type: 'text', text: JSON.stringify(usageSummary(snapshot), null, 2) }] });
 			}
 			if (name === 'get_statusline') {
-				return reply({ content: [{ type: 'text', text: statuslineText(snapshot) }] });
+				return reply({ content: [{ type: 'text', text: statuslineText(snapshot, {
+					resets: params.arguments?.resets === true, tightest: params.arguments?.tightest === true
+				}) }] });
 			}
 			return error(-32602, `Unknown tool: ${name}`);
 		}

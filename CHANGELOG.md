@@ -36,6 +36,16 @@ earlier milestones listed below.
 
 - The usage row on claude.ai collapses to the tightest limit with one
   click, and stays that way.
+- The cache timer's tooltip gives the time the cache ends.
+- Companions: `--tightest` prints only the limit that runs out first, and
+  `get_usage` includes the open chat's context size.
+
+### Fixed (exports and draft preview)
+- Markdown chat export names uploaded images and PDFs, and puts attached
+  text in a code block so its headings do not mix with the chat.
+- Exported chats with non-Latin or accented titles keep them in the file name.
+- The draft preview quotes the limit that runs out first, not always the
+  session.
 
 ### Changed (claude.ai page)
 - Under 10% left, the label and the bar's outline turn red along with the

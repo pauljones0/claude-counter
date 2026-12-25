@@ -309,7 +309,7 @@
 			this.refreshButton.setAttribute('aria-label', this._t('refreshUsage'));
 			for (const el of [this.sessionGroup, this.sessionBar]) el.setAttribute('aria-label', this._t('inpageSession'));
 			for (const el of [this.weeklyGroup, this.weeklyBar]) el.setAttribute('aria-label', this._t('inpageWeekly'));
-			this.cacheTooltip.textContent = this._t('cacheTip');
+			this._cacheTip();
 			this.lengthTooltip.textContent = `${this._t('tokensTip')}\n${this._t('tokensTipCompaction')}`;
 		}
 
@@ -815,7 +815,10 @@
 			const show = !!forecast && (warn || size >= DRAFT_PREVIEW_MIN_TOKENS)
 				&& (!this.settings || this.settings.showPreSendForecast !== false);
 			const over = !warn ? null : [forecast.session, forecast.weekly, forecast.bucket].find((w) => w?.fits === false);
-			const cost = forecast?.session || forecast?.weekly;
+			// Quote the limit this message brings closest to its cap.
+			const after = (w) => w.afterPct ?? w.pct;
+			const cost = [forecast?.session, forecast?.weekly, forecast?.bucket].filter(Boolean)
+				.reduce((a, b) => (a && after(a) >= after(b) ? a : b), null);
 			const warnText = over ? this._t('preSendWarn', {
 				window: over === forecast.bucket ? this._capName(over)
 					: this._t(over === forecast.session ? 'windowSession' : 'windowWeekly'),
@@ -825,7 +828,8 @@
 			const n = size.toLocaleString(locale);
 			const preview = cost ? this._t('draftPreviewCost', {
 				n, pct: cost.pct.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
-				window: this._t(cost.window === 'session' ? 'windowSession' : 'windowWeekly')
+				window: cost === forecast.bucket ? this._capName(cost)
+					: this._t(cost.window === 'session' ? 'windowSession' : 'windowWeekly')
 			}) : this._t('draftPreview', { n });
 			setText(this.preSendSpan, !show ? '' : warn ? warnText : preview);
 			setTitle(this.preSendSpan, !show || warn || locale !== 'en' ? '' : forecast.label);
@@ -949,7 +953,14 @@
 		/** Whole minutes: a ticking clock pulls the eye while typing. */
 		_paintCache(now) {
 			const minutes = Math.ceil((this.lastCachedUntilMs - now) / 60000);
-			this._setCacheText(`${this._t('cachedFor')} ${CC.shared.formatDurationMs(minutes * 60000, this._locale())}`);
+			const text = `${this._t('cachedFor')} ${CC.shared.formatDurationMs(minutes * 60000, this._locale())}`;
+			this._setCacheText(text);
+			this._cacheTip(`${text} (${CC.shared.formatClock(new Date(this.lastCachedUntilMs), this._locale())})`);
+		}
+
+		/** The tooltip adds when the cache ends, written like a reset time. */
+		_cacheTip(until = '') {
+			setText(this.cacheTooltip, [until, this._t('cacheTip')].filter(Boolean).join('\n'));
 		}
 
 		/** The cost is its own element so narrow windows can drop it. */
@@ -970,6 +981,7 @@
 		 */
 		_showCacheExpired(hadCache = true) {
 			this.lastCachedUntilMs = null;
+			this._cacheTip();
 			this._setCacheText(hadCache && this.cachePenaltyText ? this._t('cacheExpired') : '');
 		}
 

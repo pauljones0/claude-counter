@@ -3,11 +3,13 @@
  * Statusline companion for Claude Code / shells / menu bars. Prints one
  * line, e.g. "Claude session 73% · weekly 41%".
  *
- * Usage: node companion/statusline.mjs [--resets] [snapshot.json]
+ * Usage: node companion/statusline.mjs [--resets] [--tightest] [snapshot.json]
  *    or: CC_SNAPSHOT_FILE=/path/snapshot.json node companion/statusline.mjs
  *    or: cat snapshot.json | node companion/statusline.mjs -
  *    or: as a Claude Code statusLine command, with "-": reads the live
  *        limits Claude Code pipes in, so no export is needed.
+ * --resets adds the time to each reset; --tightest prints only the limit
+ * that runs out first.
  */
 import { readFileSync } from 'node:fs';
 import {
@@ -16,7 +18,8 @@ import {
 
 const args = process.argv.slice(2);
 const resets = args.includes('--resets');
-const source = args.find((a) => a !== '--resets');
+const tightest = args.includes('--tightest');
+const source = args.find((a) => !a.startsWith('--'));
 
 function readStdinJson() {
 	try {
@@ -29,6 +32,6 @@ function readStdinJson() {
 const input = source === '-' ? readStdinJson() : loadSnapshot(source || defaultSnapshotPath());
 const live = source === '-' ? fromClaudeCode(input) : null;
 const line = live
-	? claudeCodeStatusline(live, live.usage ? null : loadSnapshot())
-	: statuslineText(input, { resets });
+	? claudeCodeStatusline(live, live.usage ? null : loadSnapshot(), { tightest })
+	: statuslineText(input, { resets, tightest });
 process.stdout.write(line + '\n');

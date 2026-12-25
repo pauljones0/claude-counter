@@ -65,7 +65,10 @@ Tools:
   reset times (official values from the export), plus the export's age.
   A window that has reset since the export returns `pct: null` and
   `reset_since_export: true` instead of its old number.
+  `context` is the estimated size of the chat open at export time.
 - `get_statusline` — one line, e.g. `Claude session 73% · weekly 41%`.
+  Optional arguments: `resets` and `tightest` (both true/false), as in
+  the statusline flags below.
 
 ## 3. Statusline
 
@@ -88,18 +91,22 @@ Prints e.g. `Claude session 24% (2h 5m) · weekly 41% (3d 4h) · context 8%`.
 Claude Code reports limits only on subscription plans and only after the
 session's first response. Until then the line uses your exported
 snapshot, if there is one, and marks it when it is over an hour old.
+Add `--tightest` after the `-` to show only the limit that runs out first
+(context stays).
 
 ### Shells and menu bars (from the export)
 
 ```bash
 node companion/statusline.mjs                       # default snapshot path
 node companion/statusline.mjs --resets /path/snapshot.json
+node companion/statusline.mjs --tightest            # one limit, for narrow bars
 cat snapshot.json | node companion/statusline.mjs -
 ```
 
 Prints e.g. `Claude session 73% · weekly 41% · Opus 95%`; `--resets` adds
 the time to each reset. A window that has reset since the export shows as
-`session reset`.
+`session reset`. `--tightest` prints only the limit that runs out first,
+e.g. `Claude Opus 95%`.
 
 ## Not included
 
