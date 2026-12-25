@@ -51,6 +51,9 @@ let settings = shared.normalizeSettings(demo?.settings);
 	const isRefused = () => snapshot?.state === 'limit-refused'
 		&& !(snapshot.resetsAtMs && snapshot.resetsAtMs <= Date.now());
 	const windowName = (w) => tr(w === 'session' ? 'windowSession' : 'windowWeekly');
+	/** "Opus weekly" */
+	const capName = (cap) => tr(cap.window === 'session' ? 'capSession' : 'capWeekly', { label: cap.label });
+	const pctValue = (n) => tr('pctValue', { n: Math.round(n) });
 
 	/** Screen-reader announcement; the visible numbers are not live. */
 	function announce(text) {
@@ -104,12 +107,14 @@ let settings = shared.normalizeSettings(demo?.settings);
 		const reset = resetText(w);
 		const bar = $(`${prefix}-bar`);
 		const name = label || (prefix === 'session' ? shared.t('sessionShort', locale) : shared.t('weeklyShort', locale));
+		// The label says which way the number counts; the value text names
+		// its window, for readers that speak only the value.
 		bar.setAttribute('aria-label', `${name}, ${tr(leadLeft ? 'pctLeftChoice' : 'pctUsedChoice')}`);
 		if (pct === null) { bar.removeAttribute('aria-valuenow'); bar.removeAttribute('aria-valuetext'); }
 		else {
 			bar.setAttribute('aria-valuenow', String(Math.round(shown)));
 			bar.setAttribute('aria-valuetext',
-				`${name}: ${tr(leadLeft ? 'pctLeft' : 'pctUsed', { n: Math.round(shown) })}${reset ? ', ' + reset : ''}`);
+				`${name}: ${tr(leadLeft ? 'pctLeft' : 'pctUsed', { n: Math.round(shown) })}${reset ? `, ${reset}` : ''}`);
 		}
 		$(`${prefix}-reset`).textContent = reset;
 		$(`${prefix}-meta`).hidden = !reset;
@@ -170,13 +175,9 @@ let settings = shared.normalizeSettings(demo?.settings);
 			// the uncertainty); wide ranges stay a range.
 			const mid = Math.round((range.low + range.high) / 2);
 			const narrow = range.high - range.low <= 2;
-			$('messages-count').textContent = range.high === 0 ? '0'
-				: `${shared.t('about', locale)} ${narrow ? mid : `${range.low}–${range.high}`}`;
-			const one = range.high > 0 && narrow && mid === 1;
-			$('messages-label').textContent = shared.t(
-				one ? (heroWeekly ? 'messageLeftWeek' : 'messageLeftSession')
-					: (heroWeekly ? 'messagesLeftWeek' : 'messagesLeftSession'),
-				locale);
+			el.textContent = range.high === 0 ? tr(heroWeekly ? 'heroWeekNone' : 'heroSessionNone')
+				: shared.tn(heroWeekly ? 'heroWeek' : 'heroSession', locale, narrow ? mid : range.high,
+					{ n: narrow ? mid : `${range.low}–${range.high}` });
 		}
 		// The one verdict, warning only: silence means it lasts
 		// until reset (a reassurance next to a low hero number
@@ -311,7 +312,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 			const stack = $('composition');
 			// The image label and the visible legend both name every part.
 			stack.setAttribute('aria-label', `${tr('compositionAria')}: ${context.composition.parts
-				.map((part) => `${partName(part.key)} ${Math.round(part.pctOfUsed)}%`).join(', ')}`);
+				.map((part) => `${partName(part.key)} ${pctValue(part.pctOfUsed)}`).join(', ')}`);
 			stack.replaceChildren(...context.composition.parts.map((part) => {
 				const d = document.createElement('div');
 				d.style.width = `${part.pctOfWindow}%`;
@@ -324,7 +325,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 				const swatch = document.createElement('span');
 				swatch.className = `swatch part-${partKeys[part.key] ? part.key : 'project'}`;
 				const name = document.createElement('span');
-				name.textContent = `${partName(part.key)} ${Math.round(part.pctOfUsed)}%`;
+				name.textContent = `${partName(part.key)} ${pctValue(part.pctOfUsed)}`;
 				item.appendChild(swatch);
 				item.appendChild(name);
 				return item;
@@ -510,7 +511,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		const windows = [
 			['session', tr('inpageSession'), usage.five_hour, 'five_hour'],
 			['weekly', tr('inpageWeekly'), usage.seven_day, 'seven_day'],
-			['cap', cap && `${cap.label} ${tr(cap.window === 'session' ? 'windowSession' : 'windowWeekly')}`,
+			['cap', cap && capName(cap),
 				cap && { ...cap, utilization: cap.pct }, cap?.key]
 		];
 		const tightest = windows.filter(([, , w]) => known(w))
@@ -562,7 +563,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 
 	/** Settings inputs (non-checkbox). */
 	function renderSettings() {
-		$('alerts-label').textContent = tr('alertsAt', { thresholds: settings.alertThresholds.map((t) => `${t}%`).join(' / ') });
+		$('alerts-label').textContent = tr('alertsAt', { thresholds: settings.alertThresholds.map(pctValue).join(' / ') });
 		$('alert-thresholds').disabled = !settings.alerts;
 		$('badge-mode').disabled = !settings.showBadge;
 		const peakOff = !settings.showPeak || settings.peakMode === 'off';
@@ -574,7 +575,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		$('theme-mode').value = settings.theme;
 		$('badge-mode').value = settings.badgeMode;
 		$('language').value = settings.language;
-		if (document.activeElement !== $('plan-price')) $('plan-price').value = settings.planPrice ?? '';
+		showNumber('plan-price', settings.planPrice ?? '');
 		if (document.activeElement !== $('plan-currency')) {
 			// Select offers USD/CAD/EUR/GBP; keep a stored currency
 			// outside that list selectable instead of dropping it.
@@ -615,7 +616,8 @@ let settings = shared.normalizeSettings(demo?.settings);
 	}
 	const FIELD_ERRORS = {
 		'thresholds-status': ['alert-thresholds'], 'peak-hours-status': ['peak-start', 'peak-end'],
-		'multiplier-status': ['peak-multiplier'], 'work-hours-status': ['work-start', 'work-end']
+		'multiplier-status': ['peak-multiplier'], 'work-hours-status': ['work-start', 'work-end'],
+		'price-status': ['plan-price']
 	};
 
 	/** Why the last fetch brought nothing, or '' when it worked. */
@@ -658,7 +660,11 @@ let settings = shared.normalizeSettings(demo?.settings);
 		el.hidden = !text;
 		el.classList.toggle('stale', stale);
 		// Same line as last time: keep the node (and its focus).
-		if (el.textContent === text && !!el.children.length === link) return;
+		const shown = el.children[0];
+		if (el.textContent === text && !!shown === link) return;
+		// Only the age moved on: a focused link must stay the same node.
+		if (link && shown) { shown.textContent = text; return; }
+		if (shown && document.activeElement === shown) $('refresh').focus?.();
 		el.textContent = link ? '' : text;
 		if (!link) return;
 		const a = document.createElement('a');
@@ -698,6 +704,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		run: clearHistory
 	});
 	const renderReset = twoStep('reset-settings', 'resetSettings', 'resetSettingsConfirm', {
+		warn: (on) => { if (on) announce(tr('resetSettingsConfirm')); },
 		run: () => replaceSettings(shared.normalizeSettings(null), $('reset-settings'))
 	});
 
@@ -751,7 +758,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		}
 		$('binding-block').hidden = !bucket;
 		if (bucket) {
-			const label = `${bucket.label} ${windowName(bucket.window)}${binding ? ` · ${shared.t('runsOutFirst', locale)}` : ''}`;
+			const label = `${capName(bucket)}${binding ? ` · ${shared.t('runsOutFirst', locale)}` : ''}`;
 			$('binding-label').textContent = label;
 			renderWindow('binding',
 				{ utilization: bucket.pct, resets_at: bucket.resets_at }, label,
@@ -775,7 +782,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		// reached) while the popup is open, never on every re-render.
 		const alertLevel = !tightest ? 0 : tightest.pct >= 100 ? 2 : 100 - tightest.pct < 10 ? 1 : 0;
 		if (lastAlertLevel !== null && alertLevel > lastAlertLevel) {
-			const name = tightest.prefix === 'binding' ? `${bucket.label} ${windowName(bucket.window)}`
+			const name = tightest.prefix === 'binding' ? capName(bucket)
 				: tr(tightest.prefix === 'session' ? 'sessionShort' : 'weeklyShort');
 			announce(`${name}: ${alertLevel === 2 ? tr('limitReached') : pctText(tightest.pct)}`);
 		}
@@ -1072,12 +1079,20 @@ let settings = shared.normalizeSettings(demo?.settings);
 		await saveSettings($('badge-mode')); render();
 	});
 	const savePrice = async () => {
-		const price = parseFloat($('plan-price').value);
-		settings = shared.normalizeSettings({ ...settings, planPrice: price > 0 ? price : null, planCurrency: $('plan-currency').value || 'USD' });
-		await saveSettings($('plan-price')); render();
+		const field = $('plan-price');
+		const typed = String(field.value).trim();
+		// Letters in a number field read as '', which is not "cleared".
+		const ok = !field.validity?.badInput && (!typed || Number(typed) > 0);
+		setFieldError(['plan-price'], 'price-status', ok ? '' : tr('priceInvalid'));
+		if (!ok) return; // left as typed, to be corrected
+		settings = shared.normalizeSettings({ ...settings, planPrice: typed ? Number(typed) : null });
+		await saveSettings(field); render();
 	};
 	$('plan-price').addEventListener('change', savePrice);
-	$('plan-currency').addEventListener('change', savePrice);
+	$('plan-currency').addEventListener('change', async () => {
+		settings = shared.normalizeSettings({ ...settings, planCurrency: $('plan-currency').value || 'USD' });
+		await saveSettings($('plan-currency')); render();
+	});
 	$('alert-thresholds').addEventListener('change', async () => {
 		const typed = $('alert-thresholds').value.split(',').map((x) => x.trim().replace(/%$/, '')).filter(Boolean).map(Number);
 		// Anything unusable: the thresholds in force stay, and it says so.

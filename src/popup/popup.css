@@ -135,7 +135,6 @@ h1 { font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: u
 	font-variant-numeric: tabular-nums;
 }
 /* Hero text is neutral: the accent belongs to the tightest bar. */
-#messages-count { color: inherit; }
 #hero-sub { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
 /* One contextual action, only when low/binding. */
 #reset-alert { padding: 6px 12px; font-size: 12px; }
@@ -162,15 +161,15 @@ h1 { font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: u
 /* Nothing to show yet: one sentence, one button. */
 .cta {
 	justify-self: start; margin-top: -10px; padding: 7px 14px; border-radius: 999px;
-	font-weight: 600; background: var(--fg); color: var(--bg);
+	font-weight: 600; background: var(--fg); color: var(--bg); text-decoration: none;
 }
 #empty, #no-limits { margin: 0; color: var(--muted); font-size: 13px; }
 .warn-text { color: var(--status-risk-text); font-weight: 600; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 p { margin: 4px 0; }
-a { color: var(--accent-text); text-decoration: none; }
-a:hover { text-decoration: underline; }
+/* Underlined: colour alone does not set a link apart from the text. */
+a { color: var(--accent-text); text-underline-offset: 2px; }
 
 /* Sponsored: present only at the limit, clearly not ours. */
 #sponsored {
@@ -262,10 +261,6 @@ button:disabled { opacity: .45; cursor: default; }
 	border: 1px solid var(--line); background: var(--surface); cursor: pointer;
 }
 /* File inputs stay in the tab order; the label shows their focus. */
-.visually-hidden {
-	position: absolute; width: 1px; height: 1px; margin: 0; padding: 0;
-	overflow: hidden; clip-path: inset(50%); border: 0;
-}
 .import-label:focus-within { outline: 2.5px solid var(--focus); outline-offset: 2px; }
 /* Rows of file actions are secondary: outline only, no raised fill. */
 .details-body .button-row > button, .details-body .import-label {
@@ -354,7 +349,7 @@ select { width: 100%; }
 	#refresh.spinning { background: var(--track); color: var(--fg); }
 }
 @media (forced-colors: active) {
-	.fill { forced-color-adjust: none; background: Highlight; }
+	.fill, .fill.binding, .fill.low { forced-color-adjust: none; background: Highlight; opacity: 1; }
 	details > summary::after { forced-color-adjust: none; background: ButtonText; }
 	.bar { border: 1px solid CanvasText; }
 	.stack > div, .swatch, .heatmap > div, #sparkline { forced-color-adjust: none; }

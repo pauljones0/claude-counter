@@ -99,6 +99,15 @@ test('i18n: every key used by markup and UI code exists', () => {
 	}
 });
 
+test('markup: the English written in the page is the dictionary text', () => {
+	const { STRINGS } = makeUi('en').shared;
+	for (const html of [popupHtml, welcomeHtml]) {
+		for (const m of html.matchAll(/<\w+[^>]*\sdata-i18n="([^"]+)"[^>]*>([^<]*)/g)) {
+			assert.equal(m[2].replaceAll('&amp;', '&').trim(), STRINGS.en[m[1]], m[1]);
+		}
+	}
+});
+
 test('i18n: counted strings follow each language, limit names fit their sentence', () => {
 	const { shared } = makeUi('en');
 	const runs = (locale, n) => shared.tn('routinesLine', locale, n, { count: n });
@@ -194,9 +203,19 @@ test('in-page UI: progressbars, tooltips and refresh are exposed to assistive te
 	assert.equal(ui.sessionTooltip.style.visibility, 'hidden');
 	ui.refreshButton.listeners.click[0]({ stopPropagation() {} });
 	assert.equal(ui.liveSpan.textContent, 'Refreshing…');
+	assert.equal(ui.refreshButton.getAttribute('aria-disabled'), 'true');
+	assert.ok(!ui.refreshButton.disabled); // disabling would drop focus
 	await new Promise((r) => setTimeout(r, 0));
 	assert.equal(refreshed, 1);
+	assert.equal(ui.refreshButton.getAttribute('aria-disabled'), 'false');
 	assert.equal(ui.liveSpan.textContent, 'Session 27% left, Weekly 59% left');
+});
+
+test('in-page UI: the same message twice is still a change to a screen reader', () => {
+	const { ui } = makeUi('en-US');
+	const heard = [1, 2, 3].map(() => { ui._announce('Export failed.'); return ui.liveSpan.textContent; });
+	assert.deepEqual(heard.map((x) => x.trim()), Array(3).fill('Export failed.'));
+	assert.ok(heard[0] !== heard[1] && heard[1] !== heard[2]);
 });
 
 test('in-page UI: low limit is announced once, not on every update', () => {

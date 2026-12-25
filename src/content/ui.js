@@ -562,12 +562,20 @@
 			this.usageLine.appendChild(this.rowEnd);
 		}
 
+		/** The same words twice are no change to a screen reader; a
+		 * trailing no-break space makes them one. */
+		_announce(text) {
+			this.liveSpan.textContent = text && this.liveSpan.textContent === text ? `${text}\u00a0` : text;
+		}
+
 		async _refresh() {
 			if (!this.onUsageRefresh || this.refreshingUsage) return;
 			this.refreshingUsage = true;
 			this.refreshButton.classList.add('cc-refreshing');
+			// Not disabled: that would drop keyboard focus.
+			this.refreshButton.setAttribute('aria-disabled', 'true');
 			const before = this.usageUpdatedAtMs;
-			this.liveSpan.textContent = this._t('refreshing');
+			this._announce(this._t('refreshing'));
 			let ok = true;
 			try {
 				ok = (await this.onUsageRefresh()) !== false;
@@ -575,10 +583,11 @@
 				ok = false;
 			} finally {
 				this.refreshButton.classList.remove('cc-refreshing');
+				this.refreshButton.setAttribute('aria-disabled', 'false');
 				this.refreshingUsage = false;
 				this._setRefreshFailed(!ok && this.usageUpdatedAtMs === before && !!this.lastUsage);
-				this.liveSpan.textContent = [this.refreshFailed ? this._refreshFailedText() : '',
-					this._usageSummary()].filter(Boolean).join('. ');
+				this._announce([this.refreshFailed ? this._refreshFailedText() : '',
+					this._usageSummary()].filter(Boolean).join('. '));
 			}
 		}
 
@@ -600,7 +609,7 @@
 			clearTimeout(this._exportFailedTimer);
 			this.exportFailed = true;
 			setText(this.exportNote, this._t('exportFailed'));
-			this.liveSpan.textContent = this._t('exportFailed');
+			this._announce(this._t('exportFailed'));
 			this._exportFailedTimer = setTimeout(() => { this.exportFailed = false; this._renderHeader(); }, FAILURE_NOTE_MS);
 			this._renderHeader();
 		}
@@ -612,7 +621,7 @@
 			this.refused = refusal || null;
 			this.setUsage(this.lastUsage);
 			const text = this._refusedText();
-			if (text && this.settings?.showUsageBars !== false) this.liveSpan.textContent = text;
+			if (text && this.settings?.showUsageBars !== false) this._announce(text);
 		}
 
 		/** "Limit reached · Resets in ...", or '' once a newer reading or
@@ -639,7 +648,7 @@
 
 		/** "Opus weekly" */
 		_capName(cap) {
-			return `${cap.label} ${this._t(cap.window === 'session' ? 'windowSession' : 'windowWeekly')}`;
+			return this._t(cap.window === 'session' ? 'capSession' : 'capWeekly', { label: cap.label });
 		}
 
 		_setupTooltips() {
@@ -835,7 +844,7 @@
 			setTitle(this.preSendSpan, !show || warn || locale !== 'en' ? '' : forecast.label);
 			// Spoken when the warning appears, not on every keystroke.
 			const spoken = show && warn;
-			if (spoken && !this._warnedDraft) this.liveSpan.textContent = warnText;
+			if (spoken && !this._warnedDraft) this._announce(warnText);
 			this._warnedDraft = spoken;
 			this.preSendSpan.classList.toggle('cc-hidden', !show);
 			this.preSendSpan.classList.toggle('cc-pace--risk', !!warn);
@@ -922,7 +931,7 @@
 				const partKeys = { history: 'partHistory', tools: 'partTools', files: 'partFiles', project: 'partProject' };
 				const lines = [
 					this._t('contextOf', { pct: Math.round(metrics.composition.pct), limit: (metrics.contextLimit || 200000).toLocaleString(locale) }),
-					metrics.composition.parts.map((x) => `${partKeys[x.key] ? this._t(partKeys[x.key]) : x.key} ${Math.round(x.pctOfUsed)}%`).join(' · '),
+					metrics.composition.parts.map((x) => `${partKeys[x.key] ? this._t(partKeys[x.key]) : x.key} ${this._t('pctValue', { n: Math.round(x.pctOfUsed) })}`).join(' · '),
 					metrics.turnsToFull ? this._t('turnsToFull', { low: metrics.turnsToFull.turnsP90, high: metrics.turnsToFull.turnsP50 }) : '',
 					metrics.compaction?.compacted ? this._t('compactionDetected') : '',
 					this._t('estimateTiers')
@@ -1141,7 +1150,7 @@
 			this._alertLevel = level;
 			if (before === undefined || level <= before || this.settings?.showUsageBars === false) return;
 			const name = key === 'five_hour' ? this._t('inpageSession') : key === 'seven_day' ? this._t('inpageWeekly') : label;
-			this.liveSpan.textContent = `${name}: ${level === 2 ? this._t('limitReached') : this._pct(pct)}`;
+			this._announce(`${name}: ${level === 2 ? this._t('limitReached') : this._pct(pct)}`);
 		}
 
 		tick() {

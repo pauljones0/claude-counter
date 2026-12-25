@@ -575,7 +575,7 @@ test('settings undo and refused fields: focus, announcements and error links', a
 	assert.equal($('live').textContent, 'Previous settings restored.');
 	const html = read('src/popup/popup.html');
 	for (const [field, status] of [['alert-thresholds', 'thresholds-status'], ['peak-start', 'peak-hours-status'], ['peak-end', 'peak-hours-status'],
-		['peak-multiplier', 'multiplier-status'], ['work-start', 'work-hours-status'], ['work-end', 'work-hours-status']]) {
+		['peak-multiplier', 'multiplier-status'], ['work-start', 'work-hours-status'], ['work-end', 'work-hours-status'], ['plan-price', 'price-status']]) {
 		assert.match(html.match(new RegExp(`<input id="${field}"[^>]*>`))[0], new RegExp(`aria-describedby="${status}"`));
 		assert.ok(html.includes(`<p id="${status}"`));
 	}
@@ -619,14 +619,45 @@ const sends = (extra = {}) => Array.from({ length: 11 }, (_, i) => ({ t: now - (
 
 test('hero: names the week when it runs out first, and the open chat when it is large', async () => {
 	const week = await openPopup({ stored: { ccSnapshot: usageSnap(40, 97), ccHistory: sends() } });
-	assert.equal(week.$('messages-label').textContent, 'messages left this week.');
+	assert.equal(week.$('messages-left').textContent, 'About 3 messages left this week.');
 	const history = sends({ contextTokens: 20000 });
 	const context = (updatedAt) => ({ planningTokens: 80000, updatedAt });
 	const large = await openPopup({ stored: { ccSnapshot: usageSnap(40, 20), ccHistory: history, ccContext: context(now) } });
-	assert.equal(large.$('messages-count').textContent, 'About 4');
+	assert.equal(large.$('messages-left').textContent, 'About 4 messages left this session.');
 	assert.equal(large.$('hero-sub').textContent, 'In your open chat. About 15 in a new one.');
 	const old = await openPopup({ stored: { ccSnapshot: usageSnap(40, 20), ccHistory: history, ccContext: context(now - 5 * 3600000) } });
 	assert.equal(old.$('hero-sub').textContent, 'At your usual length.');
+});
+
+test('hero: one whole sentence, in the word order of each language', async () => {
+	const left = async (language, session) => (await openPopup({
+		stored: { ccSettings: { language }, ccSnapshot: usageSnap(session, 20), ccHistory: sends() }
+	})).$('messages-left').textContent;
+	assert.match(await left('en', 40), /^About \d+(–\d+)? messages left this session\.$/);
+	assert.match(await left('es', 40), /^Quedan unos \d+(–\d+)? mensajes en esta sesión\.$/);
+	assert.match(await left('ja', 40), /^このセッションで送れるのは約\d+(–\d+)?通です。$/);
+	assert.equal(await left('en', 100), 'No messages left this session.');
+	assert.equal(await left('de', 100), 'Keine Nachrichten in dieser Sitzung übrig.');
+});
+
+test('settings: an unusable price is refused by name, and currency saves on its own', async () => {
+	const { $, store } = await openPopup({ stored: { ccSettings: { planPrice: 20, planCurrency: 'USD' } } });
+	$('plan-price').value = '-5';
+	await $('plan-price').fire('change');
+	assert.equal(store.ccSettings.planPrice, 20);
+	assert.equal($('plan-price').value, '-5'); // left to be corrected
+	assert.equal($('plan-price').attributes['aria-invalid'], 'true');
+	assert.match($('price-status').textContent, /^Not saved/);
+	assert.equal($('live').textContent, $('price-status').textContent);
+	$('plan-currency').value = 'EUR';
+	await $('plan-currency').fire('change');
+	assert.equal(store.ccSettings.planCurrency, 'EUR');
+	assert.equal(store.ccSettings.planPrice, 20);
+	$('plan-price').value = '';
+	await $('plan-price').fire('change');
+	assert.equal(store.ccSettings.planPrice, null);
+	assert.equal($('plan-price').attributes['aria-invalid'], 'false');
+	assert.equal($('price-status').hidden, true);
 });
 
 test('popup: a window past its reset shows "Reset due", not the old number', async () => {

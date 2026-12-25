@@ -17,8 +17,8 @@
 			shared.tf('resetsIn', locale, { duration: shared.formatDurationPrecise(64 * 60000, locale), clock: clock(2, 33) }),
 			shared.tf('resetsDay', locale, { day, days: 3, clock: clock(3, 29) })
 		];
-		set('.mock-count', `${t('about')} 5`);
-		set('.mock-messages-label', t('messagesLeftSession'));
+		const hero = shared.tn('heroSession', locale, 5, { n: 5 });
+		set('.mock-messages', hero);
 		set('.mock-sub', t('usualLength'));
 		set('.mock-label', t('session'), t('weekly'));
 		all('.mock-pct').forEach((el, i) => el.replaceChildren(...shared.pctParts([27, 59][i], true, locale).map((part) => {
@@ -32,7 +32,7 @@
 		const pct = (n) => shared.tf('pctLeft', locale, { n });
 		set('.mock-line-text', `${t('inpageSession')} ${pct(27)}`, `${t('inpageWeekly')} ${pct(59)}`);
 		document.querySelector('.preview')?.setAttribute('aria-label',
-			`${t('welcomeExample')}: ${t('about')} 5 ${t('messagesLeftSession')} ${t('usualLength')} `
+			`${t('welcomeExample')}: ${hero} ${t('usualLength')} `
 			+ `${t('session')}: ${pct(27)}, ${resets[0]}. ${t('weekly')}: ${pct(59)}, ${resets[1]}.`);
 		set('.step-done', t('stepDone'));
 	};
@@ -93,9 +93,11 @@
 
 	async function enableAlerts() {
 		const status = document.getElementById('alerts-status');
-		const say = (key) => {
-			status.textContent = key ? shared.t(key, document.documentElement.lang) : '';
-			status.hidden = !key;
+		const locale = document.documentElement.lang;
+		// Never hidden, only empty: a live region that appears together
+		// with its text is often not announced.
+		const say = (key, extra = '') => {
+			status.textContent = key ? shared.t(key, locale) + extra : '';
 		};
 		say('');
 		// First, while the click still counts as a user gesture.
@@ -108,9 +110,8 @@
 				write: { ccSettings: { ...shared.normalizeSettings(ccSettings), alerts: true } }
 			});
 			if (!res?.ok) throw new Error(res?.error);
-			const thresholds = shared.normalizeSettings(ccSettings).alertThresholds.map((n) => `${n}%`).join(' / ');
-			say('stepDone');
-			status.textContent += ` · ${shared.tf('alertsAt', document.documentElement.lang, { thresholds })}`;
+			const thresholds = shared.normalizeSettings(ccSettings).alertThresholds.map((n) => shared.tf('pctValue', locale, { n })).join(' / ');
+			say('stepDone', ` · ${shared.tf('alertsAt', locale, { thresholds })}`);
 			status.focus?.(); // the button that had it is hidden once alerts are on
 		} catch { say('saveFailed'); }
 	}
