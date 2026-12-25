@@ -27,12 +27,18 @@
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 
 	/** Drafts below this size get no in-page preview (noise). */
-	const DRAFT_PREVIEW_MIN_TOKENS = 200;
+	const DRAFT_PREVIEW_MIN_TOKENS = 1000;
 
 	/** A model cap earns a third bar only once half of it is gone. */
 	const CAP_BAR_MIN_PCT = 50;
 	/** Hovering past the row must not pop anything open. */
 	const TOOLTIP_DELAY_MS = 350;
+	/** How long a "could not ..." message stays before the row is quiet again. */
+	const FAILURE_NOTE_MS = 8000;
+	/** A missing message box is normal while a page loads. */
+	const PILL_GRACE_MS = 10000;
+	/** Pages with a message box; elsewhere there is nothing to stand in for. */
+	const COMPOSER_PATH = /^\/(?:$|new\b|chat\/|project\/)/;
 
 	const ICONS = {
 		reload: 'M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.7 1.8v3h-3',
@@ -226,6 +232,7 @@
 			this.staleSpan = null;
 			this.sponsoredLine = null;
 			this.lastUsage = null;
+			this.refused = null; // {at, resetsAtMs} of the last refused message
 			this.onSponsoredDismiss = null;
 			this.onExportConversation = null;
 			this.onCompactChange = null;
@@ -266,8 +273,13 @@
 
 		/** The model cap worth a place on the page, or null. */
 		_rowCap(usage = this.lastUsage) {
-			const cap = CC.shared?.bindingBucket?.(usage);
-			return cap && cap.pct >= CAP_BAR_MIN_PCT ? cap : null;
+			const cap = CC.shared?.bindingBucket?.(usage, { lone: true });
+			return cap && (cap.pct >= CAP_BAR_MIN_PCT || this._isLoneCap(usage)) ? cap : null;
+		}
+
+		/** Some accounts report model caps and no session/weekly window. */
+		_isLoneCap(usage) {
+			return ![usage?.five_hour, usage?.seven_day].some((w) => typeof w?.utilization === 'number');
 		}
 
 		/** Static labels; re-run when the language setting changes. */
@@ -330,6 +342,8 @@
 				e.stopPropagation();
 				if (this.onExportConversation) this.onExportConversation();
 			});
+			this.exportNote = document.createElement('span');
+			this.exportNote.className = 'cc-stale';
 
 			// Usage line (session + weekly)
 			this._initUsageLine();
@@ -372,8 +386,10 @@
 		}
 
 		_checkAttached() {
-			const usageMissing = this.usageLine && this.lastUsage && !document.contains(this.usageLine);
+			const usageMissing = this.usageLine && (this.lastUsage || this._refusedText())
+				&& !document.contains(this.usageLine);
 			const headerMissing = this.hasConversation && !document.contains(this.headerContainer);
+			if (!usageMissing) this._missingSinceMs = null;
 			if (!usageMissing && !headerMissing) {
 				this.floating?.hide();
 				return;
@@ -381,15 +397,26 @@
 			// Only what is missing: re-anchoring the usage row reads
 			// computed styles, too costly to repeat for a lost header.
 			if (headerMissing) this.attachHeader();
-			if (!usageMissing || this.attachUsageLine()) this.floating?.hide();
-			else this._showFloating();
+			if (!usageMissing || this.attachUsageLine()) {
+				this._missingSinceMs = null;
+				this.floating?.hide();
+				return;
+			}
+			this._missingSinceMs ??= Date.now();
+			if (Date.now() - this._missingSinceMs >= PILL_GRACE_MS || !this._expectsComposer()) this._showFloating();
+		}
+
+		_expectsComposer() {
+			const path = globalThis.location?.pathname;
+			return typeof path !== 'string' || COMPOSER_PATH.test(path);
 		}
 
 		_showFloating() {
 			if (!CC.floating) return;
-			// Bars turned off, or nothing to say: no pill either.
+			// Bars turned off, nothing to say, or a page without a message
+			// box (settings, chat list): no pill either.
 			const text = this._floatingText();
-			if (!text || this.settings?.showUsageBars === false) {
+			if (!text || this.settings?.showUsageBars === false || !this._expectsComposer()) {
 				this.floating?.hide();
 				return;
 			}
@@ -403,7 +430,10 @@
 			if (globalThis.document) this.floating.setDark(this._isDark());
 		}
 
+		/** The tightest limit only: the pill floats over the page. */
 		_floatingText() {
+			const refused = this._refusedText();
+			if (refused) return refused;
 			const limits = [];
 			const locale = this._locale();
 			for (const [key, label] of [['five_hour', 'inpageSession'], ['seven_day', 'inpageWeekly']]) {
@@ -413,11 +443,7 @@
 			}
 			const cap = this._rowCap();
 			if (cap) limits.push({ pct: cap.pct, text: `${cap.label} ${this._pct(cap.pct)}` });
-			if (!limits.length) return '';
-			// Narrow windows have no free corner: say only what matters most.
-			const shown = globalThis.innerWidth <= 1100
-				? [limits.reduce((a, b) => (b.pct > a.pct ? b : a))] : limits;
-			return `Claude · ${shown.map((l) => l.text).join(' · ')}`;
+			return limits.length ? limits.reduce((a, b) => (b.pct > a.pct ? b : a)).text : '';
 		}
 
 		_initUsageLine() {
@@ -532,10 +558,54 @@
 			} finally {
 				this.refreshButton.classList.remove('cc-refreshing');
 				this.refreshingUsage = false;
-				this.liveSpan.textContent = [!ok && this.usageUpdatedAtMs === before && this.lastUsage
-					? this._t('oldNumbers', { age: CC.shared.formatAge(before, Date.now(), this._locale()) }) : '',
-				this._usageSummary()].filter(Boolean).join('. ');
+				this._setRefreshFailed(!ok && this.usageUpdatedAtMs === before && !!this.lastUsage);
+				this.liveSpan.textContent = [this.refreshFailed ? this._refreshFailedText() : '',
+					this._usageSummary()].filter(Boolean).join('. ');
 			}
+		}
+
+		/** Asked for and not delivered: say so on the row, then clear it. */
+		_setRefreshFailed(failed) {
+			clearTimeout(this._refreshFailedTimer);
+			this.refreshFailed = failed;
+			if (failed) this._refreshFailedTimer = setTimeout(() => this._setRefreshFailed(false), FAILURE_NOTE_MS);
+			this._renderStale();
+			this._arrangeNotes();
+		}
+
+		_refreshFailedText() {
+			return this._t('refreshFailed', { age: CC.shared.formatAge(this.usageUpdatedAtMs, Date.now(), this._locale()) });
+		}
+
+		/** The conversation export produced no file. */
+		showExportFailed() {
+			clearTimeout(this._exportFailedTimer);
+			this.exportFailed = true;
+			setText(this.exportNote, this._t('exportFailed'));
+			this.liveSpan.textContent = this._t('exportFailed');
+			this._exportFailedTimer = setTimeout(() => { this.exportFailed = false; this._renderHeader(); }, FAILURE_NOTE_MS);
+			this._renderHeader();
+		}
+
+		/** claude.ai refused a message: {at, resetsAtMs}, or null to forget
+		 * it. The bars still hold the reading from before the refusal. */
+		setRefused(refusal) {
+			if (refusal && refusal.at === this.refused?.at) return; // echo of our own write
+			this.refused = refusal || null;
+			this.setUsage(this.lastUsage);
+			const text = this._refusedText();
+			if (text && this.settings?.showUsageBars !== false) this.liveSpan.textContent = text;
+		}
+
+		/** "Limit reached · Resets in ...", or '' once a newer reading or
+		 * the reset has overtaken it, or a window already says it. */
+		_refusedText() {
+			const r = this.refused;
+			if (!r || !CC.shared || r.at < (this.usageUpdatedAtMs || 0)
+				|| (r.resetsAtMs && r.resetsAtMs <= Date.now())
+				|| CC.shared.bindingUsage(this.lastUsage)?.pct >= 100) return '';
+			return [this._t('limitReached'), r.resetsAtMs
+				? CC.shared.resetLabel(r.resetsAtMs, Date.now(), this._locale()) : ''].filter(Boolean).join(' · ');
 		}
 
 		_usageSummary() {
@@ -701,6 +771,12 @@
 			if (this.reloadNeeded) {
 				this.staleSpan.classList.remove('cc-hidden');
 				setText(this.staleSpan, this._t('reloadTab'));
+				return;
+			}
+			const urgent = this._refusedText() || (this.refreshFailed ? this._refreshFailedText() : '');
+			if (urgent) {
+				this.staleSpan.classList.remove('cc-hidden');
+				setText(this.staleSpan, urgent);
 				return;
 			}
 			const stale = this.lastUsage && CC.shared.isStale(this.usageUpdatedAtMs);
@@ -886,11 +962,12 @@
 			this.exportButton?.classList.toggle('cc-hidden', !showExport);
 
 			// Children update in place; rebuild only when the layout changes.
-			const headerKey = [hasTokens, hasCache, showExport].join('|');
+			const showNote = showExport && !!this.exportFailed;
+			const headerKey = [hasTokens, hasCache, showExport, showNote].join('|');
 			if (headerKey === this._headerKey) return;
 			this._headerKey = headerKey;
 			const items = [hasTokens && this.lengthGroup, hasCache && this.cachedDisplay,
-				showExport && this.exportButton].filter(Boolean);
+				showExport && this.exportButton, showNote && this.exportNote].filter(Boolean);
 			this.headerDisplay.replaceChildren(...items);
 			this.headerContainer.replaceChildren(...(items.length ? [this.headerDisplay] : []));
 		}
@@ -901,14 +978,14 @@
 			this.applyTheme();
 			const session = usage?.five_hour || null;
 			const weekly = usage?.seven_day || null;
-			const hasAnyUsage =
-				!!(session && typeof session.utilization === 'number') || !!(weekly && typeof weekly.utilization === 'number') ||
-				!!(usage?.buckets?.length);
+			// Strictly tighter than both windows, or null.
+			const modelBind = this._rowCap(usage);
+			const refused = this._refusedText();
+			const hasAnyUsage = typeof session?.utilization === 'number' || typeof weekly?.utilization === 'number'
+				|| !!modelBind || !!refused;
 			this.usageLine?.classList.toggle('cc-hidden', !hasAnyUsage || (this.settings && !this.settings.showUsageBars));
 
 			const binding = CC.shared?.bindingUsage ? CC.shared.bindingUsage(usage) : null;
-			// Strictly tighter than both windows, or null.
-			const modelBind = this._rowCap(usage);
 			const leadLeft = !this.settings || this.settings.usageDisplay !== 'used';
 			const locale = this._locale();
 			const plainPct = (raw) => this._pct(raw);
@@ -925,7 +1002,8 @@
 				const atLimit = rawPct >= 100;
 				// One reset on the row: the tightest window's, or any that
 				// is used up. The other stays one hover/focus away.
-				const showReset = reset && (isTightest || atLimit);
+				// A refusal names its own reset, so the row still has just one.
+				const showReset = reset && (atLimit || (isTightest && !refused));
 				const state = atLimit ? `· ${this._t('limitReached')}` : plainPct(rawPct);
 				const changed = setText(span, `${label} ${state}${showReset ? ` · ${reset}` : ''}`);
 				span.classList.toggle('cc-binding', !!isBinding);
@@ -982,7 +1060,7 @@
 				const name = this._capName(modelBind);
 				if (this.bucketBar.getAttribute?.('aria-label') !== name) this.bucketBar.setAttribute('aria-label', name);
 				applyWindow(this.bucketGroup, this.bucketUsageSpan, this.bucketBar, this.bucketBarFill, this.bucketTooltip,
-					name, { utilization: modelBind.pct, resets_at: modelBind.resets_at }, true, true);
+					name, { utilization: modelBind.pct, resets_at: modelBind.resets_at }, !this._isLoneCap(usage), true);
 			}
 
 			// Per-model/extra buckets + credits/routines, only when present.

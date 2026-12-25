@@ -8,8 +8,9 @@
  * data-cc so the shared MutationObserver ignores it. While visible
  * it retries anchoring every 30s via the onRetry callback and hides
  * itself once the real UI attaches. The × hides it for this tab,
- * reloads included. On narrow windows, where the message box spans the bottom
- * edge, it sits under the header instead of over the send button.
+ * reloads included. Only wide windows have a free corner beside the
+ * message column; on narrower ones the pill would sit on the send button
+ * or the conversation, so it stays away and the toolbar badge remains.
  */
 (() => {
 	'use strict';
@@ -33,8 +34,8 @@
 			const shadow = host.attachShadow({ mode: 'closed' });
 			const style = document.createElement('style');
 			style.textContent = [
-				':host{position:fixed;right:12px;bottom:12px;z-index:40;max-width:calc(100vw - 24px)}',
-				'@media (max-width:1100px){:host{bottom:auto;top:60px}}',
+				':host{position:fixed;right:12px;bottom:12px;z-index:40;max-width:200px}',
+				'@media (max-width:1399px){:host{display:none}}',
 				'.pill{display:flex;align-items:center;font:12px/1.4 system-ui,sans-serif;background:#fff;color:#4f4c42;',
 				'border:1px solid #ddd6c4;border-radius:999px;font-variant-numeric:tabular-nums}',
 				'button{font:inherit;color:inherit;background:none;border:0;border-radius:999px;cursor:pointer;min-height:26px}',

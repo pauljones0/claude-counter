@@ -165,6 +165,8 @@ test('a write the background refuses is never forced or reported as done', async
 	$('effort-level').value = 'high';
 	await $('effort-level').fire('change');
 	assert.equal($('effort-level').value, 'low'); // shows what is in force
+	assert.equal($('save-status').textContent, 'Could not save. Nothing was changed.');
+	assert.equal($('effort-level').followedBy, $('save-status'));
 	assert.deepEqual(warnings, ['Claude Counter: settings not saved Error: Storage write refused: disk']);
 	assert.deepEqual(store, before);
 });
@@ -184,23 +186,74 @@ test('backup import survives a refused prompt; held permission is not re-asked',
 	const backup = { kind: 'claude-counter-backup', version: 1, settings: { alerts: true, theme: 'dark' }, history: [{ t: now - 1000, session: 2, weekly: 2 }] };
 	const refused = await openPopup({ permissions: { request: async () => { throw new Error('user gesture'); } } });
 	await refused.$('import-backup').fire('change', file(backup));
+	await refused.$('import-confirm').fire('click');
 	assert.equal(refused.store.ccSettings.alerts, false);
 	assert.equal(refused.store.ccSettings.theme, 'dark');
 	assert.equal(refused.store.ccHistory.length, 1);
 	assert.match(refused.$('details-status').textContent, /^Backup imported.*alerts stay off\.$/);
 	const held = await openPopup({ permissions: { contains: async () => true, request: async () => assert.fail('asked again') } });
 	await held.$('import-backup').fire('change', file(backup));
+	await held.$('import-confirm').fire('click');
 	assert.equal(held.store.ccSettings.alerts, true);
 });
 
 test('settings: unusable thresholds keep the old ones; dependents follow their parent', async () => {
-	const { $, store } = await openPopup({ stored: { ccSettings: { alerts: true, alertThresholds: [60], showBadge: false, peakMode: 'off' } } });
+	const { $, setting, store } = await openPopup({ stored: { ccSettings: { alerts: true, alertThresholds: [60], showBadge: false, peakMode: 'off' } } });
 	$('alert-thresholds').value = 'abc';
 	await $('alert-thresholds').fire('change');
 	assert.deepEqual(store.ccSettings.alertThresholds, [60]);
 	assert.equal($('alert-thresholds').value, '60');
 	for (const id of ['badge-mode', 'peak-start', 'peak-end', 'peak-multiplier']) assert.equal($(id).disabled, true, id);
+	// "Off" used to be a choice in the list too: one switch now.
+	assert.equal($('peak-mode').disabled, true);
+	assert.equal(setting('showPeak').checked, false);
+	setting('showPeak').checked = true;
+	await setting('showPeak').fire('change');
+	assert.equal(store.ccSettings.peakMode, 'pacific');
 	assert.equal($('peak-mode').disabled, false);
+});
+
+test('backup import: nothing is written before Import, and Cancel leaves no trace', async () => {
+	const backup = { kind: 'claude-counter-backup', version: 1, settings: { theme: 'dark' }, history: [{ t: now - 1000, session: 2, weekly: 2 }] };
+	const { $, store } = await openPopup();
+	await $('import-backup').fire('change', file(backup));
+	assert.equal($('import-preview').hidden, false);
+	assert.match($('import-summary').textContent, /1 history points/);
+	assert.deepEqual(store, {});
+	await $('import-cancel').fire('click');
+	assert.equal($('import-preview').hidden, true);
+	await $('import-confirm').fire('click');
+	assert.deepEqual(store, {}, 'a cancelled file cannot be imported');
+	await $('import-backup').fire('change', file(backup));
+	await $('import-confirm').fire('click');
+	assert.equal(store.ccSettings.theme, 'dark');
+	assert.equal(store.ccHistory.length, 1);
+	assert.equal($('import-preview').hidden, true);
+	assert.match($('details-status').textContent, /^Backup imported/);
+	assert.equal($('settings-undo').hidden, false);
+});
+
+test('limit refused: the hero says so until the reset, whatever the old numbers were', async () => {
+	const refusedSnap = (extra) => ({ ...usageSnap(40, 20), state: 'limit-refused', fetchedAt: now, resetsAtMs: now + 3600000, ...extra });
+	const { $ } = await openPopup({ stored: { ccSnapshot: refusedSnap() } });
+	assert.equal($('hero').hidden, false);
+	assert.equal($('messages-left').hidden, true);
+	assert.match($('verdict-text').textContent, /^Limit reached · Resets in 1h/);
+	assert.equal($('freshness').textContent, 'Updated just now');
+	const bare = await openPopup({ stored: { ccSnapshot: refusedSnap({ usage: null }) } });
+	assert.equal(bare.$('hero').hidden, false);
+	assert.equal(bare.$('empty').hidden, true);
+	assert.equal(bare.$('freshness').hidden, true);
+	const over = await openPopup({ stored: { ccSnapshot: refusedSnap({ resetsAtMs: now - 1000 }) } });
+	assert.doesNotMatch(over.$('verdict-text').textContent, /Limit reached/);
+});
+
+test('reset alert is not offered when no reset is known', async () => {
+	const snap = usageSnap(95, 40);
+	snap.usage.five_hour.resets_at = null;
+	snap.usage.seven_day.resets_at = null;
+	const { $ } = await openPopup({ stored: { ccSnapshot: snap, ccSettings: { queueReminder: true } } });
+	assert.equal($('reset-alert').hidden, true);
 });
 
 test('import pickers stay keyboard reachable', () => {
@@ -320,5 +373,130 @@ test('floating pill respects the bars toggle and % used, and is never empty', ()
 	ui._showFloating();
 	ui.settings = { ...ui.settings, showUsageBars: false };
 	ui._showFloating();
-	assert.deepEqual(calls, ['Claude · Session 27% left · Weekly 59% left', 'Claude · Session 73% used · Weekly 41% used', null]);
+	assert.deepEqual(calls, ['Session 27% left', 'Session 73% used', null]);
+});
+
+/** The real CounterUI on the small DOM above, with controllable time. */
+function openRow({ pathname } = {}) {
+	const attached = [];
+	const timers = [];
+	let at = now;
+	class Clock extends Date { static now() { return at; } }
+	class Node extends El {
+		constructor(tag) { super(tag); this.tabIndex = -1; }
+		hasAttribute(k) { return k in this.attributes; }
+	}
+	const body = new Node('body');
+	const context = vm.createContext({
+		navigator: { language: 'en-US' }, Date: Clock, Math, Intl, ...(pathname && { location: { pathname } }),
+		setTimeout: (fn) => timers.push(fn), clearTimeout() {},
+		document: { body, documentElement: new Node('html'), addEventListener() {}, querySelector: () => null,
+			contains: (el) => attached.includes(el), createElement: (tag) => new Node(tag), createElementNS: (_, tag) => new Node(tag) }
+	});
+	for (const f of ['core', 'usage', 'i18n']) runSource(`src/shared/${f}.js`, context);
+	runSource('src/content/constants.js', context);
+	runSource('src/content/ui.js', context);
+	const CC = context.ClaudeCounter;
+	const pill = [];
+	CC.floating = { createFloatingPill: () => ({ show: (t) => pill.push(t), hide: () => pill.push(null), setDark() {}, isVisible: () => false }) };
+	const ui = new CC.ui.CounterUI();
+	ui.initialize();
+	return { ui, pill, timers, advance: (ms) => { at += ms; } };
+}
+const isShown = (el) => !el.classList.contains('cc-hidden') && !el.classList.contains('cc-outranked');
+
+test('in-page: a refused message says Limit reached with one reset, until a newer reading', () => {
+	const { ui, advance } = openRow();
+	ui.setUsage(usageSnap(40, 20).usage, now);
+	assert.match(ui.sessionUsageSpan.textContent, /Resets in/);
+	advance(1000);
+	ui.setRefused({ at: now + 1000, resetsAtMs: now + 7200000 });
+	assert.ok(isShown(ui.staleSpan));
+	assert.match(ui.staleSpan.textContent, /^Limit reached · Resets in (?:1h 59m|2h 00m)/);
+	assert.equal(ui.sessionUsageSpan.textContent, 'Session 60% left');
+	assert.match(ui.liveSpan.textContent, /^Limit reached/);
+	ui.setUsage(ui.lastUsage, now + 2000);
+	assert.ok(!isShown(ui.staleSpan));
+	// Without any reading the row still appears; the reset clears it.
+	const bare = openRow();
+	bare.ui.setRefused({ at: now, resetsAtMs: now + 60000 });
+	assert.ok(isShown(bare.ui.usageLine));
+	bare.advance(61000);
+	bare.ui.setUsage(null);
+	assert.ok(!isShown(bare.ui.usageLine));
+	// A window already at its limit is not told twice.
+	const full = openRow();
+	full.ui.setUsage(usageSnap(100, 20).usage, now);
+	full.ui.setRefused({ at: now, resetsAtMs: null });
+	assert.ok(!isShown(full.ui.staleSpan));
+});
+
+test('in-page: failed refresh and failed export say so, then go quiet', async () => {
+	const { ui, timers } = openRow();
+	ui.setUsage(usageSnap(40, 20).usage, now);
+	ui.onUsageRefresh = async () => false;
+	await ui._refresh();
+	assert.ok(isShown(ui.staleSpan));
+	assert.match(ui.staleSpan.textContent, /^Could not refresh/);
+	assert.match(ui.liveSpan.textContent, /^Could not refresh/);
+	timers.pop()();
+	assert.ok(!isShown(ui.staleSpan));
+	ui.setConversationMetrics({ totalTokens: 1000 });
+	ui.showExportFailed();
+	assert.match(ui.headerContainer.textContent, /Export failed/);
+	timers.pop()();
+	assert.doesNotMatch(ui.headerContainer.textContent, /Export failed/);
+});
+
+test('in-page: an account with only model caps gets a bar, never a row of bare buttons', () => {
+	const { ui } = openRow();
+	ui.setUsage({ buckets: [{ key: 'seven_day_opus', label: 'Opus', pct: 12, resets_at: null }] }, now);
+	assert.ok(isShown(ui.usageLine));
+	assert.ok(isShown(ui.bucketGroup));
+	assert.equal(ui.bucketUsageSpan.textContent, 'Opus weekly 88% left');
+	ui.setUsage({ buckets: [{ key: 'x', label: 'X', pct: null }] }, now);
+	assert.ok(!isShown(ui.usageLine));
+});
+
+test('floating pill: waits out page load and stays off pages without a message box', () => {
+	const chat = openRow({ pathname: '/chat/abc' });
+	chat.ui.setUsage(usageSnap(73, 41).usage, now);
+	chat.ui._checkAttached();
+	assert.deepEqual(chat.pill, []);
+	chat.advance(10000);
+	chat.ui._checkAttached();
+	assert.deepEqual(chat.pill, ['Session 27% left']);
+	const list = openRow({ pathname: '/recents' });
+	list.ui.setUsage(usageSnap(73, 41).usage, now);
+	list.ui._checkAttached();
+	list.advance(10000);
+	list.ui._checkAttached();
+	assert.deepEqual(list.pill, []);
+	// Narrow windows have no free corner to float in.
+	assert.match(read('src/content/ui-floating.js'), /max-width:1399px\)\{:host\{display:none\}/);
+});
+
+test('welcome: turning alerts on confirms it and moves focus; the saved theme applies', async () => {
+	const els = { 'alerts-status': new El('p'), 'enable-alerts': new El('button'), shortcut: new El('p') };
+	let focused = null;
+	els['alerts-status'].focus = () => { focused = 'alerts-status'; };
+	const root = new El('html');
+	const store = { ccSettings: { theme: 'dark' } };
+	const context = vm.createContext({
+		navigator: { language: 'en-US' },
+		document: { documentElement: root, querySelectorAll: () => [], querySelector: () => null, getElementById: (id) => els[id] || null },
+		chrome: {
+			permissions: { request: async () => true },
+			runtime: { sendMessage: async ({ write }) => { Object.assign(store, clone(write)); return { ok: true }; } },
+			storage: { local: { get: async () => clone(store) }, onChanged: { addListener() {} } }
+		}
+	});
+	for (const f of ['core', 'usage', 'i18n', 'i18n-extension']) runSource(`src/shared/${f}.js`, context);
+	runSource('src/welcome/welcome.js', context);
+	await flush();
+	assert.equal(root.dataset.theme, 'dark');
+	await els['enable-alerts'].fire('click');
+	assert.equal(store.ccSettings.alerts, true);
+	assert.equal(els['alerts-status'].textContent, 'Done · Alerts at 80% / 95%');
+	assert.equal(focused, 'alerts-status');
 });

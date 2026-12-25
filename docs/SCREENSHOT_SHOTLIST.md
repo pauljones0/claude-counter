@@ -123,7 +123,7 @@ each 2x original.
 
 - **File:** `screenshot-3-1280x800.png`
 - **State:** straight after shot 2, no message sent in between. Set claude.ai
-  to dark and the popup theme to Dark (Settings → Show → Theme; it does not
+  to dark and the popup theme to Dark (Settings → Show → Popup theme; it does not
   follow claude.ai), then close Settings. Popup open over the chat without
   covering the bars.
 - **Must show:** the in-page bars and the popup in one frame, both dark.
@@ -146,8 +146,8 @@ each 2x original.
 - **File:** `screenshot-5-1280x800.png`
 - **State:** both themes still Light. Settings open, Details closed, scrolled
   so the Settings heading is near the top. Alerts off (the default).
-- **Must show:** the Show group, with Theme and Language, and as much of the
-  Alerts group as fits. Leave Forecast and Advanced closed.
+- **Must show:** the Show group, with Popup theme and Language, and as much of the
+  Alerts group as fits. Leave Details and forecast and Advanced closed.
 - **Reject if:** Settings is closed, or the view could pass for shot 2.
 - **Caption:** Choose what to show. Settings stay in your browser.
 

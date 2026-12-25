@@ -137,11 +137,12 @@
 	 * bucket with a sanitized label and its window word, so the
 	 * popup can give it a bar + reset instead of a text-only line.
 	 */
-	function bindingBucket(usage) {
+	function bindingBucket(usage, { lone = false } = {}) {
 		const mains = [windowPct(usage?.five_hour), windowPct(usage?.seven_day)]
 			.filter((p) => p !== null);
-		if (!mains.length) return null;
-		const mainMax = Math.max(...mains);
+		// lone: with no session/weekly window, the tightest cap counts.
+		if (!mains.length && !lone) return null;
+		const mainMax = Math.max(-1, ...mains);
 		let best = null;
 		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
 			if (!b || typeof b.pct !== 'number' || !Number.isFinite(b.pct)) continue;
