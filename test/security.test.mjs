@@ -267,10 +267,12 @@ test('bridge client: an event held back by the rate limit is validated before de
 	bridge.on('cc:measured_usage', (usage) => got.push(usage.input_tokens));
 	const measured = (n) => ({ cc: 'ClaudeCounter', type: 'cc:measured_usage', payload: { input_tokens: n } });
 	for (const n of [1, 2, 3, 4, -5]) fire(measured(n));
-	await new Promise((r) => setTimeout(r, 1200));
-	assert.deepEqual(got, [1, 2, 3, 4]);
-	fire(measured(6));
-	assert.equal(got.at(-1), 6);
+	const realNow = Date.now; const base = realNow(); Date.now = () => base + 1200; try {
+		await new Promise((r) => setTimeout(r, 1200));
+		assert.deepEqual(got, [1, 2, 3, 4]);
+		fire(measured(6));
+		assert.equal(got.at(-1), 6);
+	} finally { Date.now = realNow; }
 });
 
 test('early bridge: its script tag does not stay in the page', () => {

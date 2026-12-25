@@ -15,8 +15,9 @@
 	--accent: #c15f3c;
 	--accent-soft: #c96a4a;
 	--accent-text: #a34a2c;
-	/* Accent marks the tightest bar only; red only under 10% left. */
-	--status-risk: #b3261e; --status-risk-text: #b3261e;
+	/* Accent marks the tightest bar only; red, cooler than the accent
+	   and always with an outlined bar, only under 10% left. */
+	--status-risk: #a3122f; --status-risk-text: #a3122f;
 	--line: #c4b998;
 	/* Separators only: quieter than control borders. */
 	--hairline: #e3dccb;
@@ -36,7 +37,7 @@
 		--accent: #d97757;
 		--accent-soft: #e08a6d;
 		--accent-text: #e08a6d;
-		--status-risk: #f08a80; --status-risk-text: #f08a80;
+		--status-risk: #ff7285; --status-risk-text: #ff7285;
 		--line: #5a564a;
 		--hairline: #3d3a32;
 		--focus: #e08a6d;
@@ -48,7 +49,7 @@
 	--bg: #1e1d1a; --surface: #262521; --fg: #f3f0e8; --muted: #c9c4b6;
 	--faint: #b3ad9e; --track: #5d594c; --accent: #d97757; --accent-soft: #e08a6d;
 	--accent-text: #e08a6d;
-	--status-risk: #f08a80; --status-risk-text: #f08a80;
+	--status-risk: #ff7285; --status-risk-text: #ff7285;
 	--line: #5a564a; --hairline: #3d3a32; --focus: #e08a6d;
 }
 * { box-sizing: border-box; }
@@ -74,7 +75,7 @@ main { padding: 20px 24px 18px; display: grid; gap: 0; }
    footer line under the numbers; it never competes with them. */
 header { display: flex; align-items: center; gap: 7px; margin-bottom: 12px; }
 header img { display: block; border-radius: 5px; }
-h1 { font-size: 11px; font-weight: 650; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); margin: 0; flex: 1; }
+h1 { font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); margin: 0; flex: 1; }
 /* Refresh: a real button, not a hint. Spins while a tab re-fetches. */
 #refresh {
 	display: grid; place-content: center; width: 32px; height: 32px; border: 1px solid var(--line); background: var(--surface); flex: none;
@@ -100,7 +101,7 @@ h1 { font-size: 11px; font-weight: 650; letter-spacing: .16em; text-transform: u
 	white-space: nowrap;
 }
 /* "left" direction, subordinate to the whole-percent number. */
-.pct-unit { font-size: 11.5px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
+.pct-unit { font-size: 12px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
 /* Bar fill is % left, matching the headline, and lands instantly:
    no width transition, so the bar can never be caught mid-flight
    disagreeing with its label. Colour encodes severity, one rule:
@@ -116,6 +117,8 @@ h1 { font-size: 11px; font-weight: 650; letter-spacing: .16em; text-transform: u
 }
 .fill.binding { background: var(--accent-text); opacity: 1; }
 .fill.low { background: var(--status-risk); opacity: 1; }
+/* Still red once the fill has run down to nothing. */
+.bar:has(> .fill.low) { box-shadow: inset 0 0 0 1px var(--status-risk); }
 .metric-meta {
 	font-size: 12px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums;
 }
@@ -129,24 +132,24 @@ h1 { font-size: 11px; font-weight: 650; letter-spacing: .16em; text-transform: u
 }
 /* Hero text is neutral: the accent belongs to the tightest bar. */
 #messages-count { color: inherit; }
-#hero-sub { margin: 6px 0 0; font-size: 13.5px; color: var(--muted); }
+#hero-sub { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
 /* One contextual action, only when low/binding. */
-#reset-alert { padding: 6px 12px; font-size: 12.5px; }
+#reset-alert { padding: 6px 12px; font-size: 12px; }
 #hero:not([hidden]) + #reset-alert { margin-top: -12px; }
 #usage > #notify-status, #usage > #reset-alert-note { margin: -14px 0 0; }
 #usage > #estimate-note { margin: 0; }
-#reset-alert.on { border-color: var(--fg); color: var(--fg); font-weight: 650; }
+#reset-alert.on { border-color: var(--fg); color: var(--fg); font-weight: 600; }
 #verdict {
 	margin: 0; font-size: 13px; font-weight: 500; color: var(--muted);
 	font-variant-numeric: tabular-nums;
 }
-#verdict-text { font-weight: 650; color: var(--fg); }
+#verdict-text { font-weight: 600; color: var(--fg); }
 /* Binding bucket: same quiet bar as the main windows, only when a
    per-model cap runs out first. Label carries "runs out first";
    as the tightest bar it takes the accent (see .fill.binding).
    Verdict text stays neutral; red only at the limit. */
 #verdict.limit #verdict-text { color: var(--status-risk-text); }
-#drain { margin: 0; font-size: 12.5px; }
+#drain { margin: 0; font-size: 12px; }
 /* Always present when a snapshot exists, deliberately tiny. */
 #freshness { margin: -8px 0 0; font-size: 11px; color: var(--muted); }
 #freshness.stale { color: var(--fg); font-weight: 600; }
@@ -158,7 +161,7 @@ h1 { font-size: 11px; font-weight: 650; letter-spacing: .16em; text-transform: u
 #empty, #no-limits { margin: 0; color: var(--muted); font-size: 13px; }
 .warn-text { color: var(--status-risk-text); font-weight: 600; }
 .muted { color: var(--muted); }
-.small { font-size: 12.5px; }
+.small { font-size: 12px; }
 p { margin: 4px 0; }
 a { color: var(--accent-text); text-decoration: none; }
 a:hover { text-decoration: underline; }
@@ -170,7 +173,7 @@ a:hover { text-decoration: underline; }
 }
 #sponsored p { margin: 0; }
 .sponsored-label {
-	font-size: 10px; font-weight: 600; letter-spacing: .09em;
+	font-size: 11px; font-weight: 600; letter-spacing: .09em;
 	text-transform: uppercase; color: var(--faint);
 }
 
@@ -182,33 +185,23 @@ details > summary {
 	padding: 9px 8px; margin: 0 -8px; cursor: pointer; list-style: none; user-select: none;
 	border-radius: 10px; color: var(--fg); transition: background .15s ease;
 }
-.summary-title { font-size: 13.5px; font-weight: 650; line-height: 1.3; flex: none; }
+.summary-title { font-size: 14px; font-weight: 600; line-height: 1.3; flex: none; }
 details > summary::-webkit-details-marker { display: none; }
 details > summary::after {
-	content: ""; width: 22px; height: 22px; flex: none; border-radius: 999px;
-	border: 1px solid var(--line); background-color: var(--surface);
-	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%234f4c42' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-	background-repeat: no-repeat; background-position: center; background-size: 13px;
-	transition: transform .18s ease, border-color .18s ease;
+	/* A mask, so the one drawing takes each theme's ink. */
+	content: ""; width: 16px; height: 16px; flex: none; background: var(--muted);
+	-webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+	transition: transform .18s ease;
 }
 details[open] > summary::after { transform: rotate(180deg); }
-/* Chevron stroke clears its circle in both themes (was a washed
-   mid-grey in both): dark ink on light, pale ink on dark. */
-@media (prefers-color-scheme: dark) {
-	:root:not([data-theme="light"]) details > summary::after {
-		background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23c9c4b6' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-	}
-}
-:root[data-theme="dark"] details > summary::after {
-	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23c9c4b6' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
 details > summary:hover { background: var(--surface); }
 details > summary:hover .summary-title { color: var(--accent-text); }
-details > summary:hover::after { border-color: var(--accent-text); }
+details > summary:hover::after { background: var(--accent-text); }
 details > summary:focus-visible {
 	outline: 2.5px solid var(--focus); outline-offset: 2px;
 }
-.details-body { display: grid; gap: 10px; padding: 2px 0 14px; font-size: 12.5px; line-height: 1.55; }
+.details-body { display: grid; gap: 10px; padding: 2px 0 14px; font-size: 12px; line-height: 1.55; }
 .details-body > p { margin: 0; }
 .details-body > section { display: grid; gap: 8px; margin-top: 10px; }
 h2 {
@@ -249,7 +242,7 @@ h2 {
 
 /* Controls */
 button {
-	font: inherit; font-size: 11.5px; font-weight: 550;
+	font: inherit; font-size: 12px; font-weight: 500;
 	padding: 5px 10px; border-radius: 999px; cursor: pointer;
 	border: 1px solid var(--line); background: var(--surface); color: var(--fg);
 	justify-self: start; transition: border-color .15s ease, color .15s ease;
@@ -259,7 +252,7 @@ button:disabled { opacity: .45; cursor: default; }
 .button-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .import-label {
 	position: relative;
-	font-size: 11.5px; font-weight: 550; padding: 5px 10px; border-radius: 999px;
+	font-size: 12px; font-weight: 500; padding: 5px 10px; border-radius: 999px;
 	border: 1px solid var(--line); background: var(--surface); cursor: pointer;
 }
 /* File inputs stay in the tab order; the label shows their focus. */
@@ -268,15 +261,18 @@ button:disabled { opacity: .45; cursor: default; }
 	overflow: hidden; clip-path: inset(50%); border: 0;
 }
 .import-label:focus-within { outline: 2.5px solid var(--focus); outline-offset: 2px; }
-.import-label:hover { border-color: var(--accent-text); color: var(--accent-text); }
+/* Rows of file actions are secondary: outline only, no raised fill. */
+.details-body .button-row > button, .details-body .import-label {
+	border-color: var(--hairline); background: transparent;
+}
+.details-body #import-confirm { border-color: var(--fg); }
+.details-body .button-row > button:hover, .details-body .import-label:hover { border-color: var(--accent-text); color: var(--accent-text); }
 :focus-visible { outline: 2.5px solid var(--focus); outline-offset: 2px; }
-/* The file input is visually hidden, so its label wears the ring. */
-.import-label:focus-within { outline: 2.5px solid var(--focus); outline-offset: 2px; }
 
 /* Settings: one calm column, grouped under quiet subheads. */
 #settings { display: grid; gap: 2px; padding-bottom: 14px; }
 .settings-group {
-	font-size: 11px; font-weight: 650; letter-spacing: .09em;
+	font-size: 11px; font-weight: 600; letter-spacing: .09em;
 	text-transform: uppercase; color: var(--muted);
 	margin: 16px 0 4px;
 }
@@ -298,24 +294,24 @@ button:disabled { opacity: .45; cursor: default; }
 }
 #settings .block-label {
 	display: grid; gap: 6px; padding: 9px 0 4px;
-	font-size: 12px; font-weight: 550; color: var(--muted);
+	font-size: 12px; font-weight: 500; color: var(--muted);
 }
 /* One-line explanation under a setting's name. */
 .setting-note {
-	display: block; font-size: 11.5px; font-weight: 400;
+	display: block; font-size: 12px; font-weight: 400;
 	color: var(--muted); line-height: 1.35; margin-top: 1px;
 }
 /* Forecast/Advanced: nested collapsed rows inside Settings,
    quieter than the top-level Details/Settings rows. */
 #settings details.settings-nested { margin-top: 10px; }
 #settings details.settings-nested > summary { padding: 7px 8px; }
-#settings details.settings-nested .summary-title { font-size: 12.5px; }
-#settings details.settings-nested > summary::after { width: 18px; height: 18px; background-size: 11px; }
+#settings details.settings-nested .summary-title { font-size: 12px; }
+#settings details.settings-nested > summary::after { width: 14px; height: 14px; }
 /* Numeric inputs carry visible labels (Start hour / End hour / ×). */
 .price-row { display: flex; gap: 6px; }
 #settings label.num-label {
 	display: grid; gap: 4px; flex: 1; padding: 0; cursor: default;
-	font-size: 11px; font-weight: 550; color: var(--muted);
+	font-size: 11px; font-weight: 500; color: var(--muted);
 }
 .num-label input, .num-label select { width: 100%; }
 /* Controls whose parent setting is off do nothing: say so visually. */
@@ -344,6 +340,7 @@ select { width: 100%; }
 }
 @media (forced-colors: active) {
 	.fill { forced-color-adjust: none; background: Highlight; }
+	details > summary::after { forced-color-adjust: none; background: ButtonText; }
 	.bar { border: 1px solid CanvasText; }
 	.stack > div, .swatch, .heatmap > div, #sparkline { forced-color-adjust: none; }
 	button, select, input { border: 1px solid ButtonText; }

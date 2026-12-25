@@ -7,20 +7,24 @@
  * cannot restyle it and our styles cannot leak out; host carries
  * data-cc so the shared MutationObserver ignores it. While visible
  * it retries anchoring every 30s via the onRetry callback and hides
- * itself once the real UI attaches. The × hides it until the page
- * reloads. On narrow windows, where the message box spans the bottom
+ * itself once the real UI attaches. The × hides it for this tab,
+ * reloads included. On narrow windows, where the message box spans the bottom
  * edge, it sits under the header instead of over the send button.
  */
 (() => {
 	'use strict';
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 
+	const HIDDEN_KEY = 'cc-pill-hidden';
+
 	function createFloatingPill({ onRetry = null, retryMs = 30000, hideLabel = () => 'Hide' } = {}) {
 		let host = null;
 		let textEl = null;
 		let retryTimer = null;
 		let closeEl = null;
+		// Session storage can be blocked; then it lasts until a reload.
 		let dismissed = false;
+		try { dismissed = globalThis.sessionStorage.getItem(HIDDEN_KEY) === '1'; } catch { /* unavailable */ }
 
 		function ensureHost() {
 			if (host && document.contains(host)) return;
@@ -51,7 +55,11 @@
 			closeEl.type = 'button';
 			closeEl.className = 'close';
 			closeEl.textContent = '\u00d7';
-			closeEl.addEventListener('click', () => { dismissed = true; hide(); });
+			closeEl.addEventListener('click', () => {
+				dismissed = true;
+				try { globalThis.sessionStorage.setItem(HIDDEN_KEY, '1'); } catch { /* unavailable */ }
+				hide();
+			});
 			const pill = document.createElement('div');
 			pill.className = 'pill';
 			pill.appendChild(textEl);

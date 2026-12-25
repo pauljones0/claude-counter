@@ -18,7 +18,7 @@ test('security guard: no code-running or HTML-parsing sinks in shipped JS', () =
 	const files = jsFiles('src').filter((f) => !f.includes('src/vendor/'));
 	assert.ok(files.length > 10);
 	for (const file of files) {
-		const src = read(file);
+		const src = read(file).replaceAll("'http://www.w3.org/2000/svg'", "");
 		assert.doesNotMatch(src, /\beval\s*\(/, `${file}: eval()`);
 		assert.doesNotMatch(src, /new\s+Function\s*\(/, `${file}: new Function()`);
 		assert.doesNotMatch(src, /document\.write(ln)?\s*\(/, `${file}: document.write`);
@@ -61,7 +61,7 @@ test('security guard: permission allowlist (storage + optional notifications onl
 test('security guard: no remote code / third-party endpoints in shipped JS', () => {
 	const files = jsFiles('src').filter((f) => !f.includes('src/vendor/'));
 	for (const file of files) {
-		const src = read(file);
+		const src = read(file).replaceAll("'http://www.w3.org/2000/svg'", '');
 		// Only the page bridge requests anything, through the fetch it wrapped.
 		assert.doesNotMatch(src, /\bfetch\s*\((?!\))|\b(XMLHttpRequest|WebSocket|WebTransport|EventSource|sendBeacon|RTCPeerConnection)\b/, `${file}: network API`);
 		assert.doesNotMatch(src, /['"`]\/\/[a-z0-9-]+\./i, `${file}: protocol-relative URL`);

@@ -280,7 +280,7 @@ function uiHarness() {
 	}
 	const root = new El();
 	root.dataset.mode = 'dark';
-	const document = { documentElement: root, body: new El(), createElement: () => new El(),
+	const document = { documentElement: root, body: new El(), createElement: () => new El(), createElementNS: () => new El(),
 		createTextNode: (t) => { const e = new El(); e._text = t; return e; },
 		querySelector: () => null, contains: () => true };
 	const CC = load(makeContext({ document }), '../shared/core.js', '../shared/usage.js', '../shared/i18n.js', 'constants.js', 'ui.js');
@@ -304,8 +304,9 @@ test('ui: repeating the same usage or header render writes nothing to the DOM', 
 	assert.deepEqual(stats, { textWrites: 0, styleWrites: 0, attrWrites: 0, rebuilds: 0 });
 	assert.match(ui.headerContainer.textContent, /1,000 tokens/);
 	root.dataset.mode = 'light';
-	ui.refreshProgressChrome();
-	assert.ok(stats.styleWrites > 0, 'theme change still repaints');
+	ui.applyTheme();
+	assert.equal(ui.usageLine.attrs['data-cc-theme'], 'light');
+	assert.ok(stats.attrWrites > 0, 'theme change still repaints');
 });
 
 test('ui: header layout still updates when the cache timer appears and expires', () => {
@@ -335,20 +336,20 @@ test('ui: new metrics update the token count, bar and timer in place', () => {
 	const { ui, stats } = uiHarness();
 	const cachedUntil = Date.now() + 100000;
 	ui.setConversationMetrics({ totalTokens: 1000, cachedUntil });
-	const { lengthBar, cacheTimeSpan } = ui;
+	const { lengthBar, _cacheText: cacheText } = ui;
 	stats.rebuilds = 0;
 	ui.setConversationMetrics({ totalTokens: 100000, cachedUntil: cachedUntil + 60000 });
 	assert.equal(stats.rebuilds, 0);
 	assert.equal(ui.lengthBar, lengthBar);
-	assert.equal(ui.cacheTimeSpan, cacheTimeSpan);
+	assert.equal(ui._cacheText, cacheText);
 	assert.equal(lengthBar.children[0].style.width, '50%');
-	assert.match(ui.headerContainer.textContent, /100,000 tokens.*2:\d\d/);
-	ui.setConversationMetrics({ totalTokens: 200000 }); // full: no bar
-	assert.equal(ui.lengthBar, null);
-	assert.equal(ui.lengthGroup.children.length, 1);
+	assert.match(ui.headerContainer.textContent, /100,000 tokens.*cached for 3m/);
+	ui.setConversationMetrics({ totalTokens: 230000 }); // full: the bar stays, full
+	assert.equal(ui.lengthBar, lengthBar);
+	assert.equal(lengthBar.children[0].style.width, '100%');
 	ui.setConversationMetrics({ totalTokens: 1000, cachedUntil });
 	assert.equal(ui.lengthBar, lengthBar);
-	assert.equal(ui.lengthGroup.children.length, 3);
+	assert.equal(ui.lengthGroup.children.length, 2);
 	assert.match(ui.headerContainer.textContent, /cached for/);
 });
 

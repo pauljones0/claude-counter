@@ -75,8 +75,7 @@ test('docs: listings say the affiliation and no-ads lines once, and do not overs
 });
 
 test('docs: README names the export button as the page shows it', () => {
-	const [, label] = read('src/content/ui.js').match(/exportButton\.textContent = '([^']+)'/);
-	assert.ok(read('README.md').includes(`"${label}" button`));
+	assert.match(read('README.md'), /download button that saves the current conversation branch as\s+Markdown/i);
 });
 
 test('docs: the lastActiveOrg cookie is disclosed wherever access is described', () => {

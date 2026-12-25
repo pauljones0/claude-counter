@@ -453,7 +453,7 @@ function makeUi() {
 	const context = vm.createContext({
 		console, setTimeout, clearTimeout, URL, Intl, Math, JSON, Date, navigator: { language: 'en-US' },
 		document: { documentElement: new Node(), body: new Node(), contains: () => true,
-			createElement: () => new Node(), createTextNode: (t) => new Node(t) }
+			createElement: () => new Node(), createElementNS: () => new Node(), createTextNode: (t) => new Node(t) }
 	});
 	context.window = context;
 	for (const f of ['shared/core.js', 'shared/usage.js', 'shared/i18n.js', 'shared/analytics.js',
@@ -469,7 +469,7 @@ test('in-page: cache countdown ends in "cache expired" only when it costs', () =
 	const ui = makeUi();
 	const metrics = (cachedUntil, penaltyUsd) => ({ planningTokens: 90000, cachedUntil, cache: { penaltyUsd } });
 	ui.setConversationMetrics(metrics(Date.now() + 60000, 0.5));
-	assert.match(ui.cachedDisplay.textContent, /^cached for\u00a01:00 \(cold ≈\$0\.50 more at API prices\)$/);
+	assert.match(ui.cachedDisplay.textContent, /^cached for 1m \(cold ≈\$0\.50 more at API prices\)$/);
 	ui.lastCachedUntilMs = Date.now() - 1;
 	ui.tick();
 	assert.equal(ui.cachedDisplay.textContent, 'cache expired (cold ≈$0.50 more at API prices)');

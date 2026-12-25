@@ -615,7 +615,123 @@
 		return { advice: 'fits', maxWeekly };
 	}
 
-	const api = { apiEquivalentCost, wasteMath, planFit, expiredHistoryPatch, weekKey, shouldSendWeeklyDigest, weeklyDigest, snapshotExport, BACKUP_KIND, BACKUP_MAX_BYTES, buildBackup, parseBackup, summaryText, diagnosticsText, csvCell, paceVerdictShort, badgeText, badgeColor, crossedThresholds, historyToCsv, historyToJson, trendSummary, estimateMessagesLeft, estimateMessagesRange, detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
+	// Popup-only analytics helpers moved from analytics.js for page payload.
+	// ---------- 11. Heatmap, reset detection, history import ----------
+	function usageHeatmap(history) {
+		const grid = Array.from({ length: 7 }, () => Array(24).fill(0));
+		const pts = ((h, k) => base.normalizeHistory(h).filter((pt) => pt[k] !== null && pt[k] !== undefined))(history, 'weekly');
+		for (let i = 1; i < pts.length; i++) {
+			const d = pts[i].weekly - pts[i - 1].weekly;
+			// Over a long gap the burn's hour is unknown (see activityWeights).
+			if (d <= 0 || d > 50 || pts[i].t - pts[i - 1].t > 6 * 3600000) continue;
+			const date = new Date(pts[i].t);
+			grid[date.getDay()][date.getHours()] += d;
+		}
+		const max = Math.max(0, ...grid.flat());
+		return { grid, max, hasData: max > 0 };
+	}
+
+	// ---------- 10. Advisor tips, non-double-counted ----------
+	function advisorTips({ composition = null, cache = null, usage = null, messages = null } = {}) {
+		const tips = [];
+		// Savings are rules of thumb, not measurements, and are labelled so.
+		let remainingFraction = 1; // each applies to what previous tips leave
+		const add = (id, text, savingPct, vars) => { // vars: the numbers, for translations
+			const effective = Math.max(0, Math.min(90, savingPct)) * remainingFraction;
+			remainingFraction *= 1 - Math.max(0, Math.min(90, savingPct)) / 100;
+			tips.push({ id, text, savingPct: Math.round(effective * 10) / 10, vars });
+		};
+		if (composition && composition.pct >= 80) {
+			add('fresh-chat', `This chat is ${Math.round(composition.pct)}% of context — a fresh chat for the next task avoids re-reading it.`, 30, { pct: composition.pct });
+		} else if (composition && composition.pct >= 50) {
+			add('compact', `Context ${Math.round(composition.pct)}% full — compacting/summarizing soon is cheaper than late.`, 15, { pct: composition.pct });
+		}
+		if (cache && cache.penaltyUsd >= 0.05 && !cache.expired) {
+			add('cache', `Send before cache expiry or this chat costs ${cache.label}.`, 10, { usd: cache.penaltyUsd });
+		}
+		if (messages && messages.fresh > 0 && messages.thisChat < messages.fresh * 0.6) {
+			add('smaller-model', `~${messages.thisChat} messages left in this chat vs ~${messages.fresh} fresh — smaller model or fresh chat stretches it.`, 20, { here: messages.thisChat, fresh: messages.fresh });
+		}
+		const binding = base.bindingUsage ? base.bindingUsage(usage) : null;
+		if (binding && binding.pct >= 90 && binding.pct < 100) {
+			add('pace', `${binding.label || binding.key} at ${Math.round(binding.pct)}% — short messages / smaller model until reset.`, 10, binding);
+		}
+		return tips.sort((a, b) => b.savingPct - a.savingPct);
+	}
+
+	// Popup-only advanced helpers moved from advanced.js for page payload.
+	// ---------- 5. Burn split: new work vs cached re-reads ----------
+	function burnRateSplit(history, { model = null } = {}) {
+		const pts = (base.normalizeHistory ? base.normalizeHistory(history) : [])
+			.filter((p) => num(p.session) !== null);
+		if (pts.length < 4) return null;
+		let newWork = 0, reread = 0, hours = 0, jumps = 0;
+		for (let i = 1; i < pts.length; i++) {
+			const dtH = (pts[i].t - pts[i - 1].t) / 3600000;
+			const d = pts[i].session - pts[i - 1].session;
+			if (dtH <= 0.01 || dtH >= 6 || d <= 0 || d >= 50) continue;
+			const ctx = num(pts[i].contextTokens) || 0;
+			// Share of a jump attributable to re-reading existing context:
+			// grows with context size, discounted when cache was warm.
+			let rereadShare = ctx > 0 ? ctx / (ctx + 20000) : 0.2;
+			if (pts[i].cacheWarm) rereadShare *= 0.3;
+			rereadShare = Math.min(0.9, rereadShare);
+			reread += d * rereadShare;
+			newWork += d * (1 - rereadShare);
+			hours += dtH; jumps++;
+		}
+		if (!jumps || hours <= 0) return null;
+		const family = base.modelFamily ? base.modelFamily(model) : 'default';
+		const routineAdvisor = (family === 'opus' || family === 'fable') && newWork / Math.max(1, jumps) < 2
+			? 'routine turns on an expensive model — a smaller model may stretch quota (estimated)' : null;
+		return {
+			newWorkPerHour: newWork / hours, cachedRereadPerHour: reread / hours,
+			totalPerHour: (newWork + reread) / hours,
+			rereadShare: (newWork + reread) > 0 ? reread / (newWork + reread) : 0,
+			jumps, routineAdvisor, provenance: 'modelled',
+			label: `burn ≈${((newWork + reread) / hours).toFixed(1)}pt/h (${(newWork / hours).toFixed(1)} new work + ${(reread / hours).toFixed(1)} cached re-reads, modelled)`
+		};
+	}
+
+	/**
+	 * Measured per-reply cost from forecast observations (actual %
+	 * jump after a send). Replies-left is an estimate from them, and an
+	 * expensive-chat flag when this chat's median reply costs >1.8x
+	 * the median elsewhere (>=3 samples each). Labelled measured
+	 * local history; overlapping sends/other devices can inflate a
+	 * delta, so this is attribution, not billing.
+	 */
+	function replyCostStats(observations, usage = null, conversationId = null) {
+		const obs = base.normalizeObservations(observations).filter((o) => o.window === 'session');
+		if (obs.length < 3) return null;
+		const deltas = obs.map((o) => o.actualPct);
+		const med = base.medianOf(deltas);
+		const pct = num(usage?.five_hour?.utilization);
+		const remaining = pct === null ? null : Math.max(0, 100 - pct);
+		const left = remaining === null ? null : base.countLeft(remaining, deltas);
+		const repliesLeft = left && {
+			low: left.low, high: left.high, median: Math.floor(left.mid)
+		};
+		let expensiveChat = null;
+		if (conversationId) {
+			const here = obs.filter((o) => o.conversationId === conversationId).map((o) => o.actualPct);
+			const elsewhere = obs.filter((o) => o.conversationId && o.conversationId !== conversationId).map((o) => o.actualPct);
+			if (here.length >= 3 && elsewhere.length >= 3) {
+				const hereMed = base.medianOf(here), elseMed = base.medianOf(elsewhere);
+				if (elseMed > 0 && hereMed > 1.8 * elseMed) {
+					expensiveChat = { hereMedianPct: hereMed, elsewhereMedianPct: elseMed, ratio: hereMed / elseMed,
+						label: `this chat's replies cost ~${hereMed.toFixed(1)}% vs ~${elseMed.toFixed(1)}% elsewhere (${(hereMed / elseMed).toFixed(1)}x, measured) — a fresh chat may stretch quota` };
+				}
+			}
+		}
+		return {
+			samples: obs.length, medianPct: med, lastPct: deltas[deltas.length - 1],
+			repliesLeft, expensiveChat, provenance: 'measured',
+			label: `last reply +${deltas[deltas.length - 1].toFixed(1)}% session · median +${med.toFixed(1)}% over ${obs.length} replies (measured, local)${repliesLeft ? ` · ~${repliesLeft.low}-${repliesLeft.high} replies left (estimated)` : ''}`
+		};
+	}
+
+	const api = { burnRateSplit, usageHeatmap, advisorTips, replyCostStats, apiEquivalentCost, wasteMath, planFit, expiredHistoryPatch, weekKey, shouldSendWeeklyDigest, weeklyDigest, snapshotExport, BACKUP_KIND, BACKUP_MAX_BYTES, buildBackup, parseBackup, summaryText, diagnosticsText, csvCell, paceVerdictShort, badgeText, badgeColor, crossedThresholds, historyToCsv, historyToJson, trendSummary, estimateMessagesLeft, estimateMessagesRange, detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
 	CC.events = api;
 	// Merge into shared so popup/content can use one namespace.
 	Object.assign(base, api);

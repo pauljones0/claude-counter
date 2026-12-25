@@ -52,6 +52,9 @@ Saved in the browser's local extension storage, on your device only:
   spending details and API key names, and its history. Turning this off
   deletes these records.
 
+If you close the small fallback pill on claude.ai, that choice is kept in
+the tab's session storage and is gone when the tab closes.
+
 The name of your account or organization is not saved.
 
 You can clear or turn off the history in the popup. Turning it off stops

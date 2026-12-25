@@ -385,44 +385,6 @@
 			label: `weekly budget ≈${perDay.toFixed(1)}%/day for ${daysLeft.toFixed(1)} days to finish at cap (modelled)`
 		};
 	}
-	/**
-	 * Measured per-reply cost from forecast observations (actual %
-	 * jump after a send). Replies-left is an estimate from them, and an
-	 * expensive-chat flag when this chat's median reply costs >1.8x
-	 * the median elsewhere (>=3 samples each). Labelled measured
-	 * local history; overlapping sends/other devices can inflate a
-	 * delta, so this is attribution, not billing.
-	 */
-	function replyCostStats(observations, usage = null, conversationId = null) {
-		const obs = normalizeObservations(observations).filter((o) => o.window === 'session');
-		if (obs.length < 3) return null;
-		const deltas = obs.map((o) => o.actualPct);
-		const med = median(deltas);
-		const pct = num(usage?.five_hour?.utilization);
-		const remaining = pct === null ? null : Math.max(0, 100 - pct);
-		const left = remaining === null ? null : base.countLeft(remaining, deltas);
-		const repliesLeft = left && {
-			low: left.low, high: left.high, median: Math.floor(left.mid)
-		};
-		let expensiveChat = null;
-		if (conversationId) {
-			const here = obs.filter((o) => o.conversationId === conversationId).map((o) => o.actualPct);
-			const elsewhere = obs.filter((o) => o.conversationId && o.conversationId !== conversationId).map((o) => o.actualPct);
-			if (here.length >= 3 && elsewhere.length >= 3) {
-				const hereMed = median(here), elseMed = median(elsewhere);
-				if (elseMed > 0 && hereMed > 1.8 * elseMed) {
-					expensiveChat = { hereMedianPct: hereMed, elsewhereMedianPct: elseMed, ratio: hereMed / elseMed,
-						label: `this chat's replies cost ~${hereMed.toFixed(1)}% vs ~${elseMed.toFixed(1)}% elsewhere (${(hereMed / elseMed).toFixed(1)}x, measured) — a fresh chat may stretch quota` };
-				}
-			}
-		}
-		return {
-			samples: obs.length, medianPct: med, lastPct: deltas[deltas.length - 1],
-			repliesLeft, expensiveChat, provenance: 'measured',
-			label: `last reply +${deltas[deltas.length - 1].toFixed(1)}% session · median +${med.toFixed(1)}% over ${obs.length} replies (measured, local)${repliesLeft ? ` · ~${repliesLeft.low}-${repliesLeft.high} replies left (estimated)` : ''}`
-		};
-	}
-
 	// ---------- 2. Pre-send forecast: will this message fit? ----------
 	/**
 	 * Cost against the open chat's own model cap, when that cap is
@@ -524,39 +486,6 @@
 			label: windows.length
 				? `this message ≈ ${windows.map(fmt).join(' · ')}${firstToRunOut && windows.length > 1 ? ` · ${firstToRunOut} runs out first` : ''} (estimated)`
 				: `this message ≈ ${weightedTokens.toLocaleString()} weighted tokens (estimated; send a few messages to learn your limit size)`
-		};
-	}
-
-	// ---------- 5. Burn split: new work vs cached re-reads ----------
-	function burnRateSplit(history, { model = null } = {}) {
-		const pts = (base.normalizeHistory ? base.normalizeHistory(history) : [])
-			.filter((p) => num(p.session) !== null);
-		if (pts.length < 4) return null;
-		let newWork = 0, reread = 0, hours = 0, jumps = 0;
-		for (let i = 1; i < pts.length; i++) {
-			const dtH = (pts[i].t - pts[i - 1].t) / 3600000;
-			const d = pts[i].session - pts[i - 1].session;
-			if (dtH <= 0.01 || dtH >= 6 || d <= 0 || d >= 50) continue;
-			const ctx = num(pts[i].contextTokens) || 0;
-			// Share of a jump attributable to re-reading existing context:
-			// grows with context size, discounted when cache was warm.
-			let rereadShare = ctx > 0 ? ctx / (ctx + 20000) : 0.2;
-			if (pts[i].cacheWarm) rereadShare *= 0.3;
-			rereadShare = Math.min(0.9, rereadShare);
-			reread += d * rereadShare;
-			newWork += d * (1 - rereadShare);
-			hours += dtH; jumps++;
-		}
-		if (!jumps || hours <= 0) return null;
-		const family = base.modelFamily ? base.modelFamily(model) : 'default';
-		const routineAdvisor = (family === 'opus' || family === 'fable') && newWork / Math.max(1, jumps) < 2
-			? 'routine turns on an expensive model — a smaller model may stretch quota (estimated)' : null;
-		return {
-			newWorkPerHour: newWork / hours, cachedRereadPerHour: reread / hours,
-			totalPerHour: (newWork + reread) / hours,
-			rereadShare: (newWork + reread) > 0 ? reread / (newWork + reread) : 0,
-			jumps, routineAdvisor, provenance: 'modelled',
-			label: `burn ≈${((newWork + reread) / hours).toFixed(1)}pt/h (${(newWork / hours).toFixed(1)} new work + ${(reread / hours).toFixed(1)} cached re-reads, modelled)`
 		};
 	}
 
@@ -752,8 +681,8 @@
 		peakHourInfo,
 		weighImage, weighAttachment, weighAttachments, pdfPageCountFromText,
 		normalizeObservations, observationsFromHistory, learnedLimitSizes,
-		forecastAccuracy, recordForecastObservation, observationsForOrg, dailyBudget, replyCostStats,
-		preSendForecast, burnRateSplit,
+		forecastAccuracy, recordForecastObservation, observationsForOrg, dailyBudget,
+		preSendForecast,
 		profileLabel, upsertProfile, mergeProfiles, listProfiles, parseSpendBuckets, displayPct,
 		attributionBreakdown, periodComparison,
 		isFinalMeasuredUsage, measuredInputTokensFinal, dedupeMeasuredUsage

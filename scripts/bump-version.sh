@@ -56,7 +56,12 @@ m = re.search(r"^## \[Unreleased\][^\n]*\n(.*?)(?=^## \[|\Z)", changelog, re.M |
 # Sub-headings alone are not entries.
 unreleased = bool(m) and any(line.strip() and not line.startswith("#")
                              for line in m.group(1).splitlines())
-if f"## [{version}]" in changelog:
+open_heading = f"## [{version}] - Unreleased\n"
+if open_heading in changelog:
+    fresh = "" if "## [Unreleased]" in changelog else "## [Unreleased]\n\n"
+    pending["CHANGELOG.md"] = changelog.replace(open_heading, f"{fresh}## [{version}] - {date.today().isoformat()}\n", 1)
+    notes.append(f"CHANGELOG.md: [{version}] dated today")
+elif f"## [{version}]" in changelog:
     if unreleased:
         sys.exit(f"CHANGELOG.md: [{version}] already exists but [Unreleased] still has "
                  "entries; merge them by hand or pick a new version")

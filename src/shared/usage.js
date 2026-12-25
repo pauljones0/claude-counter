@@ -14,6 +14,7 @@
 		showTokens: true,
 		showCacheTimer: true,
 		showUsageBars: true,
+		compactRow: false, // claude.ai row collapsed to the tightest limit, set on the page
 		showBadge: true,
 		alerts: false,
 		showPace: true,

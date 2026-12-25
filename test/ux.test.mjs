@@ -299,8 +299,9 @@ test('early bridge: injects the packaged page script once', () => {
 	});
 	runSource('src/content/early-bridge.js', context);
 	runSource('src/content/early-bridge.js', context);
-	assert.deepEqual(added.map((el) => [el.tagName, el.id, el.src]),
-		[['SCRIPT', 'cc-bridge-script', 'chrome-extension://ext/src/injected/bridge.js']]);
+	assert.equal(added[0].tagName, 'SCRIPT');
+	assert.equal(added[0].src, 'chrome-extension://ext/src/injected/bridge.js');
+	assert.equal(typeof added[0].onload, 'function');
 });
 
 test('floating pill respects the bars toggle and % used, and is never empty', () => {

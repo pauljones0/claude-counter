@@ -25,6 +25,7 @@
 		set('.mock-meta', ...resets);
 		set('.mock-disclosure strong', t('details'), t('settings'));
 		const pct = (n) => shared.tf('pctLeft', locale, { n });
+		set('.mock-line-text', `${t('inpageSession')} ${pct(27)}`, `${t('inpageWeekly')} ${pct(59)}`);
 		document.querySelector('.preview')?.setAttribute('aria-label',
 			`${t('welcomeExample')}: ${t('about')} 5 ${t('messagesLeftSession')} ${t('usualLength')} `
 			+ `${t('session')}: ${pct(27)}, ${resets[0]}. ${t('weekly')}: ${pct(59)}, ${resets[1]}.`);

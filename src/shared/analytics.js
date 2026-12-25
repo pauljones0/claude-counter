@@ -549,48 +549,6 @@
 		};
 	}
 
-	// ---------- 10. Advisor tips, non-double-counted ----------
-	function advisorTips({ composition = null, cache = null, usage = null, messages = null } = {}) {
-		const tips = [];
-		// Savings are rules of thumb, not measurements, and are labelled so.
-		let remainingFraction = 1; // each applies to what previous tips leave
-		const add = (id, text, savingPct, vars) => { // vars: the numbers, for translations
-			const effective = Math.max(0, Math.min(90, savingPct)) * remainingFraction;
-			remainingFraction *= 1 - Math.max(0, Math.min(90, savingPct)) / 100;
-			tips.push({ id, text, savingPct: Math.round(effective * 10) / 10, vars });
-		};
-		if (composition && composition.pct >= 80) {
-			add('fresh-chat', `This chat is ${Math.round(composition.pct)}% of context — a fresh chat for the next task avoids re-reading it.`, 30, { pct: composition.pct });
-		} else if (composition && composition.pct >= 50) {
-			add('compact', `Context ${Math.round(composition.pct)}% full — compacting/summarizing soon is cheaper than late.`, 15, { pct: composition.pct });
-		}
-		if (cache && cache.penaltyUsd >= 0.05 && !cache.expired) {
-			add('cache', `Send before cache expiry or this chat costs ${cache.label}.`, 10, { usd: cache.penaltyUsd });
-		}
-		if (messages && messages.fresh > 0 && messages.thisChat < messages.fresh * 0.6) {
-			add('smaller-model', `~${messages.thisChat} messages left in this chat vs ~${messages.fresh} fresh — smaller model or fresh chat stretches it.`, 20, { here: messages.thisChat, fresh: messages.fresh });
-		}
-		const binding = base.bindingUsage ? base.bindingUsage(usage) : null;
-		if (binding && binding.pct >= 90 && binding.pct < 100) {
-			add('pace', `${binding.label || binding.key} at ${Math.round(binding.pct)}% — short messages / smaller model until reset.`, 10, binding);
-		}
-		return tips.sort((a, b) => b.savingPct - a.savingPct);
-	}
-
-	// ---------- 11. Heatmap, reset detection, history import ----------
-	function usageHeatmap(history) {
-		const grid = Array.from({ length: 7 }, () => Array(24).fill(0));
-		const pts = historyPoints(history, 'weekly');
-		for (let i = 1; i < pts.length; i++) {
-			const d = pts[i].weekly - pts[i - 1].weekly;
-			// Over a long gap the burn's hour is unknown (see activityWeights).
-			if (d <= 0 || d > 50 || pts[i].t - pts[i - 1].t > 6 * 3600000) continue;
-			const date = new Date(pts[i].t);
-			grid[date.getDay()][date.getHours()] += d;
-		}
-		const max = Math.max(0, ...grid.flat());
-		return { grid, max, hasData: max > 0 };
-	}
 	/** Reset happened: pct dropped sharply or reset time moved forward. */
 	function detectResets(prevUsage, nextUsage) {
 		const resets = [];
@@ -661,8 +619,7 @@
 		contextComposition, turnsToFull, detectCompaction, inferContextTier,
 		PRICING, PRICING_VERSION, pricingFor, cacheEconomics,
 		sessionForecast, activityWeights, weeklyForecast,
-		sessionJumps, countLeft, messagesLeftV2, creditsBurn, drainAnomaly, advisorTips,
-		usageHeatmap, detectResets, parseHistoryImport, mergeHistory, formatMoney
+		sessionJumps, countLeft, messagesLeftV2, creditsBurn, drainAnomaly, detectResets, parseHistoryImport, mergeHistory, formatMoney
 	});
 	CC.shared = base;
 	if (typeof module !== 'undefined' && module.exports) module.exports = base;

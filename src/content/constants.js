@@ -1,8 +1,8 @@
 /**
  * @file constants.js — Shared constants for Claude Counter.
  *
- * Defines DOM selectors used to anchor UI elements into claude.ai's interface,
- * timing/limit constants, and theme-aware color tokens for progress bars.
+ * Defines DOM selectors used to anchor UI elements into claude.ai's interface
+ * and timing/limit constants. Colours live in styles.css.
  *
  * All values are frozen to prevent accidental mutation from other modules.
  */
@@ -58,16 +58,4 @@
 		CONTEXT_LIMIT_TOKENS: 200000
 	});
 
-	CC.COLORS = Object.freeze({
-		PROGRESS_FILL_DARK: '#e08a6d',
-		PROGRESS_FILL_LIGHT: '#c15f3c',
-		PROGRESS_OUTLINE_DARK: '#4d4a40',
-		PROGRESS_OUTLINE_LIGHT: '#e0dacb',
-		RED_WARNING: '#b3261e',
-		// Severity fills (state, not brand), matched to the popup.
-		SEV_OK_LIGHT: '#4c7a57', SEV_WATCH_LIGHT: '#b7791f', SEV_RISK_LIGHT: '#b3261e',
-		SEV_OK_DARK: '#8fbc9a', SEV_WATCH_DARK: '#e0a458', SEV_RISK_DARK: '#f08a80',
-		BOLD_LIGHT: '#141413',
-		BOLD_DARK: '#faf9f5'
-	});
 })();

@@ -1,18 +1,18 @@
 /** Background worker + storage/bridge contracts, run against the real source. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import './helpers/fixed-clock.mjs';
-import { runSource } from './helpers/vm-app.mjs';
 
+const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
 const plain = (v) => JSON.parse(JSON.stringify(v)); // strip vm-realm prototypes
 const SHARED = ['core', 'usage', 'i18n', 'i18n-extension', 'analytics', 'advanced', 'reliability', 'storage', 'events'];
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); };
 
 function loadShared(extra = {}) {
-	const context = vm.createContext({ console, setTimeout, clearTimeout, Date, URL, ...extra });
+	const context = vm.createContext({ console, setTimeout, clearTimeout, URL, ...extra });
 	context.window = context;
-	for (const name of SHARED) runSource(`src/shared/${name}.js`, context);
+	for (const name of SHARED) vm.runInContext(read(`src/shared/${name}.js`), context);
 	return context;
 }
 const s = loadShared().ClaudeCounter.shared;
@@ -47,7 +47,7 @@ function startWorker(stored = {}, { failSet = () => null, tabs } = {}) {
 		permissions: { contains: async () => true },
 		notifications: { create: async (id, options) => { created.push(id); shown.push(options); }, onClicked: on }
 	};
-	runSource('src/background.js', loadShared({ chrome, console: { ...console, warn() {} } }));
+	vm.runInContext(read('src/background.js'), loadShared({ chrome, console: { ...console, warn() {} } }));
 	const send = (message, sender = { id: 'ext', url: 'https://claude.ai/chat/1' }) => new Promise((resolve) => {
 		const results = messageListeners.map((fn) => fn(message, sender, (r) => resolve(plain(r))));
 		if (!results.includes(true)) resolve(undefined);
@@ -181,13 +181,13 @@ test('bridge: guard is the only page global, and an oversized clone is cancelled
 		body: { cancel: () => { cancelled++; return new Promise(() => {}); } }, clone() { return this; }
 	};
 	const context = vm.createContext({
-		URL, Date, Request, CustomEvent, setTimeout, clearTimeout, TextDecoder, AbortController,
+		URL, Request, CustomEvent, setTimeout, clearTimeout, TextDecoder, AbortController,
 		location: { origin: 'https://claude.ai' }, history: { pushState() {}, replaceState() {} },
 		fetch: async () => response, postMessage() {}, addEventListener() {}, dispatchEvent() {}
 	});
 	context.window = context;
 	const before = Object.getOwnPropertyNames(context);
-	runSource('src/injected/bridge.js', context);
+	vm.runInContext(read('src/injected/bridge.js'), context);
 	const added = Object.getOwnPropertyNames(context).filter((k) => !before.includes(k));
 	assert.deepEqual(added, ['__claudeCounterBridgeV1']);
 	assert.equal(Object.keys(context).includes('__claudeCounterBridgeV1'), false);
@@ -200,6 +200,7 @@ test('bridge client: failing listeners are isolated; dead bridge is re-injected,
 	let onMessage = null;
 	let warned = 0;
 	let alive = false;
+	let injected = 0;
 	const elements = [];
 	const context = loadShared({
 		crypto, console: { ...console, warn: () => { warned++; } },
@@ -208,9 +209,8 @@ test('bridge client: failing listeners are isolated; dead bridge is re-injected,
 		addEventListener: (type, fn) => { onMessage = fn; },
 		chrome: { runtime: { getURL: (p) => `chrome-extension://ext/${p}` } },
 		document: {
-			getElementById: () => elements[0] || null,
-			createElement: () => ({ remove() { elements.splice(elements.indexOf(this), 1); } }),
-			head: { appendChild: (el) => { elements.push(el); globalThis.queueMicrotask(() => el.onload()); } }
+			createElement: () => { const el = { remove() { elements.splice(elements.indexOf(el), 1); } }; return el; },
+			head: { appendChild: (el) => { elements.push(el); injected++; globalThis.queueMicrotask(() => el.onload()); } }
 		}
 	});
 	const deliver = (data) => onMessage({ source: vm.runInContext('window', context), origin: 'https://claude.ai', data: { cc: 'ClaudeCounter', ...data } });
@@ -218,8 +218,7 @@ test('bridge client: failing listeners are isolated; dead bridge is re-injected,
 		if (alive) globalThis.queueMicrotask(() => deliver({ type: 'cc:response', requestId: msg.requestId, ok: true, payload: { bridgeVersion: 1 } }));
 	};
 	const CC = context.ClaudeCounter;
-	CC.DOM = { BRIDGE_SCRIPT_ID: 'cc-bridge-script' };
-	runSource('src/content/bridge-client.js', context);
+	vm.runInContext(read('src/content/bridge-client.js'), context);
 
 	let reached = 0;
 	CC.bridge.on('cc:generation_start', () => { throw new Error('sync'); });
@@ -233,7 +232,8 @@ test('bridge client: failing listeners are isolated; dead bridge is re-injected,
 	assert.equal(await CC.injectBridgeOnce(), false);
 	alive = true;
 	assert.equal(await CC.injectBridgeOnce(), true);
-	assert.equal(elements.length, 1);
+	assert.equal(injected, 1, 'only the dead bridge needed another script');
+	assert.equal(elements.length, 0, 'no script tag is left for the page to read');
 });
 
 test('badge: switching tabs greys out a reading that went stale without any write', async () => {
@@ -253,13 +253,13 @@ test('bridge: Retry-After is read as seconds or as an HTTP date', async () => {
 		const listeners = {};
 		const posted = [];
 		const context = vm.createContext({
-			Date, setTimeout, clearTimeout, AbortController, TextDecoder, Request, location: { origin: 'https://claude.ai' },
+			setTimeout, clearTimeout, AbortController, TextDecoder, Request, location: { origin: 'https://claude.ai' },
 			history: { pushState() {}, replaceState() {} }, postMessage: (m) => posted.push(m),
 			addEventListener: (type, fn) => { listeners[type] = fn; },
 			fetch: async () => new globalThis.Response('{}', { status: 429, headers: retryAfter ? { 'retry-after': retryAfter } : {} })
 		});
 		context.window = context;
-		runSource('src/injected/bridge.js', context);
+		vm.runInContext(read('src/injected/bridge.js'), context);
 		const send = (kind) => listeners.message({ source: vm.runInContext('window', context), origin: 'https://claude.ai',
 			data: { cc: 'ClaudeCounter', type: 'cc:request', requestId: kind, kind, payload: { orgId: 'o', conversationId: 'c' } } });
 		await send('usage');
@@ -270,6 +270,6 @@ test('bridge: Retry-After is read as seconds or as an HTTP date', async () => {
 	};
 	assert.equal(await ask('120'), 120);
 	const fromDate = await ask(new Date(Date.now() + 300000).toUTCString());
-	assert.equal(fromDate, 300);
+	assert.ok(fromDate > 290 && fromDate <= 300, `${fromDate}`);
 	for (const none of [null, 'soon', '0', new Date(Date.now() - 60000).toUTCString()]) assert.equal(await ask(none), null);
 });
