@@ -553,11 +553,13 @@
 			this.usageLine.appendChild(this.sessionGroup);
 			this.usageLine.appendChild(this.weeklyGroup);
 			this.usageLine.appendChild(this.bucketGroup);
-			this.usageLine.appendChild(this.bucketSpan);
-			this.usageLine.appendChild(this.paceSpan);
-			this.usageLine.appendChild(this.preSendSpan);
-			this.usageLine.appendChild(this.staleSpan);
-			this.usageLine.appendChild(this.rowActions);
+			// The note and the buttons wrap as one, so neither is stranded.
+			this.rowEnd = document.createElement('div');
+			this.rowEnd.className = 'cc-rowEnd';
+			for (const el of [this.bucketSpan, this.paceSpan, this.preSendSpan, this.staleSpan, this.rowActions]) {
+				this.rowEnd.appendChild(el);
+			}
+			this.usageLine.appendChild(this.rowEnd);
 		}
 
 		async _refresh() {
@@ -689,7 +691,7 @@
 				if (!show || !this.usageLine) return;
 				this.sponsoredLine = document.createElement('span');
 				this.sponsoredLine.className = 'cc-usageText cc-sponsored cc-hidden';
-				this.usageLine.insertBefore(this.sponsoredLine, this.rowActions);
+				this.rowEnd.insertBefore(this.sponsoredLine, this.rowActions);
 			}
 			this.sponsoredLine.classList.toggle('cc-hidden', !show);
 			if (!show) return;

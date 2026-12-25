@@ -72,7 +72,7 @@
 			rowCollapse: "Show only the tightest limit",
 			rowExpand: "Show all limits",
 			durationUnits: "d|h|m|s",
-			settingsPreview: "Preview on claude.ai. It changes as you turn settings on and off.",
+			settingsPreview: "Example on claude.ai. Follows your settings.",
 			previewNothing: "Nothing from Claude Counter is shown on claude.ai.",
 		},
 		de: {
@@ -139,7 +139,7 @@
 			rowCollapse: "Nur das knappste Limit zeigen",
 			rowExpand: "Alle Limits zeigen",
 			durationUnits: " T.| Std.| Min.| Sek.",
-			settingsPreview: "Vorschau auf claude.ai. Sie ändert sich, wenn du Einstellungen ein- oder ausschaltest.",
+			settingsPreview: "Beispiel auf claude.ai. Folgt deinen Einstellungen.",
 			previewNothing: "Von Claude Counter wird nichts auf claude.ai angezeigt.",
 		},
 		fr: {
@@ -206,7 +206,7 @@
 			rowCollapse: "Afficher seulement la limite la plus proche",
 			rowExpand: "Afficher toutes les limites",
 			durationUnits: " j| h| min| s",
-			settingsPreview: "Aperçu sur claude.ai. Il change quand vous activez ou désactivez des réglages.",
+			settingsPreview: "Exemple sur claude.ai. Suit vos réglages.",
 			previewNothing: "Rien de Claude Counter n’est affiché sur claude.ai.",
 		},
 		es: {
@@ -273,7 +273,7 @@
 			rowCollapse: "Mostrar solo el límite más ajustado",
 			rowExpand: "Mostrar todos los límites",
 			durationUnits: " d| h| min| s",
-			settingsPreview: "Vista previa en claude.ai. Cambia al activar o desactivar ajustes.",
+			settingsPreview: "Ejemplo en claude.ai. Sigue tus ajustes.",
 			previewNothing: "No se muestra nada de Claude Counter en claude.ai.",
 		},
 		pt: {
@@ -340,7 +340,7 @@
 			rowCollapse: "Mostrar só o limite mais apertado",
 			rowExpand: "Mostrar todos os limites",
 			durationUnits: " d| h| min| s",
-			settingsPreview: "Pré-visualização no claude.ai. Muda ao ativar ou desativar definições.",
+			settingsPreview: "Exemplo no claude.ai. Segue as suas definições.",
 			previewNothing: "Nada do Claude Counter é mostrado no claude.ai.",
 		},
 		ja: {
@@ -407,7 +407,7 @@
 			rowCollapse: "最も厳しい上限だけを表示",
 			rowExpand: "すべての上限を表示",
 			durationUnits: "日|時間|分|秒",
-			settingsPreview: "claude.ai での表示プレビュー。設定を切り替えると変わります。",
+			settingsPreview: "claude.ai での表示例。設定に合わせて変わります。",
 			previewNothing: "claude.ai には Claude Counter の表示がありません。",
 		},
 	};

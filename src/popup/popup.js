@@ -476,51 +476,80 @@ let settings = shared.normalizeSettings(demo?.settings);
 
 	/** Live preview at the top of Settings: the claude.ai header counter
 	 * and the usage row under the message box, drawn from the current
-	 * settings and the latest reading (sample numbers before one exists).
-	 * Pace is a warning that only shows while usage burns too fast, so
-	 * the preview shows that warning as its example. */
+	 * settings and the latest reading (sample numbers before one exists)
+	 * by the same rules as setUsage() in content/ui.js. The pace warning
+	 * only shows on the page while usage burns too fast; the preview
+	 * always has one, as an example, so its switch visibly does something. */
 	function renderSettingsPreview() {
 		const stage = $('preview-stage');
 		if (!stage) return;
 		if (settings.theme === 'light' || settings.theme === 'dark') stage.dataset.theme = settings.theme;
 		else delete stage.dataset.theme;
-		const usage = snapshot?.usage || null;
-		const pctOf = (w, fallback) => (typeof w?.utilization === 'number' ? w.utilization : fallback);
-		const sessionUsed = pctOf(usage?.five_hour, 35);
-		const weeklyUsed = pctOf(usage?.seven_day, 22);
-		const used = settings.usageDisplay === 'used';
-		const shown = (u) => (used ? u : 100 - u);
+		const nowMs = Date.now();
 
-		const tokens = $('preview-length');
-		const cache = $('preview-cache');
-		tokens.hidden = settings.showTokens === false;
-		cache.hidden = settings.showCacheTimer === false;
-		$('preview-tokens').textContent = shared.tf ? shared.tf('tokensExact', locale, { n: '1,240' }) : '1,240 tokens';
-		$('preview-mini-fill').style.width = '40%';
-		cache.textContent = `${shared.t('cachedFor', locale)} ${shared.formatDurationMs ? shared.formatDurationMs(4 * 60000, locale) : '4m'}`;
-		$('preview-header').hidden = tokens.hidden && cache.hidden;
+		$('preview-length').hidden = !settings.showTokens;
+		$('preview-cache').hidden = !settings.showCacheTimer;
+		$('preview-export').toggleAttribute('hidden', !settings.showExport);
+		$('preview-header').hidden = !(settings.showTokens || settings.showCacheTimer || settings.showExport);
+		$('preview-tokens').textContent = tr('tokensExact', { n: (80000).toLocaleString(locale) });
+		$('preview-mini-fill').style.width = '40%'; // of a 200,000 context
+		$('preview-cache').textContent = `${tr('cachedFor')} ${shared.formatDurationMs(4 * 60000, locale)}`;
+
+		let usage = shared.liveUsage(snapshot?.usage || null, nowMs);
+		const known = (w) => typeof w?.utilization === 'number';
+		const hasWindow = (u) => [u?.five_hour, u?.seven_day].some((w) => known(w) || w?.ended);
+		let cap = shared.bindingBucket(usage, { lone: true });
+		if (!hasWindow(usage) && !cap) {
+			usage = {
+				five_hour: { utilization: 35, resets_at: new Date(nowMs + 144 * 60000).toISOString(), window_hours: 5 },
+				seven_day: { utilization: 22, resets_at: new Date(nowMs + 3 * 86400000).toISOString(), window_hours: 168 }
+			};
+		}
+		const loneCap = !known(usage.five_hour) && !known(usage.seven_day);
+		if (cap && cap.pct < 50 && !loneCap) cap = null; // too early for a bar on the page
+		const windows = [
+			['session', tr('inpageSession'), usage.five_hour, 'five_hour'],
+			['weekly', tr('inpageWeekly'), usage.seven_day, 'seven_day'],
+			['cap', cap && `${cap.label} ${tr(cap.window === 'session' ? 'windowSession' : 'windowWeekly')}`,
+				cap && { ...cap, utilization: cap.pct }, cap?.key]
+		];
+		const tightest = windows.filter(([, , w]) => known(w))
+			.reduce((a, b) => (!a || b[2].utilization > a[2].utilization ? b : a), null);
+		const bindingKey = shared.bindingUsage(usage)?.key;
+		const compact = !!settings.compactRow;
+		for (const row of windows) {
+			const [id, name, w, key] = row;
+			const tight = row === tightest;
+			const has = known(w);
+			$(`preview-${id}-group`).hidden = compact ? !tight : !has && !w?.ended;
+			$(`preview-${id}-bar`).hidden = compact || !has;
+			if (!has && !w?.ended) continue;
+			const pct = has ? w.utilization : 0;
+			const low = 100 - pct < 10;
+			const state = !has ? '·' : pct >= 100 ? `· ${tr('limitReached')} ·` : `${pctText(pct)} ·`;
+			const reset = !has || tight || pct >= 100 ? shared.resetLabel(w, nowMs, locale) : '';
+			$(`preview-${id}`).textContent = reset ? `${name} ${state} ${reset}` : `${name} ${state.replace(/ ·$/, '')}`;
+			$(`preview-${id}`).className = [has && key === bindingKey && !(id === 'cap' && loneCap) && 'preview-binding',
+				low && 'preview-low'].filter(Boolean).join(' ');
+			$(`preview-${id}-bar`).className = `preview-bar${low ? ' low' : ''}`;
+			const fill = $(`preview-${id}-fill`);
+			fill.style.width = `${Math.max(0, Math.min(100, settings.usageDisplay === 'used' ? pct : 100 - pct))}%`;
+			fill.className = `preview-fill${tight ? ' binding' : ''}${low ? ' low' : ''}`;
+		}
 
 		const row = $('preview-row');
-		row.hidden = settings.showUsageBars === false;
-		const sessionTightest = sessionUsed >= weeklyUsed;
-		const resetSrc = sessionTightest ? usage?.five_hour : usage?.seven_day;
-		const reset = shared.resetLabel
-			? shared.resetLabel(resetSrc?.resets_at ? resetSrc : Date.now() + 144 * 60000, Date.now(), locale) : '';
-		const label = (w, u, withReset) => `${shared.t(w, locale)} ${pctText(u)}${withReset && reset ? ` · ${reset}` : ''}`;
-		$('preview-session').textContent = label('inpageSession', sessionUsed, sessionTightest);
-		$('preview-weekly').textContent = label('inpageWeekly', weeklyUsed, !sessionTightest);
-		for (const [id, u, tight] of [['preview-session', sessionUsed, sessionTightest], ['preview-weekly', weeklyUsed, !sessionTightest]]) {
-			$(id).className = tight ? 'preview-binding' : '';
-			const fill = $(`${id}-fill`);
-			fill.style.width = `${Math.max(0, Math.min(100, shown(u)))}%`;
-			fill.className = `preview-fill${tight ? ' binding' : ''}${100 - u < 10 ? ' low' : ''}`;
-		}
+		row.hidden = !settings.showUsageBars;
+		row.className = `preview-row${compact ? ' compact' : ''}`;
+		$('preview-refresh').toggleAttribute('hidden', compact);
+		const tightPct = tightest ? tightest[2].utilization : 0;
 		const pace = $('preview-pace');
-		pace.hidden = settings.showPace === false;
-		pace.textContent = `▲ ${tr('paceBurningEta', { eta: shared.formatDurationMs ? shared.formatDurationMs(80 * 60000, locale) : '1h 20m' })}`;
+		// A limit already reached is said by its label, as on the page.
+		pace.hidden = !settings.showPace || compact || tightPct >= 100;
+		pace.className = shared.severityFor(tightPct, { willHitLimit: true }) === 'risk' ? 'risk' : 'watch';
+		pace.textContent = `▲ ${tr('paceBurningEta', { eta: shared.formatDurationMs(80 * 60000, locale) })}`;
 		const empty = $('preview-empty');
 		empty.hidden = !($('preview-header').hidden && row.hidden);
-		empty.textContent = shared.t('previewNothing', locale);
+		empty.textContent = tr('previewNothing');
 	}
 	/** A breakdown row's name; chats are known by id only. */
 	function sourceName(by, key) {
