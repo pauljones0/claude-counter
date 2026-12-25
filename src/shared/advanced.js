@@ -18,7 +18,7 @@
 	'use strict';
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 	const base = CC.shared || {};
-	base.core.assertDeps('advanced.js', ['normalizeSettings', 'medianOf', 'parseUsageBuckets']);
+	base.core.assertDeps('advanced.js', ['normalizeSettings', 'medianOf', 'pastTime', 'parseUsageBuckets']);
 	const { num, clamp100, quantile } = base.core;
 	const median = base.medianOf;
 
@@ -450,12 +450,15 @@
 		};
 		// Cap stored profiles so storage stays bounded.
 		const entries = Object.entries(profiles).filter(([, v]) => v && typeof v === 'object')
-			.sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0));
+			.sort((a, b) => rankTime(b[1]) - rankTime(a[1]));
 		return Object.fromEntries(entries.slice(0, 10));
 	}
+	/** For choosing which profiles to keep: a future-dated one counts as
+	 * current, so a clock set back cannot evict (or favour) it. */
+	function rankTime(profile) { return Math.min(num(profile?.updatedAt) ?? 0, Date.now()); }
 	/** Merge two profile maps (multi-tab): per account, newer updatedAt
-	 * wins for usage/context, histories union-merge so neither tab's
-	 * points are lost. Dangerous keys dropped. */
+	 * wins for usage/context (a future one never does), histories
+	 * union-merge so neither tab's points are lost. Dangerous keys dropped. */
 	function mergeProfiles(a, b) {
 		const clean = (raw) => {
 			const out = {};
@@ -471,15 +474,15 @@
 		for (const [k, v] of Object.entries(right)) {
 			const prev = out[k];
 			if (!prev) { out[k] = v; continue; }
-			const newer = (v.updatedAt || 0) >= (prev.updatedAt || 0) ? v : prev;
+			const newer = base.pastTime(v.updatedAt) >= base.pastTime(prev.updatedAt) ? v : prev;
 			const older = newer === v ? prev : v;
 			out[k] = {
 				...older, ...newer, accountId: k,
 				history: base.mergeHistory ? base.mergeHistory(older.history, newer.history) : newer.history,
-				updatedAt: Math.max(prev.updatedAt || 0, v.updatedAt || 0)
+				updatedAt: newer.updatedAt || 0
 			};
 		}
-		const entries = Object.entries(out).sort((x, y) => (y[1].updatedAt || 0) - (x[1].updatedAt || 0));
+		const entries = Object.entries(out).sort((x, y) => rankTime(y[1]) - rankTime(x[1]));
 		return Object.fromEntries(entries.slice(0, 10));
 	}
 	/** Enterprise / API Console spend, only if a payload carries it. */

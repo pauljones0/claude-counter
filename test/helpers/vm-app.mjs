@@ -31,6 +31,11 @@ export function makeClock(start = Date.now(), idle = settle) {
 		FakeDate, now: () => now,
 		setTimeout: (fn, ms = 0) => { timers.set(nextId, { fn, at: now + ms }); return nextId++; },
 		clearTimeout: (id) => { timers.delete(id); },
+		/** The user or NTP changes the wall clock; timers still run on time. */
+		shift(ms) {
+			now += ms;
+			for (const timer of timers.values()) timer.at += ms;
+		},
 		async advance(ms) {
 			const end = now + ms;
 			await idle();

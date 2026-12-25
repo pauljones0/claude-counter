@@ -100,7 +100,9 @@ test('mergeProfiles unions histories, newer usage wins, proto keys dropped', () 
 		history: [{ t, session: 10, weekly: 5, accountId: 'org-a' }] } };
 	const b = { 'org-a': { accountId: 'org-a', updatedAt: t + 1000, usage: { plan: 'new' },
 		history: [{ t: t + 60000, session: 20, weekly: 6, accountId: 'org-a' }] },
-		'__proto__': { accountId: 'x', updatedAt: t } };
+		// Computed: a plain __proto__ literal sets the prototype instead.
+		['__proto__']: { accountId: 'x', updatedAt: t } };
+	assert.ok(Object.hasOwn(b, '__proto__'));
 	const merged = s.mergeProfiles(a, b);
 	assert.equal(merged['org-a'].usage.plan, 'new');
 	assert.equal(merged['org-a'].history.length, 2);
@@ -217,14 +219,30 @@ test('fuzz: snapshot and storage merges survive corrupt stored state', () => {
 	const now = Date.now();
 	for (let i = 0; i < 3000; i++) {
 		const stored = Object.fromEntries(keys.map((k) => [k, junkValue(rand)]));
+		// Often a plausible record whose age is junk, old, or in the future.
+		const age = () => [junkValue(rand), now - rand() * 1e9, now + 5001 + rand() * 1e12][Math.floor(rand() * 3)];
+		for (const k of ['ccSnapshot', 'ccContext', 'ccDraft']) {
+			if (rand() < 0.7) stored[k] = { updatedAt: age(), usage: junkValue(rand) };
+		}
+		if (rand() < 0.5) stored.ccProfiles = { 'org-a': { updatedAt: age(), usage: { plan: 'old' }, history: junkValue(rand) } };
 		const write = {
+			ccContext: { updatedAt: now }, ccDraft: { updatedAt: now },
 			ccSnapshot: s.makeSnapshot({ usage: { five_hour: { utilization: 10 } } }),
 			ccHistory: [{ t: now, session: 10, weekly: 5 }, null],
-			ccProfiles: { 'org-a': { accountId: 'org-a', updatedAt: now, history: [] } },
+			ccProfiles: { 'org-a': { accountId: 'org-a', updatedAt: now, usage: { plan: 'new' }, history: [] } },
 			ccForecastLog: []
 		};
 		const merged = s.mergeStorageWrite(stored, write, { orgId: 'org-a' });
 		assert.ok(Array.isArray(merged.ccHistory));
+		// A write made now beats whatever was stored, and repairs it.
+		const context = JSON.stringify(stored);
+		assert.equal(merged.ccSnapshot?.usage.five_hour.utilization, 10, context);
+		assert.equal(merged.ccContext?.updatedAt, now, context);
+		assert.equal(merged.ccDraft?.updatedAt, now, context);
+		if (stored.ccSettings?.keepAccountProfiles !== false) {
+			assert.equal(merged.ccProfiles['org-a'].usage.plan, 'new', context);
+			assert.equal(merged.ccProfiles['org-a'].updatedAt, now, context);
+		}
 		for (const smaller of s.quotaFallbackWrites(stored, merged)) {
 			assert.ok(smaller.ccHistory.length <= 500);
 		}
@@ -235,33 +253,77 @@ test('fuzz: snapshot and storage merges survive corrupt stored state', () => {
 	}
 });
 
+test('fuzz: storage messages and backup files are refused or come out clean', () => {
+	const rand = rng(0xBACC);
+	const now = Date.now();
+	const good = {
+		ccSnapshot: { usage: { five_hour: { utilization: 5, resets_at: null } }, updatedAt: now, orgId: 'org-a' },
+		ccHistory: [{ t: now, session: 5, weekly: 5 }], ccHistoryClearedAt: now, ccSettings: { theme: 'dark' },
+		ccProfiles: { 'org-a': { updatedAt: now, history: [{ t: now, session: 5, weekly: 5 }] } },
+		ccContext: { updatedAt: now, planningTokens: 5 }, ccDraft: { updatedAt: now }, ccForecastLog: [{ t: now }],
+		ccFetchStatus: { state: 'ok', at: now }, ccRefreshRequest: now, ccSchemaVersion: 9
+	};
+	const names = Object.keys(good);
+	let accepted = 0;
+	for (let i = 0; i < 3000; i++) {
+		const picked = Object.fromEntries(names.filter(() => rand() < 0.2).map((k) => [k, good[k]]));
+		const write = rand() < 0.1 ? junkValue(rand) : rand() < 0.3 ? picked : mutate(rand, picked);
+		const verdict = s.validateStorageWrite({ write, orgId: junkValue(rand), replace: junkValue(rand) });
+		if (!verdict.ok) { assert.equal(typeof verdict.error, 'string'); continue; }
+		accepted++;
+		assert.ok(!('ccSchemaVersion' in verdict.write));
+		assert.ok(['string', 'object'].includes(typeof verdict.opts.orgId) && typeof verdict.opts.replace === 'boolean');
+		// Accepted means the merge can take it, over an empty or a full store.
+		for (const stored of [{}, good]) assert.doesNotThrow(() => s.mergeStorageWrite(stored, verdict.write, verdict.opts), JSON.stringify(write));
+	}
+	assert.ok(accepted > 300, `only ${accepted} accepted`);
+
+	const backup = ev.buildBackup({ settings: { theme: 'dark' }, history: good.ccHistory, profiles: good.ccProfiles });
+	let parsed = 0;
+	for (let i = 0; i < 3000; i++) {
+		let text = JSON.stringify(mutate(rand, backup)) ?? '';
+		if (rand() < 0.1) text = text.slice(0, Math.floor(rand() * text.length));
+		const out = ev.parseBackup(text);
+		if (!out) continue;
+		parsed++;
+		for (const pt of [...(out.history || []), ...Object.values(out.profiles || {}).flatMap((p) => p.history)]) {
+			assert.ok(Number.isFinite(pt.t) && boundedPct(pt.session) && boundedPct(pt.weekly), text);
+		}
+		if (out.settings) assert.deepEqual(out.settings, s.normalizeSettings(out.settings), text);
+	}
+	assert.ok(parsed > 300, `only ${parsed} parsed`);
+});
+
 // ---------- End to end: page bytes -> bridge -> validator -> main -> worker -> storage ----------
 
 /** The real scripts of one claude.ai tab and the worker, joined by a
  * fake network, message channel and storage area. */
 async function startPipeline() {
+	const faults = { killWorker: null, quota: 0 };
 	const idle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => globalThis.setImmediate(r)); };
 	const clock = makeClock(Date.now(), idle);
 	const store = {};
 	const changeListeners = [], workerListeners = [], errors = [];
+	let workerChanged = null; // a new worker replaces the dead one's listener
 	const event = { addListener() {} };
 	const local = {
 		get: async (keys) => plain(Object.fromEntries(keys.filter((k) => k in store).map((k) => [k, store[k]]))),
 		set: async (values) => {
+			if (faults.quota > 0) { faults.quota--; throw new Error('QUOTA_BYTES quota exceeded'); }
 			const changes = Object.fromEntries(Object.entries(plain(values)).map(([k, v]) => [k, { oldValue: store[k], newValue: v }]));
 			Object.assign(store, plain(values));
-			for (const fn of changeListeners) fn(plain(changes), 'local');
+			for (const fn of [workerChanged, ...changeListeners]) fn?.(plain(changes), 'local');
 		}
 	};
 	const storage = { local, onChanged: { addListener: (fn) => changeListeners.push(fn) } };
 	const quiet = { log() {}, warn: (...args) => errors.push(args.map(String).join(' ')), error: (...args) => errors.push(args.map(String).join(' ')) };
-	const worker = makeContext(clock, { console: quiet, navigator: { language: 'en' }, chrome: {
-		storage, permissions: { contains: async () => false },
+	const startWorker = () => runSource('src/background.js', makeContext(clock, { console: quiet, navigator: { language: 'en' }, chrome: {
+		storage: { local, onChanged: { addListener: (fn) => { workerChanged = fn; } } }, permissions: { contains: async () => false },
 		action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {}, setTitle: async () => {} },
 		runtime: { id: 'ext', getURL: (p) => `chrome-extension://ext/${p}`, onInstalled: event, onStartup: event,
-			onMessage: { addListener: (fn) => workerListeners.push(fn) } }
-	} });
-	runSource('src/background.js', worker);
+			onMessage: { addListener: (fn) => { workerListeners[0] = fn; } } }
+	} }));
+	startWorker();
 
 	/** Response stand-in that hands out bytes in uneven chunks. */
 	const respond = (text, { status = 200, type = 'application/json', cut = 7 } = {}) => {
@@ -289,9 +351,16 @@ async function startPipeline() {
 			const data = globalThis.structuredClone(msg);
 			globalThis.queueMicrotask(() => { for (const fn of listeners.message) fn({ source: self, origin: 'https://claude.ai', data }); });
 		},
-		fetch: async (url) => (String(url).endsWith('/usage') ? respond(net.usage)
+		fetch: async (url) => (String(url).endsWith('/usage') ? respond(typeof net.usage === 'function' ? net.usage(String(url)) : net.usage)
 			: respond(net.stream, { type: 'text/event-stream', cut: net.cut })),
-		chrome: { storage, runtime: { id: 'ext', sendMessage: (msg) => new Promise((resolve) => {
+		chrome: { storage, runtime: { id: 'ext', sendMessage: (msg) => new Promise((resolve, reject) => {
+			// Killed before it wrote, or after writing but before replying.
+			const kill = faults.killWorker;
+			faults.killWorker = null;
+			const died = () => reject(new Error('message channel closed'));
+			if (kill) startWorker();
+			if (kill === 'before') { died(); return; }
+			if (kill === 'after') resolve = died;
 			workerListeners[0](plain(msg), { id: 'ext', url: 'https://claude.ai/new' }, (reply) => resolve(plain(reply)));
 		}) } }
 	});
@@ -312,12 +381,18 @@ async function startPipeline() {
 	runSource('src/content/main.js', page);
 	await clock.advance(2000);
 	return {
-		clock, store, errors, usageJson,
+		clock, store, errors, usageJson, faults, net,
+		page, switchOrg: async (org) => {
+			page.document.cookie = `lastActiveOrg=${org}`;
+			for (const fn of listeners.popstate) fn();
+			await clock.advance(10);
+		},
 		stream: async (text, cut) => {
 			Object.assign(net, { stream: text, cut });
 			await page.fetch('https://claude.ai/api/organizations/org-a/chat_conversations/c/completion', { method: 'POST' });
 			await clock.advance(5000);
 		},
+		refresh: async () => { await local.set({ ccRefreshRequest: clock.now() }).catch(() => {}); },
 		answer: async (text) => {
 			net.usage = text;
 			await clock.advance(31 * 60000); // past any backoff
@@ -391,4 +466,42 @@ test('fuzz: broken stream frames and usage answers never damage the stored readi
 	assert.equal(app.store.ccSnapshot.usage.seven_day.utilization, 34);
 	assert.equal(app.store.ccFetchStatus.state, 'ok');
 	assert.deepEqual(app.errors, []);
+});
+
+test('fuzz: random switches, worker deaths, full storage and clock changes never mix accounts or freeze', async () => {
+	const rand = rng(0x1CE);
+	const app = await startPipeline();
+	const orgs = { 'org-a': 'max', 'org-b': 'pro' };
+	app.net.usage = (url) => JSON.stringify({ ...app.usageJson(rand() * 100, rand() * 100),
+		plan: orgs[url.match(/organizations\/([^/]+)/)[1]] });
+	let org = 'org-a';
+	const check = (context) => {
+		const { ccSnapshot: snap, ccHistory: history = [], ccProfiles: profiles = {} } = app.store;
+		for (const pt of history) assert.equal(pt.accountId, snap?.orgId ?? pt.accountId, context);
+		for (const [id, profile] of Object.entries(profiles)) {
+			for (const pt of profile.history || []) assert.equal(pt.accountId ?? id, id, context);
+		}
+		// Each account only ever reports its own plan name.
+		if (snap?.usage) assert.equal(snap.usage.plan, orgs[snap.orgId], context);
+	};
+	const log = [];
+	for (let i = 0; i < 250; i++) {
+		const step = ['switch', 'refresh', 'kill', 'quota', 'clock', 'wait'][Math.floor(rand() * 6)];
+		log.push(step);
+		if (step === 'switch') {
+			org = org === 'org-a' ? 'org-b' : 'org-a';
+			await app.switchOrg(org);
+		} else if (step === 'refresh') await app.refresh();
+		else if (step === 'kill') app.faults.killWorker = rand() < 0.5 ? 'before' : 'after';
+		else if (step === 'quota') app.faults.quota = 1 + Math.floor(rand() * 3);
+		else if (step === 'clock') app.clock.shift((rand() - 0.5) * 6 * 3600000);
+		await app.clock.advance(rand() * 3000);
+		check(`step ${i}: ${log.slice(-8).join(', ')}`);
+	}
+	// Faults over: the next answer is stored exactly, whatever came before.
+	Object.assign(app.faults, { killWorker: null, quota: 0 });
+	await app.answer(JSON.stringify({ ...app.usageJson(12, 34), plan: orgs[org] }));
+	const { ccSnapshot: snap } = app.store;
+	assert.deepEqual([snap.orgId, snap.usage.five_hour.utilization, snap.usage.seven_day.utilization], [org, 12, 34]);
+	assert.equal(s.isStale(snap.updatedAt, app.clock.now()), false);
 });

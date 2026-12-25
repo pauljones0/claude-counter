@@ -60,8 +60,10 @@
 		const method = String(opts.method || (args[0] instanceof Request ? args[0].method : 'GET')).toUpperCase();
 		const sameOrigin = url.startsWith('https://claude.ai/');
 
+		const isCompletion = sameOrigin && (url.includes('/completion') || url.includes('/retry_completion'));
+
 		// Detect generation start (completion requests, claude.ai only)
-		if (sameOrigin && method === 'POST' && (url.includes('/completion') || url.includes('/retry_completion'))) {
+		if (isCompletion && method === 'POST') {
 			try { post('cc:generation_start', {}); } catch { /* host first */ }
 		}
 
@@ -82,9 +84,11 @@
 		const contentType = response.headers.get('content-type') || '';
 		// Only completion streams carry message_limit; teeing every
 		// event-stream on the origin wastes CPU and connection.
-		if (sameOrigin && contentType.includes('event-stream')
-			&& (url.includes('/completion') || url.includes('/retry_completion'))) {
-			handleEventStream(response, orgIdFromUrl(url));
+		if (isCompletion && contentType.includes('event-stream')) {
+			handleEventStream(response, chatFromUrl(url));
+		} else if (isCompletion && method === 'POST' && response.status >= 400 && response.status < 500) {
+			// A message refused before any stream starts: plain JSON.
+			handleRefusedMessage(response, chatFromUrl(url).orgId);
 		}
 
 		// Catch conversation tree fetches
@@ -122,10 +126,17 @@
 		return '';
 	}
 
-	/** The account a request was made for, or null. */
-	function orgIdFromUrl(url) {
-		const id = url.match(/^https:\/\/claude\.ai\/api\/organizations\/([^/?#]+)/)?.[1];
-		return isId(id) ? id : null;
+	/** The account and chat a request was made for; null when unknown. */
+	function chatFromUrl(url) {
+		const [, orgId, conversationId] = url
+			.match(/^https:\/\/claude\.ai\/api\/organizations\/([^/?#]+)(?:\/chat_conversations\/([^/?#]+))?/) || [];
+		return { orgId: isId(orgId) ? orgId : null, conversationId: isId(conversationId) ? conversationId : null };
+	}
+
+	/** Does this error body say a usage limit was hit? */
+	function isLimitError(json) {
+		const type = String(json?.error?.type ?? json?.type ?? '').toLowerCase();
+		return /rate_?limit|limit_?refused|usage_?limit|quota/.test(type) || !!json?.error?.resets_at;
 	}
 
 	function getConversationMeta(url) {
@@ -214,7 +225,15 @@
 	 * every frame is a text delta: skip those without parsing. */
 	const SSE_HINT_RE = /limit|"ml"|windows|error|quota|input_tokens/i;
 
-	async function handleEventStream(response, orgId) {
+		async function handleRefusedMessage(response, orgId) {
+		const { status } = response;
+		let json = null;
+		try { json = await readJsonCapped(response.clone(), MAX_SSE_EVENT_BYTES); } catch { /* not JSON */ }
+		if (status !== 429 && !isLimitError(json)) return;
+		post('cc:limit_refused', { error: json?.error || json || {}, status, orgId });
+	}
+
+	async function handleEventStream(response, { orgId, conversationId }) {
 		try {
 			const cloned = response.clone();
 			const reader = cloned.body?.getReader?.();
@@ -241,12 +260,11 @@
 						if (limit && (limit.windows || limit.limits || limit.five_hour || limit.seven_day)) {
 							post('cc:message_limit', { ...limit, orgId });
 						}
-						const errType = String(json?.error?.type ?? json?.type ?? '').toLowerCase();
-						if (/rate_?limit|limit_?refused|usage_?limit|quota/.test(errType) || json?.error?.resets_at) {
+						if (isLimitError(json)) {
 							post('cc:limit_refused', { error: json.error || json, status: null, orgId });
 						}
 						if (json?.usage?.input_tokens || json?.message?.usage?.input_tokens) {
-							post('cc:measured_usage', json.usage || json.message.usage);
+							post('cc:measured_usage', { ...(json.usage || json.message.usage), orgId, conversationId });
 						}
 					} catch {
 						// ignore
@@ -257,7 +275,9 @@
 				if (done) break;
 				buffer += decoder.decode(value, { stream: true });
 				if (dataLines.length > 4096) { dataLines = []; dataBytes = 0; } // drop runaway event
-				const lines = buffer.split(/\r\n|\r|\n/);
+				// A CR ending the chunk stays in the buffer: its LF may be
+				// next, and CR + LF read apart would end the event early.
+				const lines = buffer.split(/\r\n|\n|\r(?!$)/);
 				buffer = lines.pop() || '';
 				// Only the unfinished line counts: one large chunk may
 				// hold many complete, valid events.
@@ -346,7 +366,9 @@
 		const now = Date.now();
 		for (const [id, exp] of seenRequestIds) if (exp < now) seenRequestIds.delete(id);
 		if (seenRequestIds.has(data.requestId)) return false;
-		if (now - (lastRequestAt[data.kind] || 0) < MIN_INTERVAL_MS[data.kind]) return false;
+		// Negative after the clock was set back: not a reason to refuse.
+		const elapsed = now - lastRequestAt[data.kind];
+		if (elapsed >= 0 && elapsed < MIN_INTERVAL_MS[data.kind]) return false;
 		seenRequestIds.set(data.requestId, now + 60000);
 		if (seenRequestIds.size > 256) seenRequestIds.delete(seenRequestIds.keys().next().value);
 		lastRequestAt[data.kind] = now;
