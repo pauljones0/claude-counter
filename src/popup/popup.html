@@ -116,6 +116,10 @@
 		<div id="heatmap" class="heatmap" role="img" data-i18n-aria="heatmapAria" aria-label="Usage by weekday and hour" aria-describedby="heatmap-busiest"></div>
 		<p id="heatmap-summary" class="muted small" data-i18n="heatmapHint">Stronger colour = more used that hour.</p>
 		<p id="heatmap-busiest" class="small"></p>
+		<details id="heatmap-values" class="details-nested">
+			<summary><span class="summary-title" data-i18n="heatmapValues">Values by hour</span></summary>
+			<div id="heatmap-rows" class="small muted"></div>
+		</details>
 	</section>
 	<section id="share-section" aria-labelledby="share-title">
 		<h2 id="share-title" data-i18n="shareBackup">Share &amp; backup</h2>
@@ -165,7 +169,7 @@
 		</label>
 			<label class="num-label"><span data-i18n="language">Language</span>
 			<select id="language">
-				<option value="auto" data-i18n="languageAuto">Auto (browser)</option><option value="en">English</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option><option value="pt">Português</option><option value="ja">日本語</option>
+				<option value="auto" data-i18n="languageAuto">Auto (browser)</option><option value="en" lang="en">English</option><option value="de" lang="de">Deutsch</option><option value="fr" lang="fr">Français</option><option value="es" lang="es">Español</option><option value="pt" lang="pt">Português</option><option value="ja" lang="ja">日本語</option>
 			</select>
 		</label>
 		</div>
@@ -178,8 +182,9 @@
 		<h2 class="settings-group" data-i18n="alertsGroup">Alerts</h2>
 		<label><input type="checkbox" data-setting="alerts"> <span id="alerts-label">Alerts at 80% / 95%</span></label>
 		<label class="block-label" id="thresholds-label"><span data-i18n="alertThresholds">Alert me at % used (comma separated)</span>
-			<input id="alert-thresholds" type="text" inputmode="decimal" placeholder="80, 95">
+			<input id="alert-thresholds" type="text" inputmode="decimal" placeholder="80, 95" aria-describedby="thresholds-status">
 		</label>
+		<p id="thresholds-status" class="small warn-text field-error" hidden></p>
 		<label><input type="checkbox" data-setting="resetAlerts"> <span><span data-i18n="notifyAfterReset">Notify after any limit resets</span><span class="setting-note" data-i18n="notifyAfterResetNote">Session, weekly, or a model cap, once the reset is seen.</span></span></label>
 		<label><input type="checkbox" data-setting="queueReminder"> <span><span data-i18n="remindAtReset">Remind me at the next reset to continue</span><span class="setting-note" data-i18n="remindAtResetNote">One reminder, for the limit holding you back, then this turns off. Keep a claude.ai tab open or it may come late. Never sends a message for you.</span></span></label>
 		<details class="settings-nested" id="forecast-details">
@@ -198,11 +203,13 @@
 		</label>
 		<div class="block-label" role="group" aria-labelledby="busyWindow-title"><span id="busyWindow-title" data-i18n="busyWindow">Busy-hours window</span>
 			<span class="price-row">
-			<label class="num-label"><span data-i18n="startHour">Start hour</span><input id="peak-start" type="number" min="0" max="24" step="1"></label>
-			<label class="num-label"><span data-i18n="endHour">End hour</span><input id="peak-end" type="number" min="0" max="24" step="1"></label>
-			<label class="num-label"><span data-i18n="extraCost">Extra cost ×</span><input id="peak-multiplier" type="number" min="1" max="3" step="0.05"></label>
+			<label class="num-label"><span data-i18n="startHour">Start hour</span><input id="peak-start" aria-describedby="peak-hours-status" type="number" min="0" max="24" step="1"></label>
+			<label class="num-label"><span data-i18n="endHour">End hour</span><input id="peak-end" aria-describedby="peak-hours-status" type="number" min="0" max="24" step="1"></label>
+			<label class="num-label"><span data-i18n="extraCost">Extra cost ×</span><input id="peak-multiplier" aria-describedby="multiplier-status" type="number" min="1" max="3" step="0.05"></label>
 			</span>
 		</div>
+		<p id="peak-hours-status" class="small warn-text field-error" hidden></p>
+		<p id="multiplier-status" class="small warn-text field-error" hidden></p>
 		<h2 class="settings-group" data-i18n="estimatesGroup">Estimates</h2>
 		<label class="block-label"><span data-i18n="thinkingEffort">Thinking effort</span>
 			<span class="setting-note" data-i18n="thinkingEffortNote">Assumed reply effort for cost estimates. Auto learns from your replies.</span>
@@ -216,11 +223,11 @@
 		</label>
 		<div class="block-label" role="group" aria-labelledby="workingHours-title"><span id="workingHours-title" data-i18n="workingHours">Working hours (for the weekly check)</span>
 			<span class="price-row">
-			<label class="num-label"><span data-i18n="startHour">Start hour</span><input id="work-start" type="number" min="0" max="24" step="1"></label>
-			<label class="num-label"><span data-i18n="endHour">End hour</span><input id="work-end" type="number" min="0" max="24" step="1"></label>
+			<label class="num-label"><span data-i18n="startHour">Start hour</span><input id="work-start" aria-describedby="work-hours-status" type="number" min="0" max="24" step="1"></label>
+			<label class="num-label"><span data-i18n="endHour">End hour</span><input id="work-end" aria-describedby="work-hours-status" type="number" min="0" max="24" step="1"></label>
 			</span>
 		</div>
-		<p id="hours-status" class="small warn-text" hidden></p>
+		<p id="work-hours-status" class="small warn-text field-error" hidden></p>
 		<label><input type="checkbox" data-setting="workWeekends"> <span data-i18n="countWeekends">Count weekends as working time</span></label>
 		<div class="block-label" role="group" aria-labelledby="planPrice-title"><span id="planPrice-title" data-i18n="planPrice">Plan price per month</span>
 			<span class="price-row">

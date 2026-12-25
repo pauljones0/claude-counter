@@ -73,7 +73,7 @@
 				if (!acc.samples) return '';
 				const biased = acc.samples >= 5 && Math.abs(Math.log(acc.biasFactor)) > Math.log(1.25);
 				return `${windowName(window)}: ${join(
-					t('accuracyLine', { n: n(acc.medianErrorFactor, 2), count: whole(acc.samples) }),
+					shared.tn('accuracyLine', locale, acc.samples, { n: n(acc.medianErrorFactor, 2), count: whole(acc.samples) }),
 					biased ? t('accuracyBias', { n: n(acc.biasFactor, 2) }) : '')}`;
 			},
 			draft(forecast) {
@@ -91,7 +91,7 @@
 			budget: (budget) => t('budgetLine', { pct: n(budget.perDayPct), days: n(budget.daysLeft) }),
 			replyCost({ lastPct, medianPct, samples, repliesLeft, expensiveChat }) {
 				return join(
-					t('replyCost', { last: n(lastPct), median: n(medianPct), n: whole(samples) }),
+					shared.tn('replyCost', locale, samples, { last: n(lastPct), median: n(medianPct), n: whole(samples) }),
 					repliesLeft ? t('repliesLeft', { low: whole(repliesLeft.low), high: whole(repliesLeft.high) }) : '',
 					expensiveChat ? t('replyExpensive', {
 						here: n(expensiveChat.hereMedianPct), elsewhere: n(expensiveChat.elsewhereMedianPct)
@@ -134,6 +134,12 @@
 					.filter((c) => c.value > 0).sort((a, b) => b.value - a.value).slice(0, count);
 				return cells.length ? t('busiest', { times: cells.map((c) => `${dayHour(c)} (${points(c.value)})`).join(', ') }) : '';
 			},
+			/** Every heatmap value in words, one line per day with any use. */
+			hoursByDay: (grid) => grid.flatMap((row, day) => {
+				const used = row.flatMap((value, hour) => (value > 0 ? [`${clock(hour)} ${points(value)}`] : []));
+				const name = new Date(2023, 0, 1 + day).toLocaleDateString(locale, { weekday: 'long' });
+				return used.length ? [`${name}: ${used.join(', ')}`] : [];
+			}),
 			/** Spoken twin of the sparkline. */
 			trend: (trend) => ['session', 'weekly'].filter((key) => trend[key].length >= 2).map((key) => {
 				const values = trend[key].map((p) => p.pct);

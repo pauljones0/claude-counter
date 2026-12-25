@@ -40,7 +40,7 @@ class El {
 	async fire(type, event = {}) { for (const fn of this.listeners[type] || []) await fn({ target: this, ...event }); }
 }
 
-async function openPopup({ stored = {}, permissions, sendMessage } = {}) {
+async function openPopup({ stored = {}, permissions, sendMessage, language = 'en-US' } = {}) {
 	const html = read('src/popup/popup.html');
 	const byId = new Map([...html.matchAll(/id="([^"]+)"/g)].map((m) => [m[1], new El()]));
 	const inputs = [...html.matchAll(/data-setting="([^"]+)"/g)].map((m) => {
@@ -63,7 +63,7 @@ async function openPopup({ stored = {}, permissions, sendMessage } = {}) {
 		console: { ...console, warn: (...args) => warnings.push(args.map(String).join(' ')) },
 		setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); t.unref(); return t; }, clearTimeout,
 		setInterval: () => 0, requestAnimationFrame: (fn) => frames.push(fn), URL, Blob, Intl, Date, Math, JSON, chrome,
-		navigator: { language: 'en-US' },
+		navigator: { language },
 		document: {
 			activeElement: null, getElementById: (id) => byId.get(id) || null,
 			createElement: (tag) => new El(tag),
@@ -74,7 +74,9 @@ async function openPopup({ stored = {}, permissions, sendMessage } = {}) {
 	runSource('src/popup/details-text.js', context);
 	runSource('src/popup/popup.js', context);
 	await flush();
-	return { $: (id) => byId.get(id), setting: (k) => inputs.find((i) => i.dataset.setting === k), store, warnings, shared: context.ClaudeCounter.shared,
+	const focused = [];
+	for (const [id, el] of byId) el.focus = () => focused.push(id);
+	return { $: (id) => byId.get(id), ids: [...byId.keys()], focused, setting: (k) => inputs.find((i) => i.dataset.setting === k), store, warnings, shared: context.ClaudeCounter.shared,
 		/** Deliver a storage change; returns how many renders it caused. */
 		changed: (changes) => {
 			for (const fn of changeListeners) fn(clone(changes), 'local');
@@ -126,7 +128,7 @@ test('reset alert is offered when low even before any history exists', async () 
 	assert.equal($('reset-alert').hidden, false);
 	await $('reset-alert').fire('click');
 	assert.equal(store.ccSettings.queueReminder, true);
-	assert.equal($('reset-alert').textContent, 'Reset alert on');
+	assert.equal($('reset-alert').attributes['aria-pressed'], 'true');
 });
 
 test('refused or throwing permission prompt: alert stays off and says why', async () => {
@@ -136,6 +138,7 @@ test('refused or throwing permission prompt: alert stays off and says why', asyn
 		assert.equal(store.ccSettings, undefined);
 		assert.equal($('notify-status').hidden, false);
 		assert.equal($('reset-alert').followedBy, $('notify-status'));
+		assert.equal($('live').textContent, $('notify-status').textContent);
 		const alerts = setting('alerts');
 		alerts.checked = true;
 		await alerts.fire('change');
@@ -170,6 +173,7 @@ test('a write the background refuses is never forced or reported as done', async
 	assert.notEqual($('history-status').textContent, 'History cleared.');
 	await $('import-history').fire('change', file([{ t: now - 500, session: 2, weekly: 2 }]));
 	assert.match($('history-status').textContent, /Could not save the import/);
+	assert.equal($('live').textContent, $('history-status').textContent);
 	$('effort-level').value = 'high';
 	await $('effort-level').fire('change');
 	assert.equal($('effort-level').value, 'low'); // shows what is in force
@@ -181,13 +185,18 @@ test('a write the background refuses is never forced or reported as done', async
 
 test('history import reports bad files and points skipped by an earlier clear', async () => {
 	const { $, store } = await openPopup({ stored: { ccHistoryClearedAt: now - 5000 } });
+	const spoken = [];
 	for (const bad of ['not json', { points: [] }]) {
 		await $('import-history').fire('change', file(bad));
 		assert.match($('history-status').textContent, /not a Claude Counter history export/);
+		spoken.push($('live').textContent);
 	}
+	assert.match(spoken[0], /not a Claude Counter history export/);
+	assert.notEqual(spoken[1], spoken[0], 'a repeated error is announced again');
 	await $('import-history').fire('change', file([{ t: now - 9000, session: 1, weekly: 1 }, { t: now - 1000, session: 2, weekly: 2 }]));
 	assert.deepEqual(store.ccHistory.map((p) => p.t), [now - 1000]);
 	assert.equal($('history-status').textContent, 'History imported. Points from before your last clear were skipped.');
+	assert.equal($('live').textContent, $('history-status').textContent);
 });
 
 test('backup import survives a refused prompt; held permission is not re-asked', async () => {
@@ -210,7 +219,15 @@ test('settings: unusable thresholds keep the old ones; dependents follow their p
 	$('alert-thresholds').value = 'abc';
 	await $('alert-thresholds').fire('change');
 	assert.deepEqual(store.ccSettings.alertThresholds, [60]);
-	assert.equal($('alert-thresholds').value, '60');
+	assert.equal($('alert-thresholds').value, 'abc'); // left to be corrected
+	assert.equal($('alert-thresholds').attributes['aria-invalid'], 'true');
+	assert.match($('thresholds-status').textContent, /^Not saved/);
+	assert.equal($('live').textContent, $('thresholds-status').textContent);
+	$('alert-thresholds').value = '50, 70';
+	await $('alert-thresholds').fire('change');
+	assert.deepEqual(store.ccSettings.alertThresholds, [50, 70]);
+	assert.equal($('alert-thresholds').attributes['aria-invalid'], 'false');
+	assert.equal($('thresholds-status').hidden, true);
 	for (const id of ['badge-mode', 'peak-start', 'peak-end', 'peak-multiplier']) assert.equal($(id).disabled, true, id);
 	// "Off" used to be a choice in the list too: one switch now.
 	assert.equal($('peak-mode').disabled, true);
@@ -226,7 +243,7 @@ test('backup import: nothing is written before Import, and Cancel leaves no trac
 	const { $, store } = await openPopup();
 	await $('import-backup').fire('change', file(backup));
 	assert.equal($('import-preview').hidden, false);
-	assert.match($('import-summary').textContent, /1 history points/);
+	assert.match($('import-summary').textContent, /1 history point\./);
 	assert.deepEqual(store, {});
 	await $('import-cancel').fire('click');
 	assert.equal($('import-preview').hidden, true);
@@ -334,6 +351,10 @@ test('floating pill: shows, retries on click and timer, and stays closed once cl
 	assert.equal(host.attributes['data-cc'], 'floating');
 	const [text, close] = host.root.children[1].children;
 	assert.equal(text.textContent, 'Session 26% left');
+	assert.equal(text.attributes['aria-label'], 'Session 26% left. Claude Counter');
+	pill.show('Sitzung 26 % übrig', 'Zurücksetzen', 'de');
+	assert.equal(host.attributes.lang, 'de');
+	assert.equal(text.attributes['aria-label'], 'Sitzung 26 % übrig. Zurücksetzen');
 	assert.equal(close.attributes['aria-label'], 'Close');
 	assert.equal(intervals.get(1).ms, 30000);
 	intervals.get(1).fn(); // a failing retry must not throw
@@ -527,4 +548,69 @@ test('popup: Details recomputes only for data it shows; our own settings echo re
 	assert.equal(changed({ ccSettings: { newValue: { ...store.ccSettings, showPace: true } } }), 1, 'another page changed it');
 	assert.equal(passes, 3);
 	assert.ok($('details'));
+});
+
+test('settings undo and refused fields: focus, announcements and error links', async () => {
+	const { $, store, focused } = await openPopup({ stored: { ccSettings: { theme: 'dark' } } });
+	$('peak-start').value = '20';
+	$('peak-end').value = '3';
+	await $('peak-start').fire('change');
+	$('work-start').value = '9';
+	$('work-end').value = '17';
+	await $('work-start').fire('change');
+	// Saving one group leaves the other group's error in place.
+	assert.equal($('peak-start').attributes['aria-invalid'], 'true');
+	assert.equal($('peak-hours-status').hidden, false);
+	assert.equal($('work-hours-status').hidden, true);
+	await $('reset-settings').fire('click');
+	await $('reset-settings').fire('click');
+	assert.equal(store.ccSettings.theme, 'auto');
+	assert.equal($('live').textContent, 'Settings reset to defaults.');
+	assert.equal($('peak-start').attributes['aria-invalid'], 'false');
+	assert.equal($('peak-hours-status').hidden, true);
+	await $('settings-undo').fire('click');
+	assert.equal(store.ccSettings.theme, 'dark');
+	assert.equal($('settings-undo').hidden, true);
+	assert.equal(focused.at(-1), 'reset-settings');
+	assert.equal($('live').textContent, 'Previous settings restored.');
+	const html = read('src/popup/popup.html');
+	for (const [field, status] of [['alert-thresholds', 'thresholds-status'], ['peak-start', 'peak-hours-status'], ['peak-end', 'peak-hours-status'],
+		['peak-multiplier', 'multiplier-status'], ['work-start', 'work-hours-status'], ['work-end', 'work-hours-status']]) {
+		assert.match(html.match(new RegExp(`<input id="${field}"[^>]*>`))[0], new RegExp(`aria-describedby="${status}"`));
+		assert.ok(html.includes(`<p id="${status}"`));
+	}
+});
+
+test('settings undo that cannot be saved stays available', async () => {
+	let fail = false;
+	const { $, store } = await openPopup({
+		stored: { ccSettings: { theme: 'dark' } },
+		sendMessage: async ({ write }) => { if (fail) return { ok: false, error: 'disk' }; Object.assign(store, clone(write)); return { ok: true, merged: write }; }
+	});
+	await $('reset-settings').fire('click');
+	await $('reset-settings').fire('click');
+	fail = true;
+	await $('settings-undo').fire('click');
+	assert.equal($('settings-undo').hidden, false);
+	assert.match($('live').textContent, /^Could not save/);
+	fail = false;
+	await $('settings-undo').fire('click');
+	assert.equal(store.ccSettings.theme, 'dark');
+});
+
+test('popup: no English left in Japanese, and percentages follow its word order', async () => {
+	const history = Array.from({ length: 30 }, (_, i) => ({ t: now - (30 - i) * 3600000, session: (i * 7) % 90, weekly: 10 + i }));
+	const snapshot = usageSnap(92, 60);
+	Object.assign(snapshot.usage, { routines: { used: 1, limit: 5 }, buckets: [{ key: 'five_hour_x', label: '特別', pct: 30, window_hours: 5 }] });
+	const { $, ids } = await openPopup({ language: 'ja-JP', stored: { ccSnapshot: snapshot, ccHistory: history } });
+	assert.equal($('session-pct').textContent, '残り8%');
+	assert.deepEqual($('session-pct').children.map((c) => c.textContent), ['残り', '8%']);
+	assert.match($('buckets').textContent, /ルーティン：1 \/ 5 回/);
+	assert.ok($('heatmap-rows').children.length > 0);
+	for (const id of ids) {
+		for (const s of [$(id).textContent, $(id).attributes['aria-label'] || '', $(id).attributes['aria-valuetext'] || '']) {
+			const left = s.replace(/Claude( Counter)?|claude\.ai|API|CSV|JSON/g, '').match(/[A-Za-z]{3,}/g) || [];
+			assert.deepEqual(left, [], `${id}: ${s}`);
+		}
+	}
 });

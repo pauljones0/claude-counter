@@ -91,7 +91,7 @@ test('median averages the middle pair; pace refuses the first minutes and ended 
 
 test('reset and age labels localize when i18n is loaded', () => {
 	const shared = require('../src/shared/core.js');
-	assert.equal(shared.t('session', 'de'), 'Sitzung (5h)');
+	assert.equal(shared.t('session', 'de'), 'Sitzung (5 Std.)');
 	assert.match(shared.resetLabel(Date.now() + 3600000, Date.now(), 'de'), /Reset/);
 	assert.equal(shared.formatAge(Date.now() - 120000, Date.now(), 'fr'), 'il y a 2 min');
 });

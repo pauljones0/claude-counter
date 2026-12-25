@@ -53,8 +53,11 @@ let settings = shared.normalizeSettings(demo?.settings);
 	const windowName = (w) => tr(w === 'session' ? 'windowSession' : 'windowWeekly');
 
 	/** Screen-reader announcement; the visible numbers are not live. */
-	function announce(text) { $('live').textContent = text; }
-
+	function announce(text) {
+		// The same words twice (a second bad file) are no change to a
+		// screen reader; a trailing no-break space makes them one.
+		$('live').textContent = text && $('live').textContent === text ? `${text}\u00a0` : text;
+	}
 
 	/** All popup writes go through the background single-writer store.
 	 * Rejects when the write was refused or could not be stored. */
@@ -83,11 +86,13 @@ let settings = shared.normalizeSettings(demo?.settings);
 		if (pct === null) {
 			pctEl.textContent = '—';
 		} else {
-			pctEl.textContent = `${Math.round(shown)}%`;
-			const unit = document.createElement('span');
-			unit.className = 'pct-unit';
-			unit.textContent = leadLeft ? ` ${shared.t('left', locale)}` : ` ${shared.t('used', locale)}`;
-			pctEl.appendChild(unit);
+			pctEl.textContent = '';
+			pctEl.replaceChildren(...shared.pctParts(shown, leadLeft, locale).map((part) => {
+				const span = document.createElement('span');
+				if (!part.number) span.className = 'pct-unit';
+				span.textContent = part.text;
+				return span;
+			}));
 		}
 		const fill = $(`${prefix}-fill`);
 		// Width lands instantly (no CSS transition), so the fill
@@ -219,7 +224,8 @@ let settings = shared.normalizeSettings(demo?.settings);
 				window: ['session', 'weekly'].includes(target.window) ? windowName(target.window) : target.window
 			});
 		}
-		alertBtn.textContent = settings.queueReminder ? shared.t('resetAlertOn', locale) : shared.t('notifyReset', locale);
+		// One fixed name; aria-pressed (and its tick in CSS) is the state.
+		alertBtn.textContent = shared.t('notifyReset', locale);
 		alertBtn.setAttribute('aria-pressed', String(!!settings.queueReminder));
 		alertBtn.classList.toggle('on', !!settings.queueReminder);
 	}
@@ -241,9 +247,9 @@ let settings = shared.normalizeSettings(demo?.settings);
 		const bindingKey = shared.bindingBucket ? shared.bindingBucket(usage)?.key : null;
 		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
 			if (!b || typeof b.pct !== 'number' || b.key === bindingKey) continue;
-			const name = b.label || b.key || tr('limitGeneric');
+			const name = b.label || tr('limitGeneric');
 			const left = pctText(b.pct);
-			bits.push(`${b.window_hours <= 6 ? `${name} ${windowName('session')}: ${left}` : tr('bucketWeekly', { label: name, left })}${b.resets_at ? ` · ${resetText(b)}` : ''}`);
+			bits.push(`${tr(b.window_hours <= 6 ? 'bucketSession' : 'bucketWeekly', { label: name, left })}${b.resets_at ? ` · ${resetText(b)}` : ''}`);
 		}
 		if (usage?.credits) {
 			const c = usage.credits;
@@ -256,7 +262,10 @@ let settings = shared.normalizeSettings(demo?.settings);
 				burn?.breachProjected ? tr('creditsBreach') : ''
 			].filter(Boolean).join(' · ') }));
 		}
-		if (usage?.routines) bits.push(tr('routinesLine', { count: `${usage.routines.used ?? '—'}${usage.routines.limit ? ` / ${usage.routines.limit}` : ''}` }));
+		if (usage?.routines) {
+			const { used, limit } = usage.routines;
+			bits.push(shared.tn('routinesLine', locale, limit || used, { count: `${used ?? '—'}${limit ? ` / ${limit}` : ''}` }));
+		}
 		if (usage?.plan) bits.push(tr('planLine', { plan: usage.plan }));
 		bucketsEl.hidden = !bits.length;
 		bucketsEl.replaceChildren(...bits.map((t) => { const d = document.createElement('div'); d.className = 'row'; d.textContent = t; return d; }));
@@ -354,6 +363,12 @@ let settings = shared.normalizeSettings(demo?.settings);
 			const dayNames = Array.from({ length: 7 }, (_, i) => new Date(2023, 0, 1 + i).toLocaleDateString(locale, { weekday: 'short' }));
 			const hours = Array.from({ length: 24 }, (_, hour) => text.clock(hour));
 			$('heatmap-busiest').textContent = text.busiest(hm.grid);
+			// The cells' titles need a mouse; these rows do not.
+			$('heatmap-rows').replaceChildren(...text.hoursByDay(hm.grid).map((line) => {
+				const p = document.createElement('p');
+				p.textContent = line;
+				return p;
+			}));
 			grid.replaceChildren(...hm.grid.flatMap((row, day) => row.map((v, hour) => {
 				const d = document.createElement('div');
 				d.style.opacity = v ? String(0.15 + 0.85 * (v / hm.max)) : '1';
@@ -475,7 +490,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 			}
 			sel.value = settings.planCurrency;
 		}
-		if (document.activeElement !== $('alert-thresholds')) $('alert-thresholds').value = settings.alertThresholds.join(', ');
+		showNumber('alert-thresholds', settings.alertThresholds.join(', '));
 		$('usage-display').value = settings.usageDisplay;
 		$('effort-level').value = settings.effortLevel;
 		const peakHours = shared.peakWindow(settings);
@@ -491,6 +506,20 @@ let settings = shared.normalizeSettings(demo?.settings);
 	function showNumber(id, value) {
 		if (document.activeElement !== $(id) && !unsaved.has(id)) $(id).value = value;
 	}
+	/** Mark fields refused, with the reason in the line that their
+	 * aria-describedby names, or accepted again (no message). */
+	function setFieldError(ids, statusId, message = '') {
+		for (const id of ids) {
+			if (message) unsaved.add(id); else unsaved.delete(id);
+			$(id).setAttribute('aria-invalid', String(!!message));
+		}
+		setStatus(statusId, message);
+		if (message) announce(message);
+	}
+	const FIELD_ERRORS = {
+		'thresholds-status': ['alert-thresholds'], 'peak-hours-status': ['peak-start', 'peak-end'],
+		'multiplier-status': ['peak-multiplier'], 'work-hours-status': ['work-start', 'work-end']
+	};
 
 	/** Why the last fetch brought nothing, or '' when it worked. */
 	function fetchProblem() {
@@ -581,7 +610,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		const best = (Array.isArray(usage?.buckets) ? usage.buckets : [])
 			.filter((b) => Number.isFinite(b?.pct))
 			.reduce((a, b) => (!a || b.pct > a.pct ? b : a), null);
-		return best && { ...best, label: best.label || best.key || tr('limitGeneric'), window: best.window_hours <= 6 ? 'session' : 'weekly' };
+		return best && { ...best, label: best.label || tr('limitGeneric'), window: best.window_hours <= 6 ? 'session' : 'weekly' };
 	}
 
 	let lastAlertLevel = null;
@@ -674,13 +703,15 @@ let settings = shared.normalizeSettings(demo?.settings);
 
 	$('details').addEventListener('toggle', () => renderExtras(snapshot?.usage || null));
 
-	/** Save, or put the control back and say beside it that it failed. */
+	/** Save, or put the control back and say beside it that it failed.
+	 * Resolves to whether it was saved. */
 	async function saveSettings(control) {
 		$('settings-undo').hidden = true; // undo covers only the last replacement
 		setStatus('save-status', '');
-		if (demo) return;
+		if (demo) return true;
 		try {
 			await storeWrite({ ccSettings: settings });
+			return true;
 		} catch (err) {
 			// Not saved: show what is really in force, not the choice.
 			console.warn('Claude Counter: settings not saved', err);
@@ -691,6 +722,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 			(row || control)?.after?.($('save-status'));
 			setStatus('save-status', tr('saveFailed'));
 			announce(tr('saveFailed'));
+			return false;
 		}
 	}
 
@@ -744,6 +776,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 
 	/** Replace every setting at once, with a way back beside the control. */
 	let settingsBefore = null;
+	let undoReturn = null; // takes focus when Undo hides itself
 	async function replaceSettings(next, control) {
 		const before = settings;
 		try {
@@ -756,20 +789,26 @@ let settings = shared.normalizeSettings(demo?.settings);
 		settings = next;
 		offerUndo(before, control);
 		render();
+		announce(tr('settingsReset'));
 	}
-	function offerUndo(before, control) {
+	function offerUndo(before, control, returnTo = control) {
 		settingsBefore = before;
-		unsaved.clear();
-		setStatus('hours-status', '');
+		undoReturn = returnTo;
+		for (const [statusId, ids] of Object.entries(FIELD_ERRORS)) setFieldError(ids, statusId);
 		control.after?.($('settings-undo'));
 		$('settings-undo').hidden = false;
 	}
 	$('settings-undo').addEventListener('click', async () => {
 		if (!settingsBefore) return;
-		settings = settingsBefore;
+		const before = settingsBefore;
+		settings = before;
 		settingsBefore = null;
-		await saveSettings($('settings-undo'));
+		undoReturn?.focus?.(); // before the button that has it is hidden
+		const saved = await saveSettings($('settings-undo'));
 		render();
+		if (saved) { announce(tr('settingsUndone')); return; }
+		settingsBefore = before; // still possible: offer it again
+		$('settings-undo').hidden = false;
 	});
 	const NOTIFY_KEYS = ['alerts', 'queueReminder', 'resetAlerts', 'weeklyDigest'];
 	/** Ask for the optional notifications permission. Never throws:
@@ -783,7 +822,8 @@ let settings = shared.normalizeSettings(demo?.settings);
 	async function allowAlerts(control) {
 		const granted = await requestNotifications();
 		if (!granted) (control.closest?.('label') || control).after?.($('notify-status'));
-		setStatus('notify-status', granted ? '' : shared.t('notifyDenied', locale));
+		setStatus('notify-status', granted ? '' : tr('notifyDenied'));
+		if (!granted) announce(tr('notifyDenied'));
 		return granted;
 	}
 	for (const input of document.querySelectorAll('[data-setting]')) {
@@ -888,24 +928,27 @@ let settings = shared.normalizeSettings(demo?.settings);
 		announce(fetchProblem() || age);
 	}
 
+	const historyStatus = (message) => { setStatus('history-status', message); announce(message); };
 	$('import-history').addEventListener('change', async (e) => {
 		const file = e.target.files?.[0];
 		e.target.value = ''; // allow re-importing the same file
 		if (!file || !shared.parseHistoryImport) return;
 		if (file.size > 5 * 1024 * 1024) {
-			setStatus('history-status', shared.t('importTooLarge', locale));
+			historyStatus(tr('importTooLarge'));
 			return;
 		}
 		const imported = shared.parseHistoryImport(await file.text());
 		if (!imported?.length) {
-			setStatus('history-status', shared.t('historyImportBad', locale));
+			historyStatus(tr('historyImportBad'));
 			return;
 		}
 		await finishImport('history-status', 'historyImported',
 			{ ccHistory: shared.mergeHistory(history, imported) }, imported);
+		announce($('history-status').textContent);
 	});
 	/** Save an import, then show what was actually stored: the merge
-	 * drops points from before the last clear, and says so. */
+	 * drops points from before the last clear, and says so. The caller
+	 * announces the result, after any focus move of its own. */
 	async function finishImport(statusId, doneKey, write, imported, extra = '') {
 		let merged;
 		try {
@@ -937,16 +980,12 @@ let settings = shared.normalizeSettings(demo?.settings);
 	$('plan-currency').addEventListener('change', savePrice);
 	$('alert-thresholds').addEventListener('change', async () => {
 		const typed = $('alert-thresholds').value.split(',').map((x) => x.trim().replace(/%$/, '')).filter(Boolean).map(Number);
-		// Anything unusable: keep the thresholds in force, and say so.
+		// Anything unusable: the thresholds in force stay, and it says so.
 		const ok = typed.length > 0 && typed.every((n) => n > 0 && n <= 100);
-		if (ok) {
-			settings = shared.normalizeSettings({ ...settings, alertThresholds: typed });
-			await saveSettings($('alert-thresholds'));
-		} else {
-			$('thresholds-label').after?.($('hours-status'));
-			announce(tr('thresholdsInvalid'));
-		}
-		setStatus('hours-status', ok ? '' : tr('thresholdsInvalid'));
+		setFieldError(['alert-thresholds'], 'thresholds-status', ok ? '' : tr('thresholdsInvalid'));
+		if (!ok) return; // left as typed, to be corrected
+		settings = shared.normalizeSettings({ ...settings, alertThresholds: typed });
+		await saveSettings($('alert-thresholds'));
 		$('alert-thresholds').value = settings.alertThresholds.join(', ');
 		render();
 	});
@@ -960,36 +999,31 @@ let settings = shared.normalizeSettings(demo?.settings);
 		await saveSettings($('effort-level')); render();
 	});
 	/** Save number fields together, or keep them as typed and say why. */
-	function numberGroup(ids, valid, errorKey, patch) {
+	function numberGroup(statusId, valid, errorKey, patch) {
+		const ids = FIELD_ERRORS[statusId];
 		const save = async () => {
 			const values = ids.map((id) => parseFloat($(id).value));
 			const ok = values.every(Number.isFinite) && valid(...values);
-			for (const id of ids) {
-				if (ok) unsaved.delete(id); else unsaved.add(id);
-				$(id).setAttribute('aria-invalid', String(!ok));
-			}
-			if (!ok) $(ids[ids.length - 1]).closest?.('.block-label')?.after($('hours-status'));
-			setStatus('hours-status', ok ? '' : tr(errorKey));
-			if (!ok) { announce(tr(errorKey)); return; }
+			setFieldError(ids, statusId, ok ? '' : tr(errorKey));
+			if (!ok) return;
 			settings = shared.normalizeSettings({ ...settings, ...patch(...values) });
 			await saveSettings($(ids[0])); render();
 		};
 		for (const id of ids) $(id).addEventListener('change', save);
 	}
 	const validHours = (start, end) => start >= 0 && end <= 24 && start < end;
-	numberGroup(['peak-start', 'peak-end'], validHours, 'hoursInvalid',
+	numberGroup('peak-hours-status', validHours, 'hoursInvalid',
 		(start, end) => ({ peakStartHour: start, peakEndHour: end }));
-	numberGroup(['peak-multiplier'], (n) => n >= 1 && n <= 3, 'multiplierInvalid', (n) => ({ peakMultiplier: n }));
+	numberGroup('multiplier-status', (n) => n >= 1 && n <= 3, 'multiplierInvalid', (n) => ({ peakMultiplier: n }));
 	$('peak-mode').addEventListener('change', async () => {
 		const mode = $('peak-mode').value;
-		unsaved.delete('peak-start');
-		unsaved.delete('peak-end');
+		setFieldError(['peak-start', 'peak-end'], 'peak-hours-status');
 		// Choosing "5–11 Pacific" means exactly that: drop custom hours.
 		const { peakStartHour, peakEndHour } = mode === 'pacific' ? shared.DEFAULT_SETTINGS : settings;
 		settings = shared.normalizeSettings({ ...settings, peakMode: mode, peakStartHour, peakEndHour });
 		await saveSettings($('peak-mode')); render();
 	});
-	numberGroup(['work-start', 'work-end'], validHours, 'hoursInvalid',
+	numberGroup('work-hours-status', validHours, 'hoursInvalid',
 		(start, end) => ({ workStartHour: start, workEndHour: end }));
 	$('export-digest').addEventListener('click', () => {
 		if (!shared.weeklyDigest) return;
@@ -1069,7 +1103,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 			|| await ext.permissions.contains({ permissions: ['notifications'] }).catch(() => false);
 		// Say what the file holds; nothing changes until Import.
 		const date = parsed.exportedAtMs ? new Date(parsed.exportedAtMs).toLocaleDateString(locale) : file.name || 'JSON';
-		$('import-summary').textContent = tr('importPreview', { date, points: parsed.history?.length || 0 });
+		$('import-summary').textContent = shared.tn('importPreview', locale, parsed.history?.length || 0, { date, points: parsed.history?.length || 0 });
 		showBackupPreview(parsed);
 		$('import-confirm').focus?.();
 	});
@@ -1097,7 +1131,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		showBackupPreview(null);
 		$('import-backup').focus?.();
 		announce($('details-status').textContent);
-		if (saved && parsed.settings) { offerUndo(before, $('details-status')); render(); }
+		if (saved && parsed.settings) { offerUndo(before, $('details-status'), $('import-backup')); render(); }
 	});
 
 	if (demo) {

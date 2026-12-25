@@ -429,7 +429,7 @@
 					hideLabel: () => this._t('pillHide')
 				});
 			}
-			this.floating.show(text, CC.shared?.t ? `Claude Counter: ${CC.shared.t('pillRetry', this._locale())}` : this._t('floatingTip'));
+			this.floating.show(text, CC.shared?.t ? `Claude Counter: ${CC.shared.t('pillRetry', this._locale())}` : this._t('floatingTip'), this._locale());
 			if (globalThis.document) this.floating.setDark(this._isDark());
 		}
 

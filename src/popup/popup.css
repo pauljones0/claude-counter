@@ -33,12 +33,12 @@
 		--fg: #f3f0e8;
 		--muted: #c9c4b6;
 		--faint: #b3ad9e;
-		/* Reads as a track on near-black, and stays >=3:1 under the fills. */
-		--track: #5d594c;
+		/* Every fill stays >=3:1 on the track; a11y.test.mjs measures it. */
+		--track: #575448;
 		--accent: #d97757;
 		--accent-soft: #e08a6d;
-		--accent-text: #e08a6d;
-		--status-risk: #ff7285; --status-risk-text: #ff7285;
+		--accent-text: #e69579;
+		--status-risk: #ff8092; --status-risk-text: #ff8092;
 		--line: #5a564a;
 		--hairline: #3d3a32;
 		--focus: #e08a6d;
@@ -49,9 +49,9 @@
 :root[data-theme="dark"] {
 	color-scheme: dark;
 	--bg: #1e1d1a; --surface: #262521; --fg: #f3f0e8; --muted: #c9c4b6;
-	--faint: #b3ad9e; --track: #5d594c; --accent: #d97757; --accent-soft: #e08a6d;
-	--accent-text: #e08a6d;
-	--status-risk: #ff7285; --status-risk-text: #ff7285;
+	--faint: #b3ad9e; --track: #575448; --accent: #d97757; --accent-soft: #e08a6d;
+	--accent-text: #e69579;
+	--status-risk: #ff8092; --status-risk-text: #ff8092;
 	--line: #5a564a; --hairline: #3d3a32; --focus: #e08a6d;
 }
 * { box-sizing: border-box; }
@@ -141,6 +141,8 @@ h1 { font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: u
 #usage > #notify-status, #usage > #reset-alert-note { margin: -14px 0 0; }
 #usage > #estimate-note { margin: 0; }
 #reset-alert.on { border-color: var(--fg); color: var(--fg); font-weight: 600; }
+/* Drawn, not spoken: aria-pressed already says it. */
+#reset-alert.on::before { content: "✓ "; content: "✓ " / ""; }
 #verdict {
 	margin: 0; font-size: 13px; font-weight: 500; color: var(--muted);
 	font-variant-numeric: tabular-nums;
@@ -312,6 +314,11 @@ button:disabled { opacity: .45; cursor: default; }
 #settings details.settings-nested > summary { padding: 7px 8px; }
 #settings details.settings-nested .summary-title { font-size: 12px; }
 #settings details.settings-nested > summary::after { width: 14px; height: 14px; }
+/* The heatmap's numbers in text, folded away until asked for. */
+.details-nested { margin-top: 0; border-top: 0; }
+.details-nested > summary { padding: 4px 8px; }
+.details-nested .summary-title { font-size: 12px; }
+.details-nested p { margin: 2px 0; }
 /* Numeric inputs carry visible labels (Start hour / End hour / ×). */
 .price-row { display: flex; gap: 6px; }
 #settings label.num-label {
@@ -335,7 +342,7 @@ select { width: 100%; }
 	border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
 }
 #import-preview p { margin: 0; }
-#hours-status { margin: 4px 0; }
+.field-error { margin: 4px 0; }
 #settings button { margin-top: 8px; }
 
 @media (prefers-reduced-motion: reduce) {

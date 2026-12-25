@@ -11,7 +11,6 @@
 		en: {
 			session: "Session (5h)",
 			weekly: "Weekly (7d)",
-			used: "used",
 			limitReached: "Limit reached",
 			refreshing: "Refreshing…",
 			resetsIn: "Resets in {duration} ({clock})",
@@ -75,9 +74,8 @@
 			durationUnits: "d|h|m|s",
 		},
 		de: {
-			session: "Sitzung (5h)",
-			weekly: "Wöchentlich (7d)",
-			used: "genutzt",
+			session: "Sitzung (5 Std.)",
+			weekly: "Wöchentlich (7 T.)",
 			limitReached: "Limit erreicht",
 			refreshing: "Aktualisiere…",
 			resetsIn: "Reset in {duration} ({clock})",
@@ -141,9 +139,8 @@
 			durationUnits: " T.| Std.| Min.| Sek.",
 		},
 		fr: {
-			session: "Session (5h)",
-			weekly: "Hebdomadaire (7d)",
-			used: "utilisé",
+			session: "Session (5 h)",
+			weekly: "Hebdomadaire (7 j)",
 			limitReached: "Limite atteinte",
 			refreshing: "Actualisation…",
 			resetsIn: "Réinit. dans {duration} ({clock})",
@@ -209,7 +206,6 @@
 		es: {
 			session: "Sesión (5h)",
 			weekly: "Semanal (7d)",
-			used: "usado",
 			limitReached: "Límite alcanzado",
 			refreshing: "Actualizando…",
 			resetsIn: "Se reinicia en {duration} ({clock})",
@@ -275,7 +271,6 @@
 		pt: {
 			session: "Sessão (5h)",
 			weekly: "Semanal (7d)",
-			used: "usado",
 			limitReached: "Limite atingido",
 			refreshing: "Atualizando…",
 			resetsIn: "Reinicia em {duration} ({clock})",
@@ -341,7 +336,6 @@
 		ja: {
 			session: "セッション",
 			weekly: "週間",
-			used: "使用",
 			limitReached: "上限に達しました",
 			refreshing: "更新中…",
 			resetsIn: "{duration}後にリセット（{clock}）",

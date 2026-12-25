@@ -13,6 +13,18 @@ const contentCss = read('src/styles.css');
 const LOCALES = ['en', 'de', 'fr', 'es', 'pt', 'ja'];
 const SHARED = ['core', 'usage', 'i18n', 'i18n-extension', 'analytics', 'advanced', 'reliability', 'storage', 'events'];
 
+const channels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const lum = (hex) => channels(hex).map((c) => c / 255)
+	.map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+	.reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+const contrast = (a, b) => {
+	const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+	return (hi + 0.05) / (lo + 0.05);
+};
+/** Colour `top` at `alpha` over `under`. */
+const mix = (top, under, alpha) => `#${channels(top).map((c, i) =>
+	Math.round(c * alpha + channels(under)[i] * (1 - alpha)).toString(16).padStart(2, '0')).join('')}`;
+
 class El {
 	constructor(tag) {
 		Object.assign(this, { tagName: tag, children: [], attributes: {}, listeners: {}, dataset: {}, tabIndex: tag === 'button' ? 0 : -1, className: '', id: '', title: '', _text: '' });
@@ -81,9 +93,33 @@ test('i18n: every key used by markup and UI code exists', () => {
 	for (const html of [popupHtml, welcomeHtml]) {
 		for (const m of html.matchAll(/data-i18n(?:-\w+)?="([^"]+)"/g)) assert.ok(STRINGS.en[m[1]], m[1]);
 	}
-	for (const file of ['src/popup/popup.js', 'src/content/ui.js', 'src/welcome/welcome.js']) {
-		for (const m of read(file).matchAll(/\b(?:tr|_t|t|tf)\('(\w+)'/g)) assert.ok(STRINGS.en[m[1]], `${file}: ${m[1]}`);
+	for (const file of ['src/popup/popup.js', 'src/popup/details-text.js', 'src/content/ui.js', 'src/welcome/welcome.js',
+		'src/background.js', 'src/shared/events.js', 'src/shared/usage.js']) {
+		for (const m of read(file).matchAll(/\b(?:tr|_t|t|tf|tn)\('(\w+)'/g)) assert.ok(STRINGS.en[m[1]], `${file}: ${m[1]}`);
 	}
+});
+
+test('i18n: counted strings follow each language, limit names fit their sentence', () => {
+	const { shared } = makeUi('en');
+	const runs = (locale, n) => shared.tn('routinesLine', locale, n, { count: n });
+	assert.equal(runs('en', 1), 'Routines: 1 run');
+	assert.equal(runs('en', 2), 'Routines: 2 runs');
+	assert.equal(runs('de', 1), 'Routinen: 1 Lauf');
+	assert.equal(runs('fr', 0), 'Routines : 0 exécution'); // French counts zero as singular
+	assert.equal(runs('en', 0), 'Routines: 0 runs');
+	assert.equal(runs('ja', 1), 'ルーティン：1 回');
+	for (const locale of ['de', 'fr', 'es', 'pt']) {
+		for (const key of ['notifyTitle', 'notifyBody', 'resetNotifyTitle', 'switchModel']) {
+			assert.match(shared.t(key, locale), /\(\{window\}\)/, `${locale}.${key}`);
+		}
+	}
+	assert.doesNotMatch(shared.t('weekly', 'de') + shared.t('weekly', 'fr'), /7d/);
+});
+
+test('markup: each language is named in its own language', () => {
+	const options = [...popupHtml.matchAll(/<option value="(\w\w)"([^>]*)>/g)];
+	assert.deepEqual(options.map((m) => m[1]).sort(), [...LOCALES].sort());
+	for (const [, code, attrs] of options) assert.match(attrs, new RegExp(`lang="${code}"`));
 });
 
 test('markup: labels are translatable and every control is keyboard reachable', () => {
@@ -114,14 +150,28 @@ test('css: reduced motion, focus rings, field borders at 3:1', () => {
 		assert.match(css, /:focus-visible/);
 		assert.match(css, /forced-colors: active/);
 	}
-	const lum = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
-		.map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
-		.reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
 	const control = popupCss.match(/--control: (#\w{6})/)[1];
 	for (const m of popupCss.matchAll(/--(?:bg|surface): (#\w{6})/g)) {
-		const [hi, lo] = [lum(control), lum(m[1])].sort((a, b) => b - a);
-		assert.ok((hi + 0.05) / (lo + 0.05) >= 3, `--control on ${m[1]}`);
+		assert.ok(contrast(control, m[1]) >= 3, `--control on ${m[1]}`);
 	}
+});
+
+test('css: every bar fill is at least 3:1 on its track, in each theme', () => {
+	const themes = (css, prefix) => [...css.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1])
+		.filter((block) => block.includes(`--${prefix}track:`))
+		.map((block) => (name) => block.match(new RegExp(`--${prefix}${name}: (#\\w{6})`))[1]);
+	const check = (css, prefix, count, solid, ink) => {
+		const blocks = themes(css, prefix);
+		assert.equal(blocks.length, count);
+		for (const token of blocks) {
+			const track = token('track');
+			for (const name of solid) assert.ok(contrast(token(name), track) >= 3, `--${name} ${token(name)} on ${track}`);
+			assert.ok(contrast(mix(token(ink), track, 0.72), track) >= 3, `--${ink} at .72 on ${track}`);
+		}
+	};
+	check(popupCss, '', 3, ['accent-text', 'status-risk'], 'fg');
+	check(read('src/welcome/welcome.css'), '', 3, ['accent-text'], 'fg');
+	check(contentCss, 'cc-', 2, ['accent', 'risk'], 'ink');
 });
 
 test('in-page UI: progressbars, tooltips and refresh are exposed to assistive tech', async () => {
