@@ -822,6 +822,7 @@
 		const refused = CC.shared?.parseLimitRefused
 			? CC.shared.parseLimitRefused(payload?.error ?? payload, payload?.status ?? null)
 			: { refused: true, resetsAtMs: null };
+		if (!refused.refused) return; // some other error
 		if (ext?.storage?.local) {
 			// Keep last good usage; record refused state + reset floor.
 			// updatedAt stays the age of the numbers: a refusal carries

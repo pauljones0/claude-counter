@@ -200,6 +200,7 @@ test('bridge client: failing listeners are isolated; dead bridge is re-injected,
 	let onMessage = null;
 	let warned = 0;
 	let alive = false;
+	let injected = 0;
 	const elements = [];
 	const context = loadShared({
 		crypto, console: { ...console, warn: () => { warned++; } },
@@ -208,9 +209,8 @@ test('bridge client: failing listeners are isolated; dead bridge is re-injected,
 		addEventListener: (type, fn) => { onMessage = fn; },
 		chrome: { runtime: { getURL: (p) => `chrome-extension://ext/${p}` } },
 		document: {
-			getElementById: () => elements[0] || null,
-			createElement: () => ({ remove() { elements.splice(elements.indexOf(this), 1); } }),
-			head: { appendChild: (el) => { elements.push(el); globalThis.queueMicrotask(() => el.onload()); } }
+			createElement: () => { const el = { remove() { elements.splice(elements.indexOf(el), 1); } }; return el; },
+			head: { appendChild: (el) => { elements.push(el); injected++; globalThis.queueMicrotask(() => el.onload()); } }
 		}
 	});
 	const deliver = (data) => onMessage({ source: vm.runInContext('window', context), origin: 'https://claude.ai', data: { cc: 'ClaudeCounter', ...data } });
@@ -218,7 +218,6 @@ test('bridge client: failing listeners are isolated; dead bridge is re-injected,
 		if (alive) globalThis.queueMicrotask(() => deliver({ type: 'cc:response', requestId: msg.requestId, ok: true, payload: { bridgeVersion: 1 } }));
 	};
 	const CC = context.ClaudeCounter;
-	CC.DOM = { BRIDGE_SCRIPT_ID: 'cc-bridge-script' };
 	vm.runInContext(read('src/content/bridge-client.js'), context);
 
 	let reached = 0;
@@ -233,7 +232,8 @@ test('bridge client: failing listeners are isolated; dead bridge is re-injected,
 	assert.equal(await CC.injectBridgeOnce(), false);
 	alive = true;
 	assert.equal(await CC.injectBridgeOnce(), true);
-	assert.equal(elements.length, 1);
+	assert.equal(injected, 1, 'only the dead bridge needed another script');
+	assert.equal(elements.length, 0, 'no script tag is left for the page to read');
 });
 
 test('badge: switching tabs greys out a reading that went stale without any write', async () => {

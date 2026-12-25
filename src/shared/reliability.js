@@ -157,7 +157,8 @@
 			: typeof body.message === 'string' ? body.message.slice(0, 300) : null;
 		const looksRefused = /rate_?limit|limit_?refused|usage_?limit|too_many|quota/.test(type)
 			|| (message !== null && /limit (reached|exceeded)|out of (messages|usage)|try again (at|after|in)/i.test(message))
-			|| status === 429;
+			|| status === 429
+			|| !!base.parseResetMs(err.resets_at); // only limits carry a reset time
 		if (!looksRefused) return none;
 		const resetRaw = err.resets_at ?? err.reset_at ?? err.retry_at ?? body.resets_at ?? body.reset_at;
 		let resetsAtMs = base.parseResetMs(resetRaw);

@@ -104,10 +104,11 @@
 		);
 	}
 
+	/** Resolved by the URL parser, as fetch does: `//host/x` and
+	 * `/\host/x` name another site, not a claude.ai path. */
 	function toAbsoluteUrl(input) {
 		if (typeof input === 'string') {
-			if (input.startsWith('/')) return `https://claude.ai${input}`;
-			return input;
+			try { return new URL(input, 'https://claude.ai/').href; } catch { return ''; }
 		}
 		if (input instanceof URL) return input.href;
 		if (input instanceof Request) return input.url;

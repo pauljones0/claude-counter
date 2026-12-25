@@ -29,24 +29,27 @@ Ordinary bugs belong in
   that has alerts on.
 - `storage` holds settings, the latest usage reading, up to 90 days of
   usage history, per-account records, and recent cost estimates. These
-  can include model names, account and chat IDs, and project names, but
-  never chat text. [PRIVACY.md](./PRIVACY.md) has the full list.
+  can include model names, account and chat IDs, project names, credit
+  and API spending, and the names of API keys (not the keys), but never
+  chat text. [PRIVACY.md](./PRIVACY.md) has the full list.
 - Storage writes from the popup or a claude.ai tab go through the
   background page. The background accepts those messages only from
   this extension, and only from an extension page or `https://claude.ai`;
-  a sender with no address is refused. Each key has a shape check that
-  covers its main nested fields. A refused write is dropped. Only when
+  a sender with no address is refused. Each key has a shape check, and
+  readings, chat context, drafts, and history are cut down to a fixed list
+  of fields with short text limits. A refused write is dropped. Only when
   the background cannot be reached does the sender write directly, after
   the same checks.
 - Your privacy settings are applied to every write in one place
   (`enforcePrivacy` in `src/shared/storage.js`), so a tab with older
-  settings cannot undo them.
+  settings cannot undo them. With history off, no new history points are
+  saved, except from a file you import in the popup.
 - Page-world usage events cannot be fully authenticated. They are
-  schema-checked, size-capped, and rate-limited, and a sudden all-zero
+  rate-limited, schema-checked, and size-capped, and a sudden all-zero
   reading does not replace a good one before the reset time.
 - Extension pages (popup, welcome) run under an explicit
   `default-src 'none'` content security policy: packaged scripts only, no
-  remote connections, no inline scripts or inline styles.
+  network connections, no inline scripts or inline styles.
 - Page data reaches the DOM only as text, never as HTML. A test bans
   `innerHTML`, `outerHTML`, `srcdoc`, `DOMParser`, `eval`, and the other
   HTML-parsing and code-running calls listed in `test/guards.test.mjs`.
@@ -62,4 +65,5 @@ Ordinary bugs belong in
 | Chat data is exposed by the bridge | Messages target claude.ai's own origin only | Anything already running in the claude.ai page, including other extensions there, can see them. It can also read the page directly. |
 | Another site or extension writes to our storage | Sender ID and URL checks, key allowlist, shape and size checks | Code running as this extension on claude.ai is trusted. Shape checks do not prove the numbers are true. |
 | HTML injected through a chat, model, or project name | Text-only rendering, extension-page policy | None known. |
-| Someone with access to your browser profile | Chat text is never stored | Usage history, IDs, and project names are not encrypted by the extension. |
+| A page script identifies your install | The bridge script tag is removed once it has run | In Firefox the bridge address contains an ID unique to your install. A script that is already watching the page while it loads could still see it. |
+| Someone with access to your browser profile | Chat text is never stored | Usage history, IDs, project names, spending, and API key names are not encrypted by the extension. |

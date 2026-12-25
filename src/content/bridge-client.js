@@ -48,7 +48,7 @@
 			this._pending = new Map();
 			this._listeners = new Map();
 			this._buckets = new Map(); // type -> rate-limit tokens
-			this._held = new Map(); // type -> latest payload over the rate limit
+			this._held = new Map(); // type -> latest event over the rate limit, not yet validated
 
 			window.addEventListener('message', (event) => {
 				if (event.source !== window) return;
@@ -60,27 +60,30 @@
 				// asserted in core/shared; a missing validator is a
 				// broken build, not a reason to trust the page.
 				if (!CC.shared?.validateBridgeEvent) return;
-				const verdict = CC.shared.validateBridgeEvent(data, this._pending.get(data?.requestId)?.kind);
-				if (!verdict.ok) {
+				if (data?.cc !== 'ClaudeCounter' || !CC.shared.BRIDGE_EVENT_TYPES.includes(data.type)) return;
+				// Validating walks the whole payload, so the cheap
+				// checks come first: an unrequested response is dropped
+				// unread, and events pay the rate limit before the walk.
+				if (data.type === 'cc:response') {
+					const pending = this._pending.get(data.requestId);
+					if (!pending) return;
+					const verdict = CC.shared.validateBridgeEvent(data, pending.kind);
 					// A response we refuse to read (e.g. over budget) still
 					// settles its request now, not at the timeout.
-					if (data?.cc === 'ClaudeCounter' && data.type === 'cc:response') {
-						this._settle(data.requestId, false, null, `Invalid bridge response: ${verdict.error}`);
-					}
+					if (verdict.ok) this._settle(data.requestId, data.ok, data.payload, data.error);
+					else this._settle(data.requestId, false, null, `Invalid bridge response: ${verdict.error}`);
 					return;
 				}
-				if (data.type === 'cc:response') {
-					const { requestId, ok, payload, error } = data;
-					this._settle(requestId, ok, payload, error);
-					return;
-				}
-
-				// Events
-				if (this._admitEvent(data.type)) {
-					this._held.delete(data.type); // superseded
-					this._emit(data.type, data.payload);
-				} else this._holdLatest(data.type, data.payload);
+				if (this._admitEvent(data.type)) this._deliver(data);
+				else this._holdLatest(data);
 			});
+		}
+
+		/** Validate and emit an event that was let through. */
+		_deliver(data) {
+			if (!CC.shared.validateBridgeEvent(data).ok) return;
+			this._held.delete(data.type); // superseded
+			this._emit(data.type, data.payload);
 		}
 
 		_settle(requestId, ok, payload, error) {
@@ -123,17 +126,18 @@
 
 		/** Over the limit, the newest reading matters most (the last frame
 		 * of a stream is the final one): deliver it when a token is back. */
-		_holdLatest(type, payload) {
+		_holdLatest(data) {
+			const { type } = data;
 			if (!['cc:message_limit', 'cc:measured_usage', 'cc:limit_refused'].includes(type)) return;
 			const waiting = this._held.has(type);
-			this._held.set(type, payload);
+			this._held.set(type, data);
 			if (waiting) return;
 			const release = () => {
 				if (!this._held.has(type)) return;
 				if (!this._admitEvent(type)) { setTimeout(release, 500); return; }
 				const latest = this._held.get(type);
 				this._held.delete(type);
-				this._emit(type, latest);
+				this._deliver(latest);
 			};
 			setTimeout(release, 500);
 		}
@@ -214,12 +218,11 @@
 	function appendBridgeScript(src) {
 		return new Promise((resolve) => {
 			const script = document.createElement('script');
-			script.id = CC.DOM.BRIDGE_SCRIPT_ID;
 			script.src = src;
 			let timer = null;
 			const settle = (loaded) => {
 				clearTimeout(timer);
-				if (!loaded) script.remove();
+				script.remove(); // its URL names this install in Firefox
 				resolve(loaded);
 			};
 			timer = setTimeout(() => settle(false), 5000);
@@ -239,28 +242,19 @@
 		if (!runtime) return Promise.resolve(false);
 
 		const src = runtime.getURL('src/injected/bridge.js');
-		const existing = document.getElementById(CC.DOM.BRIDGE_SCRIPT_ID);
-		if (existing && existing.src !== src) {
-			existing.remove(); // page-planted element, not ours
-		}
-
 		bridgeReadyPromise = (async () => {
-			if (!document.getElementById(CC.DOM.BRIDGE_SCRIPT_ID)) {
-				if (!(await appendBridgeScript(src))) return false;
-			}
-			const ping = async () => {
+			const ping = async (timeoutMs) => {
 				try {
-					const pong = await CC.bridge.request('ping', {}, { timeoutMs: 3000 });
+					const pong = await CC.bridge.request('ping', {}, { timeoutMs });
 					return pong?.bridgeVersion === 1;
 				} catch { return false; }
 			};
-			if (await ping()) return true;
-			// Element present but nothing answers: the script never ran
-			// (blocked, or a page-planted element). Inject fresh once.
-			// A page that forges the guard flag still wins: the new
-			// script exits on it. That only disables our own bridge.
-			document.getElementById(CC.DOM.BRIDGE_SCRIPT_ID)?.remove();
-			return (await appendBridgeScript(src)) && ping();
+			// Normally early-bridge.js has already started it. If nothing
+			// answers it never ran, or is still loading: inject again. A
+			// second copy exits on the first one's guard flag. A page
+			// that forges the flag only disables our own bridge.
+			if (await ping(1000)) return true;
+			return (await appendBridgeScript(src)) && ping(3000);
 		})().then((ok) => {
 			if (!ok) bridgeReadyPromise = null; // retryable
 			return ok;

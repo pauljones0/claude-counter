@@ -884,7 +884,7 @@
 	async function finishImport(statusId, doneKey, write, imported, extra = '') {
 		let merged;
 		try {
-			merged = (await storeWrite(write)) || write;
+			merged = (await storeWrite(write, { userImport: true })) || write;
 		} catch {
 			setStatus(statusId, shared.t('importFailed', locale));
 			return false;

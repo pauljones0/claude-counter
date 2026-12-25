@@ -10,10 +10,10 @@
 	const ext = globalThis.browser || globalThis.chrome;
 	const runtime = ext?.runtime;
 	if (!runtime?.getURL) return;
-	const BRIDGE_SCRIPT_ID = 'cc-bridge-script';
-	if (document.getElementById(BRIDGE_SCRIPT_ID)) return;
 	const script = document.createElement('script');
-	script.id = BRIDGE_SCRIPT_ID;
 	script.src = runtime.getURL('src/injected/bridge.js');
+	// Not left in the page: in Firefox the URL holds an ID unique to
+	// this install, which page scripts could read from the element.
+	script.onload = script.onerror = () => script.remove();
 	(document.head || document.documentElement).appendChild(script);
 })();
