@@ -53,6 +53,8 @@
 	--accent-text: #e69579;
 	--status-risk: #ff8092; --status-risk-text: #ff8092;
 	--line: #5a564a; --hairline: #3d3a32; --focus: #e08a6d;
+	/* Explicit Dark must use the dark check, or a cream tick sits on a cream box. */
+	--check-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 10'%3E%3Cpath d='M1.5 5.2L4.5 8.2L10.5 1.8' fill='none' stroke='%231e1d1a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
