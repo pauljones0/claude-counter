@@ -151,9 +151,9 @@ test('split forecast: EWMA session + weekly required/resume', () => {
 test('waste math uses user-entered price only; plan fit', () => {
 	const usage = { seven_day: { utilization: 30 } };
 	const noPrice = s.wasteMath(usage, {}, { projectedFinishPct: 40 });
-	assert.equal(noPrice.monthlyWaste, null); assert.equal(noPrice.unusedPct, 60);
+	assert.equal(noPrice.weekPrice, null); assert.equal(noPrice.unusedPct, 60);
 	const priced = s.wasteMath(usage, { planPrice: 100, planCurrency: 'cad' }, { projectedFinishPct: 40 });
-	assert.equal(priced.yearlyWaste, 720); assert.equal(priced.currency, 'CAD');
+	assert.ok(Math.abs(priced.weekPrice - 1200 / 52) < 1e-9); assert.equal(priced.currency, 'CAD');
 	const history = Array.from({ length: 12 }, (_, i) => ({ t: now - (12 - i) * D, session: 10, weekly: 20 + i }));
 	assert.equal(s.planFit(history).advice, 'downgrade-candidate');
 	// Twelve hours is not a week; one long stay at the cap is one hit.
@@ -187,13 +187,13 @@ test('credits burn, drain anomaly', () => {
 	assert.ok(s.drainAnomaly(drainHistory, now).alert);
 });
 
-test('advisor tips non-double-counted, heatmap, resets, import/merge', () => {
+test('advisor tips, heatmap, resets, import/merge', () => {
 	const tips = s.advisorTips({
 		composition: { pct: 85 }, cache: { penaltyUsd: 1, expired: false, label: 'cold ≈$1 more' },
 		usage: { five_hour: { utilization: 95 } }, messages: { fresh: 10, thisChat: 3 }
 	});
 	assert.ok(tips.length >= 3);
-	assert.ok(tips.reduce((a, t) => a + t.savingPct, 0) < 100);
+	assert.ok(tips.every((t) => !('savingPct' in t))); // nothing measures a saving, so none is claimed
 	const history = Array.from({ length: 5 }, (_, i) => ({ t: now + i * H, session: i, weekly: i * 3 }));
 	assert.ok(s.usageHeatmap(history).hasData);
 	assert.equal(s.detectResets({ five_hour: { utilization: 98 } }, { five_hour: { utilization: 5 } }).length, 1);
@@ -294,12 +294,79 @@ test('drain: a reset inside the hour hides nothing; a normal busy hour is no ale
 	assert.equal(s.drainAnomaly(bursts, now).alert, false);
 });
 
-test('advice: savings compound once; no yearly waste before mid-week; heatmap skips long gaps', () => {
-	const tips = s.advisorTips({ composition: { pct: 85 }, cache: { penaltyUsd: 1, expired: false, label: '' } });
-	assert.deepEqual(tips.map((t) => t.savingPct), [30, 7]); // 10% of the remaining 70%
+test('advice: no waste figure before mid-week; heatmap skips long gaps', () => {
 	const usage = { seven_day: { utilization: 20 } }, settings = { planPrice: 100 };
 	const forecast = { projectedFinishPct: 40, range: { low: 25, high: 110 } };
 	assert.equal(s.wasteMath(usage, settings, { ...forecast, expectedPct: 30 }), null);
 	assert.deepEqual(s.wasteMath(usage, settings, { ...forecast, expectedPct: 60 }).unusedRange, { low: 0, high: 75 });
 	assert.equal(s.usageHeatmap([{ t: now - D, session: 1, weekly: 1 }, { t: now, session: 1, weekly: 20 }]).hasData, false);
+});
+
+/** Ten sends: +4 session and +1 weekly each. */
+const steady = (extra = {}) => Array.from({ length: 11 }, (_, i) => ({ t: now - (10 - i) * 60000, session: i * 4, weekly: 10 + i, ...extra }));
+
+test('messages left: the weekly limit caps the count before it reaches 100%', () => {
+	const at = (session, weekly) => s.messagesLeftV2(steady(), { five_hour: { utilization: session }, seven_day: { utilization: weekly } });
+	const roomy = at(40, 20);
+	assert.deepEqual([roomy.window, roomy.fresh], ['session', 15]);
+	const tight = at(40, 97);
+	assert.deepEqual([tight.window, tight.fresh], ['weekly', 3]);
+	assert.deepEqual([at(40, 100).window, at(40, 100).fresh], ['weekly', 0]);
+	// Weekly readings rounded to whole percents still give the true rate.
+	const rounded = steady().map((p, i) => ({ ...p, weekly: 10 + Math.floor(i / 5) }));
+	assert.equal(s.messagesLeftV2(rounded, { five_hour: { utilization: 0 }, seven_day: { utilization: 98 } }).fresh, 10);
+});
+
+test('messages left: a large open chat has its own range; an ended window has none', () => {
+	const usage = { five_hour: { utilization: 40 } };
+	const m = s.messagesLeftV2(steady({ contextTokens: 20000 }), usage, { contextTokens: 80000 });
+	assert.deepEqual([m.fresh, m.thisChat], [15, 3]);
+	assert.ok(m.chatRange.high < m.range.low);
+	const ended = { five_hour: { utilization: 40, resets_at: new Date(now - 1000).toISOString() } };
+	assert.equal(s.messagesLeftV2(steady(), ended, { nowMs: now }), null);
+});
+
+test('liveUsage: ended windows lose their percentage, live input is untouched', () => {
+	const past = new Date(now - 1000).toISOString(), future = new Date(now + H).toISOString();
+	const live = { five_hour: { utilization: 90, resets_at: future }, seven_day: { utilization: 5, resets_at: null } };
+	assert.equal(s.liveUsage(live, now), live);
+	assert.equal(s.liveUsage(null, now), null);
+	const usage = { ...live, five_hour: { utilization: 90, resets_at: past }, buckets: [{ key: 'seven_day_opus', label: 'Opus', pct: 95, resets_at: past }] };
+	const out = s.liveUsage(usage, now);
+	assert.deepEqual([out.five_hour.utilization, out.five_hour.ended, out.buckets[0].pct], [null, true, null]);
+	assert.equal(s.bindingUsage(out).key, 'seven_day');
+	assert.equal(usage.five_hour.utilization, 90); // input not mutated
+	assert.equal(s.liveUsage(out, now), out);
+});
+
+test('resets: lightly used windows count, ordinary readings and wobble do not', () => {
+	const w = (utilization, resetMs) => ({ five_hour: { utilization, resets_at: resetMs ? new Date(resetMs).toISOString() : null } });
+	const count = (a, b) => s.detectResets(a, b, now).length;
+	assert.equal(count(w(12, now - H), w(1, now + 4 * H)), 1);
+	assert.equal(count(w(12, now - H), w(0, null)), 1); // idle after the reset
+	assert.equal(count(w(12, now - H), w(15, now + 4 * H)), 1); // already busier than before
+	assert.equal(count(w(12, now + H), w(14, now + H)), 0);
+	assert.equal(count(w(12, now + H), w(11, now + H + 5000)), 0); // seconds of wobble
+	assert.equal(count(w(0, now - H), w(3, now + 4 * H)), 0); // nothing had been used
+	const opus = (pct, resetMs) => ({ buckets: [{ key: 'seven_day_opus', pct, resets_at: new Date(resetMs).toISOString() }] });
+	assert.equal(count(opus(20, now - H), opus(0, now + 7 * D)), 1);
+});
+
+test('plan fit: session or model caps rule out a downgrade', () => {
+	const history = (sessionAt) => Array.from({ length: 12 }, (_, i) => ({ t: now - (12 - i) * D, session: sessionAt(i), weekly: 20 + i }));
+	assert.equal(s.planFit(history(() => 10)).advice, 'downgrade-candidate');
+	assert.equal(s.planFit(history((i) => (i === 3 ? 100 : 10))).advice, 'fits');
+	const often = s.planFit(history((i) => (i % 3 ? 10 : 100)));
+	assert.deepEqual([often.advice, often.sessionHits], ['session-capped', 4]);
+	assert.equal(s.planFit(history(() => 10), { buckets: [{ key: 'seven_day_opus', pct: 95 }] }).advice, 'fits');
+});
+
+test('breakdown counts weekly readings only, never converted session points', () => {
+	const history = [
+		{ t: now - 3 * H, session: 0, weekly: 10, model: 'claude-opus-4' },
+		{ t: now - 2 * H, session: 14, weekly: 10, model: 'claude-opus-4' }, // weekly not moved yet
+		{ t: now - H, session: 15, weekly: 12, model: 'claude-opus-4' }
+	];
+	assert.equal(s.attributionBreakdown(history).total, 2);
+	assert.equal(s.attributionBreakdown(history.map((p) => ({ ...p, weekly: null }))).rows.length, 0);
 });

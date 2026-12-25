@@ -332,8 +332,6 @@
 		}].slice(-200);
 	}
 
-	/** Today's weekly budget: remaining weekly % spread over the
-	 * fractional days left until reset. Null without a weekly window. */
 	// ---------- 2. Pre-send forecast: will this message fit? ----------
 	/**
 	 * Cost against the open chat's own model cap, when that cap is
@@ -362,6 +360,9 @@
 		}
 		return best;
 	}
+	/** Input weight of re-reading context: cheap from cache, dear without. */
+	const contextShare = (warm) => (warm ? 0.05 : 0.5);
+	const TYPICAL_DRAFT_TOKENS = 500;
 	/**
 	 * Weighted-token model (estimated): draft + attachments at input
 	 * weight, context re-read discounted when cache is warm, expected
@@ -383,28 +384,29 @@
 		const effortKey = String(effort || 'auto').toLowerCase();
 		const output = num(expectedOutputTokens) > 0 ? expectedOutputTokens
 			: (EFFORT_OUTPUT_TOKENS[effortKey] ?? 1000);
-		const contextWeight = cacheWarm ? 0.05 : 0.5;
+		const context = num(contextTokens) || 0;
 		const peak = peakHourInfo(nowMs, settings, usage);
 		const weightedTokens = Math.round(
-			(draft + attach + (num(contextTokens) || 0) * contextWeight + output * 5)
+			(draft + attach + context * contextShare(cacheWarm) + output * 5)
 			* peak.multiplier
 		);
 		const learned = learnedLimitSizes(observations, history, model);
 		const accuracy = forecastAccuracy(observations);
+		const coldStart = base.sessionJumps(history, model);
 		const pctFor = (window, usageWindow) => {
 			const current = num(usageWindow?.utilization);
 			let pct = null, basis = null;
 			if (learned[window]?.samples >= MIN_LEARNED_SAMPLES) {
 				pct = (weightedTokens / learned[window].limitTokens) * 100;
 				basis = `learned limit ~${learned[window].limitTokens.toLocaleString()} weighted tokens (${learned[window].samples} samples)`;
-			} else if (base.messagesLeftV2 && window === 'session') {
-				const msgs = base.messagesLeftV2(history, usage, { model, contextTokens });
-				if (msgs?.medianJump) {
-					// Scale a typical jump by this draft vs a typical context.
-					const scale = Math.max(0.2, Math.min(5, (draft + attach + 1000) / 3000));
-					pct = msgs.medianJump * scale;
-					basis = 'scaled from your typical message jump (local history)';
-				}
+			} else if (window === 'session' && coldStart.length >= MIN_LEARNED_SAMPLES) {
+				// Too few stamped sends to learn from: scale your typical
+				// message by this one's weight against theirs, so a large
+				// chat or a cold cache costs more here as well.
+				const typical = median(coldStart.map((j) => TYPICAL_DRAFT_TOKENS + output * 5
+					+ (j.contextTokens ?? context) * contextShare(j.cacheWarm !== false)));
+				pct = median(coldStart.map((j) => j.jump)) * Math.max(0.2, Math.min(10, weightedTokens / typical));
+				basis = 'scaled from your typical message jump (local history)';
 			}
 			if (pct === null) return null;
 			// Session and weekly errors differ; never pool their bands.
@@ -428,7 +430,7 @@
 			? nameOf([...windows].sort((a, b) => (b.afterPct ?? b.pct) - (a.afterPct ?? a.pct))[0]) : null;
 		const fmt = (w) => w ? `${nameOf(w)} +${w.pct.toFixed(1)}% (${w.low.toFixed(1)}–${w.high.toFixed(1)}%)` : null;
 		return {
-			draftTokens: draft, attachmentTokens: attach, contextTokens: num(contextTokens) || 0,
+			draftTokens: draft, attachmentTokens: attach, contextTokens: context,
 			cacheWarm: !!cacheWarm, effort: effortKey, expectedOutputTokens: output,
 			peak, weightedTokens, session, weekly, bucket, firstToRunOut,
 			learned, accuracy, provenance: 'estimated',

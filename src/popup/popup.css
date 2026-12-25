@@ -326,6 +326,7 @@ button:disabled { opacity: .45; cursor: default; }
 	font-size: 11px; font-weight: 500; color: var(--muted);
 }
 .num-label input, .num-label select { width: 100%; }
+#attribution-by { margin: 6px 0; }
 /* Controls whose parent setting is off do nothing: say so visually. */
 #settings select:disabled, #settings input[type="number"]:disabled, #alert-thresholds:disabled { opacity: .45; cursor: not-allowed; }
 #thresholds-label:has(input:disabled) { opacity: .65; }

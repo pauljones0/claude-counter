@@ -97,6 +97,11 @@
 	</section>
 	<section id="attribution-section" hidden aria-labelledby="attribution-title">
 		<h2 id="attribution-title" data-i18n="breakdown">Breakdown</h2>
+		<select id="attribution-by" data-i18n-aria="breakdownBy" aria-label="Break down by">
+			<option value="model" data-i18n="byModel">By model</option>
+			<option value="conversation" data-i18n="byChat">By chat</option>
+			<option value="project" data-i18n="byProject">By project</option>
+		</select>
 		<div id="attribution" class="small"></div>
 		<p id="attribution-summary" class="small"></p>
 		<p id="period-compare" class="small muted"></p>
@@ -213,7 +218,7 @@
 		<label><input type="checkbox" data-setting="showAdvisor"> <span data-i18n="savingTips">Saving tips</span></label>
 		<label><input type="checkbox" data-setting="showHeatmap"> <span data-i18n="heatmapToggle">When-you-use-it chart</span></label>
 		<label><input type="checkbox" data-setting="showPreSendForecast"> <span data-i18n="preSendToggle">Show draft size and warn before a costly message</span></label>
-		<label><input type="checkbox" data-setting="showAttribution"> <span data-i18n="attributionToggle">Breakdown by model + weekly summary</span></label>
+		<label><input type="checkbox" data-setting="showAttribution"> <span data-i18n="attributionToggle">Breakdown by model, chat or project + weekly summary</span></label>
 		<label><input type="checkbox" data-setting="showPeak"> <span><span data-i18n="busyHours">Busy-hours estimate</span><span class="setting-note" data-i18n="busyHoursNote">Weekday peak hours when limits may drain faster. A heuristic, not an Anthropic-published rule.</span></span></label>
 		<label class="block-label"><span data-i18n="busyHoursMode">Busy hours</span>
 			<select id="peak-mode">
@@ -232,7 +237,7 @@
 		<p id="multiplier-status" class="small warn-text field-error" hidden></p>
 		<h2 class="settings-group" data-i18n="estimatesGroup">Estimates</h2>
 		<label class="block-label"><span data-i18n="thinkingEffort">Thinking effort</span>
-			<span class="setting-note" data-i18n="thinkingEffortNote">Assumed reply effort for cost estimates. Auto learns from your replies.</span>
+			<span class="setting-note" data-i18n="thinkingEffortNote">Assumed reply effort for cost estimates. Auto uses the level shown in claude.ai’s model menu.</span>
 			<select id="effort-level">
 				<option value="auto" data-i18n="themeAuto">Auto</option>
 				<option value="low" data-i18n="effortLow">Low</option>

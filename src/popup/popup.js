@@ -143,15 +143,17 @@ let settings = shared.normalizeSettings(demo?.settings);
 		$('export-json').disabled = trend.points === 0;
 		$('clear-history').disabled = trend.points === 0;
 
+		// The open chat's size counts only while it was read recently.
+		const openChat = context && Date.now() - (context.updatedAt || 0) < 2 * 3600000 ? context : null;
 		const v2 = settings.showPace && shared.messagesLeftV2
-			? shared.messagesLeftV2(history, usage, { model: context?.model, contextTokens: context?.planningTokens }) : null;
+			? shared.messagesLeftV2(history, usage, { model: context?.model, contextTokens: openChat?.planningTokens }) : null;
+		// A chat well above your usual size gets its own, lower number.
+		const bigChat = !!v2 && v2.thisChat < v2.fresh * 0.8;
 		// No looser fallback: when v2 refuses, there is no estimate.
-		let range = v2?.range || null;
-		// Hero window is the session, or the week on no-session plans.
-		// A weekly limit already reached caps messages at zero too.
+		let range = (bigChat ? v2.chatRange : v2?.range) || null;
+		// Hero window: whichever of session and week runs out first.
 		const weeklyPct = typeof usage?.seven_day?.utilization === 'number' ? usage.seven_day.utilization : null;
-		const heroWeekly = !usage?.five_hour || (weeklyPct !== null && weeklyPct >= 100);
-		if (heroWeekly && weeklyPct !== null && weeklyPct >= 100 && range) range = { low: 0, high: 0 };
+		const heroWeekly = v2 ? v2.window === 'weekly' : !usage?.five_hour || (weeklyPct !== null && weeklyPct >= 100);
 		const pace = shared.paceForecast ? shared.paceForecast(usage) : {};
 		// A refused message is a fact and outranks every estimate.
 		const refused = isRefused();
@@ -202,12 +204,13 @@ let settings = shared.normalizeSettings(demo?.settings);
 		$('hero-sub').textContent = binding
 			? tr('switchModel', { label: binding.label, window: windowName(binding.window) })
 			: !range ? shared.t('usualLength', locale)
+			: bigChat ? tr('chatVsFresh', { n: v2.fresh })
 			: low ? shared.t('shorterOrWait', locale)
 			: shared.t('usualLength', locale);
 		$('hero-sub').hidden = !range && !binding;
 		// The estimate is the promised headline: say why it is missing.
 		$('estimate-note').hidden = !!range || refused || !settings.showPace || !settings.recordHistory
-			|| (weeklyPct === null && !Number.isFinite(usage?.five_hour?.utilization));
+			|| !!usage?.five_hour?.ended || (weeklyPct === null && !Number.isFinite(usage?.five_hour?.utilization));
 		// One contextual action under the hero (and still there when
 		// the hero has no estimate to show), only when a model
 		// cap binds or things are low: arm the reset reminder
@@ -283,16 +286,15 @@ let settings = shared.normalizeSettings(demo?.settings);
 				n: Math.round(wf.projectedFinishPct),
 				method: tr(wf.method === 'activity-shaped' ? 'methodActivity' : 'methodStraight')
 			}) + likely(wf));
-			if (wf.requiredPerDay) fBits.push(tr('forecastPerDay', { n: text.n(wf.requiredPerDay) }));
 			if (wf.resumeAtMs) fBits.push(tr('forecastPause', { when: new Date(wf.resumeAtMs).toLocaleString(locale, { weekday: 'short', hour: 'numeric' }) }));
 		}
 		fEl.hidden = !fBits.length || !settings.showPace;
 		fEl.textContent = fBits.join(' · ');
 		const waste = shared.wasteMath ? shared.wasteMath(usage, settings, wf) : null;
-		const fit = shared.planFit ? shared.planFit(history) : null;
+		const fit = shared.planFit ? shared.planFit(history, usage) : null;
 		const wEl = $('waste');
-		wEl.hidden = !waste || waste.unusedPct < 5;
-		if (!wEl.hidden) wEl.textContent = text.waste(waste, fit);
+		wEl.textContent = text.waste(waste?.unusedPct >= 5 ? waste : null, fit);
+		wEl.hidden = !wEl.textContent;
 		const drain = shared.drainAnomaly ? shared.drainAnomaly(history) : null;
 		const dEl = $('drain');
 		dEl.hidden = !drain?.alert;
@@ -443,17 +445,26 @@ let settings = shared.normalizeSettings(demo?.settings);
 
 		// Attribution + period comparison + digest/snapshot export
 		const attr = settings.showAttribution && shared.attributionBreakdown
-			? shared.attributionBreakdown(history, 'model') : null;
+			? shared.attributionBreakdown(history, $('attribution-by').value || 'model') : null;
 		$('attribution-section').hidden = !attr?.rows?.length;
 		if (attr?.rows?.length) {
 			$('attribution').replaceChildren(...attr.rows.slice(0, 6).map((r) => {
 				const d = document.createElement('div');
 				d.className = 'row';
-				d.textContent = text.attributionRow(r);
+				d.textContent = text.attributionRow({ ...r, key: sourceName(attr.by, r.key) });
+				// Only ids are stored, never titles: the row opens the chat.
+				if (attr.by === 'conversation' && /^[\w-]{8,80}$/.test(r.key)) {
+					const a = document.createElement('a');
+					a.href = `https://claude.ai/chat/${r.key}`;
+					a.target = '_blank';
+					a.rel = 'noreferrer';
+					a.textContent = d.textContent;
+					d.replaceChildren(a);
+				}
 				return d;
 			}));
 			const summary = shared.attributionSummary(attr.rows.map((r) => ({
-				label: r.key === 'unknown model' ? tr('unknownModel') : r.key, points: r.points
+				label: sourceName(attr.by, r.key), points: r.points
 			})), 5, locale);
 			$('attribution-summary').textContent = summary.text;
 			const cmp = shared.periodComparison ? shared.periodComparison(history) : null;
@@ -511,6 +522,14 @@ let settings = shared.normalizeSettings(demo?.settings);
 		empty.hidden = !($('preview-header').hidden && row.hidden);
 		empty.textContent = shared.t('previewNothing', locale);
 	}
+	/** A breakdown row's name; chats are known by id only. */
+	function sourceName(by, key) {
+		if (key === 'unknown chat') return tr('unknownChat');
+		if (key === 'no project') return tr('noProject');
+		if (by !== 'conversation') return key === 'unknown model' ? tr('unknownModel') : key;
+		return key === context?.conversationId ? tr('openChatName') : tr('chatName', { id: key.slice(0, 8) });
+	}
+	$('attribution-by').addEventListener('change', () => { extrasInputs = []; render(); });
 
 	/** Settings inputs (non-checkbox). */
 	function renderSettings() {
@@ -664,7 +683,8 @@ let settings = shared.normalizeSettings(demo?.settings);
 
 	let lastAlertLevel = null;
 	function render() {
-		const usage = snapshot?.usage || null;
+		// A window past its reset has no current percentage to show.
+		const usage = shared.liveUsage(snapshot?.usage || null);
 		// Locale first: everything below renders text with it.
 		locale = shared.resolveLocale ? shared.resolveLocale(globalThis.navigator?.language, settings.language) : locale;
 		applyLocale();
@@ -684,7 +704,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		// bar + reset, same shape as the main windows. No separate
 		// callout line, and Details skips it (see renderExtras).
 		const binding = shared.bindingBucket ? shared.bindingBucket(usage) : null;
-		const readable = shared.hasUsableUsage(usage);
+		const readable = shared.hasUsableUsage(snapshot?.usage);
 		const lone = binding ? null : loneBucket(usage);
 		const bucket = binding || lone;
 		// The tightest bar (lowest % left among the bars shown) is
@@ -715,7 +735,8 @@ let settings = shared.normalizeSettings(demo?.settings);
 		if (evts.length) $('events').replaceChildren(...evts.map((e) => { const d = document.createElement('p'); d.textContent = e.text; if (e.severity === 'warn') d.className = 'warn-text'; return d; }));
 		// A window with no reading gets no row: dashes beside an empty
 		// track read as broken, not as "nothing here".
-		const absent = (w) => !Number.isFinite(w?.utilization);
+		// An ended window keeps its row: "Reset due" says why.
+		const absent = (w) => !Number.isFinite(w?.utilization) && !w?.ended;
 		$('session-block').hidden = absent(usage?.five_hour);
 		$('weekly-block').hidden = absent(usage?.seven_day);
 		renderWindow('session', usage?.five_hour, null, tightest?.prefix === 'session');
@@ -751,7 +772,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		}
 	}
 
-	$('details').addEventListener('toggle', () => renderExtras(snapshot?.usage || null));
+	$('details').addEventListener('toggle', () => renderExtras(shared.liveUsage(snapshot?.usage || null)));
 
 	/** Save, or put the control back and say beside it that it failed.
 	 * Resolves to whether it was saved. */

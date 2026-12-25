@@ -113,6 +113,28 @@
 			: null;
 	}
 
+	/**
+	 * Usage as it stands now: a window past its reset keeps its reset
+	 * time but loses its percentage, which described the old window.
+	 * Same rule as the companions. Unchanged input is returned as is.
+	 */
+	function liveUsage(usage, nowMs = Date.now()) {
+		const over = (w) => {
+			if (!w || w.ended) return false;
+			const resetMs = parseResetMs(w.resets_at);
+			return !!resetMs && resetMs <= nowMs;
+		};
+		const buckets = Array.isArray(usage?.buckets) ? usage.buckets : [];
+		if (![usage?.five_hour, usage?.seven_day, ...buckets].some(over)) return usage;
+		const end = (key) => (w) => (over(w) ? { ...w, [key]: null, ended: true } : w);
+		return {
+			...usage,
+			five_hour: end('utilization')(usage.five_hour),
+			seven_day: end('utilization')(usage.seven_day),
+			...(buckets.length ? { buckets: buckets.map(end('pct')) } : {})
+		};
+	}
+
 	/** The window closest to its cap: {key, pct, label?} or null.
 	 * Considers per-model/extra buckets when present (usage.buckets). */
 	function bindingUsage(usage) {
@@ -761,6 +783,7 @@
 		normalizeSettings,
 		medianOf,
 		windowPct,
+		liveUsage,
 		MIN_PROJECTION_FRACTION,
 		bindingUsage,
 		bindingBucket,

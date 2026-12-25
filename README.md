@@ -126,8 +126,7 @@ Full policy: [PRIVACY.md](./PRIVACY.md).
 - **Settings:** what to show, popup theme (auto/light/dark), language,
   and alerts up front, with Details and forecast and Advanced collapsed below.
 - **Languages:** English, German, French, Spanish, Portuguese, and
-  Japanese. Some longer estimate sentences in Details are still English
-  only.
+  Japanese.
 - **No ads or sponsored content.**
 - **Companions:** `companion/` has a local MCP server and a statusline
   command that read a snapshot you export from the popup. The

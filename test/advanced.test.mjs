@@ -35,7 +35,7 @@ test('1. limits[] parsed, legacy fallback, no-5h plan headline', () => {
 	const ultra = s.parseUsageEndpoint({ limits: [{ type: 'seven_day', utilization: 70 }] });
 	assert.equal(ultra.five_hour, null);
 	assert.ok(s.isNoFiveHourPlan(ultra));
-	assert.equal(s.headlineUsage(ultra).key, 'seven_day');
+	assert.equal(s.bindingUsage(ultra).key, 'seven_day');
 	assert.equal(s.badgeText(ultra, { badgeMode: 'session' }), 'W30'); // % left
 	assert.equal(s.classifyUsage({ limits: [] }, ultra), 'ok');
 	// Legacy still works when limits[] absent
@@ -103,7 +103,6 @@ test('6+7. provenance tags, peak/effort weighting', () => {
 		{ calibrated: { tier: 'calibrated' } });
 	assert.equal(rows.find((r) => r.label === 'Session %').provenance, 'official');
 	assert.equal(rows.find((r) => r.label === 'Context tokens').provenance, 'estimated');
-	assert.equal(s.provenanceTag('modelled'), 'modelled');
 	// Wednesday 12:00 UTC; local hour depends on TZ, so pin via settings 0-24
 	const peak = s.peakHourInfo(now, { peakStartHour: 0, peakEndHour: 24, peakMultiplier: 1.5 });
 	assert.ok(peak.isPeak && peak.multiplier === 1.5);
@@ -116,7 +115,6 @@ test('6+7. provenance tags, peak/effort weighting', () => {
 	const settings = s.normalizeSettings({ usageDisplay: 'remaining', effortLevel: 'high', peakMultiplier: 9 });
 	assert.equal(settings.usageDisplay, 'remaining');
 	assert.equal(settings.peakMultiplier, 1.25); // out of range rejected
-	assert.equal(s.displayPct(73, settings), 27);
 });
 
 test('8. multi-account profiles + enterprise/API spend defensive', () => {
@@ -159,7 +157,9 @@ test('9. attribution by model/day/conversation + period comparison', () => {
 	assert.equal(s.attributionBreakdown(history, 'conversation').rows.length, 2);
 	assert.ok(s.attributionBreakdown(history, 'day').rows.length >= 10);
 	const cmp = s.periodComparison(history, now);
-	assert.equal(cmp.windows.length, 3);
+	assert.deepEqual(cmp.windows.map((w) => w.days), [7, 30]); // 90 days are kept: no whole 90 before the last 90
+	assert.equal(cmp.windows[0].hasPrevious, true);
+	assert.equal(cmp.windows[1].hasPrevious, false); // only 20 days recorded
 	assert.ok(cmp.windows[0].current > 0);
 });
 
@@ -221,4 +221,16 @@ test('history meta fields survive normalize/append (attribution inputs)', () => 
 		{ t: now, session: 10, weekly: 20 },
 		{ t: now + H, session: 15, weekly: 21, weightedTokens: 10000 }
 	]).session.limitTokens, 200000);
+});
+
+test('first forecasts cost more in a large chat and with a cold cache', () => {
+	const history = Array.from({ length: 11 }, (_, i) => ({
+		t: now - (10 - i) * 60000, session: i * 4, weekly: 10 + i, contextTokens: 20000, cacheWarm: true
+	}));
+	const cost = (contextTokens, cacheWarm) => s.preSendForecast({
+		draftTokens: 500, contextTokens, cacheWarm, history, usage: { five_hour: { utilization: 20 } }, settings: { peakMultiplier: 1 }, nowMs: now
+	}).session.pct;
+	assert.ok(Math.abs(cost(20000, true) - 4) < 0.01); // a typical send costs the typical jump
+	assert.ok(cost(150000, true) > 1.5 * cost(20000, true));
+	assert.ok(cost(150000, false) > 3 * cost(150000, true));
 });

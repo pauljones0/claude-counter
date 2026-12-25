@@ -992,6 +992,8 @@
 		}
 
 		setUsage(usage, updatedAtMs) {
+			// A window past its reset has no current percentage to show.
+			usage = CC.shared?.liveUsage ? CC.shared.liveUsage(usage) : usage;
 			this.lastUsage = usage || null;
 			if (typeof updatedAtMs === 'number') this.usageUpdatedAtMs = updatedAtMs;
 			this.applyTheme();
@@ -1001,7 +1003,7 @@
 			const modelBind = this._rowCap(usage);
 			const refused = this._refusedText();
 			const hasAnyUsage = typeof session?.utilization === 'number' || typeof weekly?.utilization === 'number'
-				|| !!modelBind || !!refused;
+				|| !!modelBind || !!refused || !!session?.ended || !!weekly?.ended;
 			this.usageLine?.classList.toggle('cc-hidden', !hasAnyUsage || (this.settings && !this.settings.showUsageBars));
 
 			const binding = CC.shared?.bindingUsage ? CC.shared.bindingUsage(usage) : null;
@@ -1053,15 +1055,24 @@
 				applyWindow(this.sessionGroup, this.sessionUsageSpan, this.sessionBar, this.sessionBarFill, this.sessionTooltip,
 					CC.shared?.t ? CC.shared.t('inpageSession', locale) : 'Session', session, binding?.key === 'five_hour', tightestKey === 'five_hour');
 			} else {
-				setText(this.sessionUsageSpan, '');
-				setWidth(this.sessionBarFill, 0);
-				setClass(this.sessionBarFill, 'cc-bar__fill');
+					if (!session?.ended) setText(this.sessionUsageSpan, '');
+					setWidth(this.sessionBarFill, 0);
+					setClass(this.sessionBarFill, 'cc-bar__fill');
 			}
 
 			const hasSession = session && typeof session.utilization === 'number';
 			const hasWeekly = weekly && typeof weekly.utilization === 'number';
-			this.sessionGroup?.classList.toggle('cc-hidden', !hasSession);
-			this.weeklyGroup?.classList.toggle('cc-hidden', !hasWeekly);
+			this.sessionGroup?.classList.toggle('cc-hidden', !hasSession && !session?.ended);
+			this.weeklyGroup?.classList.toggle('cc-hidden', !hasWeekly && !weekly?.ended);
+			this.sessionBar.classList.toggle('cc-hidden', !hasSession);
+			/** "Session · Reset due", without a bar, until a new reading. */
+			const showEnded = (group, span, tip, label, win) => {
+				const text = `${label} · ${CC.shared.resetLabel(win, Date.now(), locale)}`;
+				setText(span, text);
+				setText(tip, text);
+				span.classList.remove('cc-binding', 'cc-lowText', 'cc-hidden');
+				group.classList.remove('cc-tightest');
+			};
 
 			this.weeklyUsageSpan.classList.toggle('cc-hidden', !hasWeekly);
 			this.weeklyBar.classList.toggle('cc-hidden', !hasWeekly);
@@ -1071,6 +1082,8 @@
 			} else {
 				setClass(this.weeklyBarFill, 'cc-bar__fill');
 			}
+			if (session?.ended) showEnded(this.sessionGroup, this.sessionUsageSpan, this.sessionTooltip, this._t('inpageSession'), session);
+			if (weekly?.ended) showEnded(this.weeklyGroup, this.weeklyUsageSpan, this.weeklyTooltip, this._t('inpageWeekly'), weekly);
 
 			this.bucketGroup?.classList.toggle('cc-hidden', !modelBind);
 			if (modelBind) {

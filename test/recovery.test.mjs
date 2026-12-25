@@ -359,6 +359,7 @@ test('draft: sending clears the preview without an input event; a kept draft ret
 	app.handlers['cc:message_limit'](sse(0.4, app.clock.now() + HOUR));
 	await app.clock.advance(1500);
 	assert.ok(app.writes('ccHistory').at(-1).at(-1).weightedTokens > 0);
+	assert.equal(app.writes('ccHistory').at(-1).at(-1).effort, undefined); // "auto" is a setting, not a level
 	// A retry elsewhere in the chat does not touch the composer.
 	await type('still writing');
 	app.handlers['cc:generation_start']();

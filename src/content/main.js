@@ -528,7 +528,8 @@
 					conversationId: currentConversationId || undefined,
 					weightedTokens: sent?.weightedTokens || undefined,
 					cacheWarm: sent ? sent.cacheWarm : lastContextMeta.cachedUntil ? isCacheWarm() : undefined,
-					effort: currentSettings.effortLevel
+					// The level this message was sent with; "auto" says nothing.
+					effort: [sent?.effort, currentSettings.effortLevel].find((e) => e && e !== 'auto')
 				};
 				const nextHistory = shared.appendHistory(historyState, normalized, now, meta);
 				if (nextHistory !== historyState && nextHistory.length !== historyState.length) {
