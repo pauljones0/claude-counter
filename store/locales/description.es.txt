@@ -1,6 +1,6 @@
 Mira cuánto te queda de Claude sin salir del chat.
 
-Claude Counter es una extensión de navegador independiente para claude.ai. No está afiliada a Anthropic.
+Claude Counter es una extensión de navegador independiente que muestra tus límites de uso en claude.ai. No está afiliada a Anthropic.
 
 La ventana de la extensión muestra primero cuántos mensajes te quedan aproximadamente y, debajo, barras discretas de sesión (5 horas) y semana (7 días) con el porcentaje restante y la hora de reinicio. Si el límite de un modelo concreto se agota antes, tiene su propia barra. En claude.ai, las mismas barras aparecen bajo el cuadro de mensaje, con un recuento aproximado de tokens y un temporizador de caché.
 
@@ -11,6 +11,7 @@ QUÉ INCLUYE
 - Insignia con el porcentaje restante más bajo y atajo Alt+Shift+C
 - Recuento aproximado de tokens y cuenta atrás de la caché en el chat
 - Estimación del tamaño de los borradores largos antes de enviarlos
+- Botón de descarga que guarda el chat abierto como archivo Markdown, creado en tu dispositivo al hacer clic
 - Alertas opcionales (desactivadas hasta que las actives)
 - Historial de uso local (hasta 90 días), exportación y copia de seguridad
 - Inglés, alemán, francés, español, portugués y japonés (algunas notas de estimación más largas solo están en inglés)
@@ -21,7 +22,7 @@ Las barras usan los porcentajes que claude.ai indica para tu cuenta. Si no indic
 PRIVACIDAD
 - Funciona solo en https://claude.ai
 - Se comunica solo con claude.ai, con la sesión que ya tienes abierta
-- Lee tus datos de uso, el chat abierto y tu borrador en tu dispositivo para contar tokens; el texto del chat y del borrador nunca se guarda ni se envía a otro sitio
+- Lee tus datos de uso, el chat abierto y tu borrador en tu dispositivo para contar tokens; el texto del chat y del borrador nunca se envía a otro sitio y solo se guarda si descargas el chat
 - Sin servidores de Claude Counter y sin rastreo
 - Sin anuncios ni contenido patrocinado
 - Los ajustes y el historial se quedan en el navegador; el historial puede incluir identificadores de chat y de cuenta y nombres de proyectos, y puedes borrarlo o desactivarlo

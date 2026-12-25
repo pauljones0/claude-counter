@@ -1,6 +1,6 @@
 See how much Claude you have left, without leaving the chat.
 
-Claude Counter is an independent browser extension for claude.ai. It is not affiliated with Anthropic.
+Claude Counter is an independent browser extension that shows your usage limits on claude.ai. It is not affiliated with Anthropic.
 
 The toolbar popup leads with roughly how many messages you have left, then quiet session (5-hour) and weekly (7-day) bars showing percent left and when each limit resets. If a per-model cap runs out first, it gets its own bar. In the chat, the same bars sit under the message box, with an approximate token count and a cache timer.
 
@@ -12,6 +12,7 @@ The toolbar popup leads with roughly how many messages you have left, then quiet
 - Toolbar badge with the lowest percent left, and an Alt+Shift+C shortcut
 - Approximate token count and cache countdown in the chat
 - Size estimate for long drafts before you send them
+- Download button that saves the open chat as a Markdown file, made on your device when you click
 - Optional alerts (off until you turn them on)
 - Local usage history (up to 90 days), export, and backup
 - English, German, French, Spanish, Portuguese, and Japanese (some longer estimate notes are English only)
@@ -23,7 +24,7 @@ Usage bars use the percentages the site reports for your account. If it reports 
 **Privacy**
 
 - Runs only on https://claude.ai and talks to no other site, using the session you already have
-- Reads your usage numbers, the open chat, and your draft on your device to count tokens; chat and draft text is never saved or sent elsewhere
+- Reads your usage numbers, the open chat, and your draft on your device to count tokens; chat and draft text is never sent elsewhere, and is saved only if you download the chat
 - No servers of our own and no tracking
 - No ads or sponsored content
 - Settings and history stay in the browser; history can include chat and account IDs and project names, and you can clear it or turn it off

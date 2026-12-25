@@ -143,13 +143,16 @@ earlier milestones listed below.
 - Plain-English privacy policy and a threat model in SECURITY.md.
 - No ads or sponsored content: the unused sponsored module stays off and
   has no visible setting.
-- The legacy userscript pins its tokenizer download to a SHA-256 hash.
+- The legacy userscript pins its tokenizer download to a SHA-256 hash, and
+  uses the same tokenizer file as the extension.
 
 ### Documentation
 - README states which versions are published, the Firefox 142 minimum, and
   how token counts are marked. Listing packs added for Edge and Firefox.
 - Removed the mocked and duplicate store images. A shot list covers the
   real captures.
+- Store descriptions, reviewer notes, and the single-purpose statement now
+  mention the button that downloads the open chat as Markdown.
 
 ### Build
 - Tag-triggered GitHub releases with checksums, reproducible packages, and

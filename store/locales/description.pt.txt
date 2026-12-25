@@ -1,6 +1,6 @@
 Veja quanto ainda resta do Claude sem sair da conversa.
 
-Claude Counter é uma extensão de navegador independente para o claude.ai. Não é afiliada à Anthropic.
+Claude Counter é uma extensão de navegador independente que mostra seus limites de uso no claude.ai. Não é afiliada à Anthropic.
 
 A janela da extensão mostra primeiro quantas mensagens restam, aproximadamente, e depois barras discretas de sessão (5 horas) e semana (7 dias), com a porcentagem restante e o horário de reinício. Se o limite de um modelo específico acabar antes, ele ganha a própria barra. No claude.ai, as mesmas barras ficam abaixo da caixa de mensagem, com uma contagem aproximada de tokens e um temporizador de cache.
 
@@ -11,6 +11,7 @@ O QUE INCLUI
 - Selo com a menor porcentagem restante e atalho Alt+Shift+C
 - Contagem aproximada de tokens e contagem regressiva do cache na conversa
 - Estimativa do tamanho de rascunhos longos antes do envio
+- Botão de download que salva a conversa aberta como arquivo Markdown, criado no seu dispositivo quando você clica
 - Alertas opcionais (desativados até que você os ative)
 - Histórico de uso local (até 90 dias), exportação e backup
 - Inglês, alemão, francês, espanhol, português e japonês (algumas notas de estimativa mais longas estão só em inglês)
@@ -21,7 +22,7 @@ As barras usam as porcentagens que o claude.ai informa para a sua conta. Se ele 
 PRIVACIDADE
 - Funciona apenas em https://claude.ai
 - Comunica-se apenas com o claude.ai, usando a sessão que você já tem
-- Lê seus números de uso, a conversa aberta e seu rascunho no seu dispositivo para contar tokens; o texto da conversa e do rascunho nunca é salvo nem enviado para outro lugar
+- Lê seus números de uso, a conversa aberta e seu rascunho no seu dispositivo para contar tokens; o texto da conversa e do rascunho nunca é enviado para outro lugar e só é salvo se você baixar a conversa
 - Sem servidores do Claude Counter e sem rastreamento
 - Sem anúncios nem conteúdo patrocinado
 - As configurações e o histórico ficam no navegador; o histórico pode incluir identificadores de conversa e de conta e nomes de projetos, e você pode apagá-lo ou desativá-lo

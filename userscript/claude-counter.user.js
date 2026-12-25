@@ -10,13 +10,14 @@
 // @run-at       document-start
 // @noframes
 // @grant        none
-// @require      https://unpkg.com/gpt-tokenizer@2.9.0/dist/o200k_base.js#sha256=e0570775057b7d43d9bd78e47535623078a7c4e452154f36b6ef57fc8567cf43
+// @require      https://unpkg.com/gpt-tokenizer@2.8.1/dist/o200k_base.js#sha256=5a15785de2e276c283545b7c86924f656c77d50566e0e7366532199bc4af126f
 // ==/UserScript==
 // LEGACY / UNSUPPORTED: frozen 0.4.x fork, kept for reference only.
 // It does not receive bug or security fixes and has diverged from the
 // extension. Use the Chrome/Edge/Firefox packages from GitHub Releases.
 // Do not run it alongside the extension: both would draw a counter.
-// The @require hash pins the tokenizer in managers that support it
+// The @require is the same file the extension bundles (see
+// THIRD_PARTY_NOTICES.md); its hash is checked by managers that support it
 // (Tampermonkey, Violentmonkey).
 
 (() => {

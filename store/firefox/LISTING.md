@@ -14,7 +14,11 @@ See your Claude usage limits on claude.ai: session and weekly bars, reset times,
 ## Listing fields
 - Name: Claude Counter
 - Description: paste `description.txt`. AMO supports bold, italics, links,
-  and lists, but not Markdown headings.
+  and lists, but not Markdown headings. Other languages:
+  `store/locales/description.*.txt`. Those are plain text shared with
+  Chrome, so before pasting, put `**` around the section headings with a
+  blank line after each, and add the background-page line that
+  `description.txt` has under Privacy.
 - Categories: Alerts & Updates. The live listing also has Web Development
   and Tabs; drop them, since the add-on does neither.
 - Tags (AMO offers a fixed list): `chat`, `privacy`. Skip loosely related
@@ -56,6 +60,9 @@ use the promo tiles.
   same as https://unpkg.com/gpt-tokenizer@2.8.1/dist/o200k_base.js
 - Testing needs a signed-in claude.ai account; there is no Claude Counter
   account. Open any chat: the counter appears by the message box.
+- The download icon by the token count is on by default. On click it asks
+  claude.ai for the open chat again and saves it as a Markdown file on the
+  device. Nothing is uploaded.
 - No ads or sponsored content are shown. The source has an unused module for a
   sponsored line, switched off by a constant (`SPONSORED.enabled: false` in
   `src/shared/usage.js`). No setting or remote value can turn it on.
