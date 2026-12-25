@@ -524,10 +524,15 @@ test('visual craft: in-page bars keep a width, chart colours match legends, them
 	const content = read('../src/styles.css');
 	const popup = read('../src/popup/popup.css');
 	const welcome = read('../src/welcome/welcome.css');
-	// Row wraps and bars never shrink below a readable width.
-	assert.match(content, /\.cc-bar--usage \{[^}]*flex: 1 0 48px;/);
-	assert.match(content, /\.cc-usageGroup \{[^}]*flex: 1 1 auto;/);
+	// Row wraps; every bar has the same fixed length.
+	assert.match(content, /\.cc-bar--usage \{[^}]*flex: 0 0 64px;/);
 	assert.match(content, /\.cc-usageRow \{[^}]*flex-wrap: wrap;/);
+	// Risk is one colour in the popup and on the page, in both themes, and
+	// an emptied bar keeps a red outline.
+	const all = (css, name) => [...css.matchAll(new RegExp(`--${name}: (#\\w{6})`, 'g'))].map((m) => m[1]);
+	assert.deepEqual([...new Set(all(popup, 'status-risk'))], all(content, 'cc-risk'));
+	assert.match(content, /\.cc-bar--low \{ box-shadow: inset [^}]*--cc-risk/);
+	assert.match(popup, /\.bar:has\(> \.fill\.low\) \{ box-shadow: inset [^}]*--status-risk/);
 	// Sparkline strokes use the same tokens as their legend words.
 	for (const name of ['session', 'weekly']) {
 		const stroke = popup.match(new RegExp(`#spark-${name} \\{ stroke: (var\\([^)]+\\))`))?.[1];

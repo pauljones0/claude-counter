@@ -61,7 +61,8 @@ test('security guard: permission allowlist (storage + optional notifications onl
 test('security guard: no remote code / third-party endpoints in shipped JS', () => {
 	const files = jsFiles('src').filter((f) => !f.includes('src/vendor/'));
 	for (const file of files) {
-		const src = read(file);
+		// The SVG namespace is a name for createElementNS, never fetched.
+		const src = read(file).replaceAll("'http://www.w3.org/2000/svg'", '');
 		for (const m of src.matchAll(/https?:\/\/[A-Za-z0-9.-]+/g)) {
 			assert.ok(
 				['https://claude.ai', 'https://github.com'].includes(m[0]),

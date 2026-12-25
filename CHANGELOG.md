@@ -26,6 +26,20 @@ entries under 0.4.3 were also written after the 0.4.3 package was tagged
 - Copy summary, copy redacted diagnostics, and one-file backup and restore.
 - Daily weekly-limit budget and measured cost per reply in Details.
 
+- The usage row on claude.ai collapses to the tightest limit with one
+  click, and stays that way.
+
+### Changed (claude.ai page)
+- Under 10% left, the label and the bar's outline turn red along with the
+  fill, and a used-up limit says "Limit reached". The red is now clearly
+  different from the accent colour.
+- Quieter: short equal bars, one note at a time, cache time in whole
+  minutes, icon buttons, and a model cap bar only from 50% used.
+- Only the refresh button refreshes; clicking elsewhere on the row does
+  nothing. Tooltips wait a moment and open below the row when they fit.
+- The row is never placed outside the message box. Hiding the fallback
+  pill lasts for the tab, reloads included.
+
 ### Fixed (forecast accuracy)
 - Messages left divides by your mean message cost, not the median (which
   overstated the count), and shows a two-sided range. Cheap messages are

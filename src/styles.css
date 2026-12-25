@@ -1,132 +1,151 @@
 /**
- * styles.css — Claude Counter UI styles.
+ * styles.css — Claude Counter UI on claude.ai.
  *
  * All classes are prefixed with "cc-" to avoid conflicts with claude.ai's
- * own styles. Progress bars use CSS custom properties (--cc-stroke,
- * --cc-fill) set dynamically by ui.js based on the current theme.
- *
- * The extension also uses claude.ai's Tailwind utility classes (text-text-500,
- * bg-bg-500, etc.) directly in JavaScript for consistency with the host page.
+ * own styles. Every colour is a token below; ui.js only mirrors the page
+ * theme as data-cc-theme. Row and header text inherit claude.ai's quiet
+ * text colour.
  */
 
-/* Header: tokens + cache timer */
+/* Accent marks the tightest bar; risk (a cooler red, plus an outline and
+   red label, so never hue alone) only under 10% left. */
+.cc-header, .cc-usageRow, .cc-tooltip {
+	--cc-ink: #201f1c;
+	--cc-track: #e0dacb;
+	--cc-accent: #c15f3c;
+	--cc-risk: #a3122f;
+	--cc-watch: #8a5a00;
+	--cc-tip-bg: #ffffff;
+	--cc-tip-line: #ddd6c4;
+}
+.cc-header[data-cc-theme="dark"], .cc-usageRow[data-cc-theme="dark"], .cc-tooltip[data-cc-theme="dark"] {
+	--cc-ink: #f3f0e8;
+	--cc-track: #4d4a40;
+	--cc-accent: #e08a6d;
+	--cc-risk: #ff7285;
+	--cc-watch: #e0a458;
+	--cc-tip-bg: #262521;
+	--cc-tip-line: #5a564a;
+}
+
+/* Header: tokens + cache timer + export */
 .cc-header {
 	margin-top: 2px;
+	padding: 0 4px;
+	min-width: 0;
+	font-size: 12px;
+	line-height: 16px;
 	user-select: none;
 }
-
 .cc-headerItem {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0 10px;
 	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+.cc-lengthGroup { display: inline-flex; align-items: center; gap: 8px; }
+/* Narrow: the count and the timer stay, their extras go. */
+@media (max-width: 640px) {
+	.cc-miniWrap, .cc-cachePenalty { display: none; }
 }
 
-/* Usage row: session + weekly */
+/* Usage row: limits, at most one note, two quiet buttons */
 .cc-usageRow {
 	position: relative;
-	z-index: 50;
-	cursor: pointer;
-	user-select: none;
+	box-sizing: border-box;
+	display: flex;
 	flex-wrap: wrap;
-	transition: opacity 150ms ease;
+	align-items: center;
+	gap: 2px 16px;
+	width: 100%;
+	font-size: 12px;
+	line-height: 16px;
+	user-select: none;
 }
-
-/* Doubled class: outranks the host page's gap utility, so wrapped
-   lines sit close together while columns keep their breathing room. */
-.cc-usageRow.cc-usageRow {
-	gap: 4px 14px;
-}
-
-.cc-usageRow:focus-visible,
-.cc-tooltipTrigger:focus-visible,
-.cc-refresh:focus-visible,
-.cc-exportButton:focus-visible,
-.cc-sponsoredDismiss:focus-visible {
-	outline: 2px solid currentColor;
-	outline-offset: 2px;
-	border-radius: 6px;
-}
-
-.cc-usageRow--dim {
-	opacity: 0.6;
-}
-
 .cc-usageGroup {
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	/* Basis is label + a readable bar: when two groups don't fit side
-	   by side they wrap, instead of crushing the bars to nothing. */
-	flex: 1 1 auto;
+	flex: 0 1 auto;
 	min-width: 0;
 	max-width: 100%;
 }
-
-.cc-usageGroup > .cc-usageText {
+.cc-usageText {
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
-}
-
-.cc-usageGroup--single {
-	width: 100%;
-}
-
-.cc-usageText {
 	white-space: nowrap;
 	font-variant-numeric: tabular-nums;
 }
+.cc-binding { font-weight: 600; }
+.cc-lowText { color: var(--cc-risk); font-weight: 600; }
 
-/* Bars (mini + usage) */
+/* Collapsed: the tightest limit as text, plus anything urgent. */
+.cc-usageRow--compact .cc-bar,
+.cc-usageRow--compact .cc-refresh,
+.cc-usageRow--compact .cc-buckets,
+.cc-usageRow--compact .cc-pace,
+.cc-usageRow--compact .cc-presend:not(.cc-pace--risk),
+.cc-usageRow--compact .cc-usageGroup:not(.cc-tightest) { display: none; }
+
+/* Bars. No width transition: the fill must always match its label. */
 .cc-bar {
-	--cc-radius: 999px;
-	--cc-stroke: transparent;
-	--cc-fill: transparent;
-	--cc-fill-warn: var(--cc-fill);
-
-	position: relative;
 	box-sizing: border-box;
-	width: 100%;
 	height: 5px;
-	border-radius: var(--cc-radius);
-	background: var(--cc-stroke);
-	overflow: visible;
-	user-select: none;
+	border-radius: 999px;
+	background: var(--cc-track);
 }
-
+/* One fixed length, so equal percentages look equal. */
+.cc-bar--usage { flex: 0 0 64px; }
+/* Context fills up while limits run down: thinner, to read as different. */
+.cc-bar--mini { width: 40px; height: 3px; }
+.cc-bar--low { box-shadow: inset 0 0 0 1px var(--cc-risk); }
 .cc-bar__fill {
 	width: 0%;
 	height: 100%;
-	background: var(--cc-quiet, var(--cc-fill));
+	border-radius: 999px;
+	background: var(--cc-ink);
 	opacity: .72;
-	/* No width transition: the fill must always match its label. */
-	border-radius: var(--cc-radius);
 }
+.cc-bar__fill.binding { background: var(--cc-accent); opacity: 1; }
+.cc-bar__fill.low { background: var(--cc-risk); opacity: 1; }
 
-.cc-bar__fill.cc-warn { background: var(--cc-fill-warn); }
-/* Same colour rule as the popup: charcoal by default, accent on the
-   tightest bar, red only under 10% left. */
-.cc-bar__fill.binding { background: var(--cc-fill); opacity: 1; }
-.cc-bar__fill.low { background: var(--cc-sev-risk, var(--cc-fill-warn)); opacity: 1; }
-.cc-bar__fill.sev-ok { background: var(--cc-sev-ok, var(--cc-fill)); }
-.cc-bar__fill.sev-watch { background: var(--cc-sev-watch, var(--cc-fill)); }
-.cc-bar__fill.sev-risk, .cc-bar__fill.sev-limit { background: var(--cc-sev-risk, var(--cc-fill-warn)); }
-.cc-binding { font-weight: 600; }
-.cc-refresh {
-	font: inherit; cursor: pointer; background: transparent; border: 0;
-	border-radius: 999px; padding: 1px 5px; line-height: 1;
-	margin-left: auto; color: inherit; min-width: 24px; min-height: 24px;
-}
-.cc-refresh:hover, .cc-exportButton:hover { text-decoration: underline; }
-.cc-refresh.cc-refreshing { opacity: .35; cursor: default; }
+/* Notes */
+.cc-stale, .cc-pace--risk { color: var(--cc-risk); }
+.cc-pace--watch { color: var(--cc-watch); }
 
-.cc-bar--mini {
-	width: 56px;
-	height: 5px;
+/* Icon buttons */
+.cc-rowActions { display: inline-flex; margin-left: auto; }
+.cc-iconButton {
+	display: inline-grid;
+	place-content: center;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: inherit;
+	opacity: .75;
+	cursor: pointer;
 }
-
-.cc-bar--usage {
-	height: 5px;
-	flex: 1 0 48px;
+.cc-iconButton:hover, .cc-iconButton:focus-visible { opacity: 1; }
+.cc-iconButton:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.cc-iconButton.cc-refreshing { opacity: .35; cursor: default; }
+.cc-icon {
+	display: block;
+	width: 14px;
+	height: 14px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.6;
+	stroke-linecap: round;
+	stroke-linejoin: round;
 }
+/* Down folds the row away; up brings it back. */
+.cc-usageRow--compact .cc-compact .cc-icon { transform: rotate(180deg); }
 
 /* Tooltips */
 .cc-tooltip {
@@ -136,42 +155,35 @@
 	width: max-content;
 	max-width: min(360px, calc(100vw - 20px));
 	padding: 7px 10px;
+	border: 1px solid var(--cc-tip-line);
 	border-radius: 10px;
+	background: var(--cc-tip-bg);
+	color: var(--cc-ink);
 	font-size: 12px;
 	line-height: 1.5;
-	box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
+	box-shadow: 0 4px 16px rgba(0, 0, 0, .14);
 	white-space: pre-line;
 	user-select: none;
 	opacity: 0;
 	visibility: hidden;
-	transition: opacity 200ms ease;
+	/* visibility flips only after the fade has finished. */
+	transition: opacity 120ms ease, visibility 120ms;
 }
-
 .cc-tooltipTrigger {
 	-webkit-touch-callout: none;
 	-webkit-user-select: none;
 	user-select: none;
-	cursor: help;
+	cursor: default;
 }
 
-/* Hide optional elements completely (no layout space) */
-.cc-hidden {
-	display: none !important;
-}
-
-.cc-stale { color: var(--cc-risk-text, #b3261e); }
 .cc-sponsored { display: inline-flex; align-items: center; gap: 4px; }
 .cc-sponsoredDismiss {
 	border: 0; background: transparent; color: inherit;
 	cursor: pointer; font: inherit; padding: 0 2px; min-width: 24px; min-height: 24px;
 }
 
-.cc-pace--ok { color: var(--cc-ok-text, #38603f); font-weight: 600; }
-.cc-pace--watch { color: var(--cc-watch-text, #8a5a00); font-weight: 650; }
-.cc-pace--risk, .cc-pace--limit { color: var(--cc-risk-text, #b3261e); font-weight: 650; }
-.cc-exportButton { font: inherit; cursor: pointer; background: transparent; border: 0; border-radius: 999px; padding: 1px 7px; color: inherit; opacity: .85; min-height: 24px; }
-.cc-exportButton:hover, .cc-exportButton:focus-visible { opacity: 1; }
-.cc-presend { font-style: italic; }
+/* No layout space: turned off, or a more urgent note has the spot. */
+.cc-hidden, .cc-outranked { display: none !important; }
 
 /* Screen-reader-only live region. */
 .cc-srOnly {
@@ -180,16 +192,14 @@
 }
 
 /* currentColor follows claude.ai's own text colour in both themes. */
-.cc-usageGroup:focus-visible, .cc-tooltipTrigger:focus-visible,
-.cc-refresh:focus-visible, .cc-exportButton:focus-visible,
-.cc-sponsored a:focus-visible, .cc-sponsoredDismiss:focus-visible {
+.cc-tooltipTrigger:focus-visible, .cc-iconButton:focus-visible, .cc-sponsoredDismiss:focus-visible {
 	outline: 2px solid currentColor;
-	outline-offset: 2px;
-	border-radius: 4px;
+	outline-offset: 1px;
+	border-radius: 6px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.cc-usageRow, .cc-tooltip { transition: none; }
+	.cc-tooltip { transition: none; }
 }
 @media (forced-colors: active) {
 	.cc-bar { outline: 1px solid CanvasText; }

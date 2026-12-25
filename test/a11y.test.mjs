@@ -39,7 +39,7 @@ class El {
 function makeUi(language, opts = {}) {
 	const document = {
 		documentElement: new El('html'), body: new El('body'),
-		createElement: (t) => new El(t),
+		createElement: (t) => new El(t), createElementNS: (ns, t) => new El(t),
 		createTextNode: (t) => ({ textContent: String(t) }),
 		contains: () => true
 	};
@@ -50,7 +50,7 @@ function makeUi(language, opts = {}) {
 	vm.runInContext(read('src/content/ui.js'), ctx);
 	const ui = new ctx.ClaudeCounter.ui.CounterUI(opts);
 	ui.initialize();
-	return { ui, body: document.body, shared: ctx.ClaudeCounter.shared };
+	return { ui, body: document.body, shared: ctx.ClaudeCounter.shared, CC: ctx.ClaudeCounter, ctx };
 }
 const usageAt = (session, weekly) => ({
 	five_hour: { utilization: session, resets_at: new Date(Date.now() + 3600000).toISOString(), window_hours: 5 },
@@ -183,4 +183,85 @@ test('in-page UI: no English left in Japanese; language switch relabels', () => 
 	assert.equal(ui.refreshButton.title, 'Nutzung aktualisieren');
 	assert.match(ui.lengthDisplay.textContent, /45\.000–55\.000 Tokens/);
 	assert.match(ui.cachedDisplay.textContent, /gecacht/);
+});
+
+test('in-page UI: under 10% and at the limit, label and bar say so without the pace note', () => {
+	const { ui } = makeUi('en-US');
+	ui.applySettings({ showPace: false });
+	const low = () => [ui.sessionUsageSpan.classList.contains('cc-lowText'), ui.sessionBar.classList.contains('cc-bar--low')];
+	ui.setUsage(usageAt(73, 41), Date.now());
+	assert.deepEqual(low(), [false, false]);
+	ui.setUsage(usageAt(94, 41), Date.now());
+	assert.deepEqual(low(), [true, true]);
+	assert.match(ui.sessionUsageSpan.textContent, /^Session 6% left · Resets in/);
+	ui.setUsage(usageAt(100, 41), Date.now());
+	assert.deepEqual(low(), [true, true]);
+	assert.match(ui.sessionUsageSpan.textContent, /^Session · Limit reached · Resets in/);
+	assert.equal(ui.sessionBar.getAttribute('aria-valuetext'), '0% left');
+});
+
+test('in-page UI: one note at a time, most urgent first; low model caps add no bar', () => {
+	const { ui } = makeUi('en-US');
+	const shown = () => ['staleSpan', 'preSendSpan', 'paceSpan', 'bucketSpan'].filter((k) =>
+		!ui[k].classList.contains('cc-hidden') && !ui[k].classList.contains('cc-outranked'));
+	const burning = { ...usageAt(85, 41), credits: { pct: 90 } };
+	burning.five_hour.resets_at = new Date(Date.now() + 3 * 3600000).toISOString();
+	ui.setUsage(burning, Date.now());
+	assert.deepEqual(shown(), ['paceSpan']);
+	const draft = (fits) => ({ draftTokens: 900, session: { window: 'session', pct: 20, fits }, label: 'x' });
+	ui.setPreSend(draft(true));
+	assert.deepEqual(shown(), ['paceSpan']);
+	ui.setPreSend(draft(false));
+	assert.deepEqual(shown(), ['preSendSpan']);
+	ui.setReloadNeeded();
+	assert.deepEqual(shown(), ['staleSpan']);
+	const cap = (pct) => ({ ...usageAt(5, 4), buckets: [{ key: 'seven_day_opus', label: 'Opus', pct, window_hours: 168 }] });
+	ui.setUsage(cap(12), Date.now());
+	assert.ok(ui.bucketGroup.classList.contains('cc-hidden'));
+	ui.setUsage(cap(60), Date.now());
+	assert.ok(!ui.bucketGroup.classList.contains('cc-hidden'));
+});
+
+test('in-page UI: the row collapses in place, reports it, and only its buttons act on click', () => {
+	const { ui } = makeUi('en-US');
+	const saved = [];
+	ui.onCompactChange = (on) => saved.push(on);
+	ui.setUsage(usageAt(73, 41), Date.now());
+	assert.equal(ui.usageLine.listeners.click, undefined);
+	const { compactButton } = ui;
+	assert.equal(compactButton.getAttribute('aria-expanded'), 'true');
+	compactButton.listeners.click[0]();
+	assert.ok(ui.usageLine.classList.contains('cc-usageRow--compact'));
+	assert.equal(compactButton.getAttribute('aria-expanded'), 'false');
+	assert.equal(compactButton.title, 'Show all limits');
+	assert.ok(ui.sessionGroup.classList.contains('cc-tightest') && !ui.weeklyGroup.classList.contains('cc-tightest'));
+	compactButton.listeners.click[0]();
+	assert.deepEqual(saved, [true, false]);
+	ui.applySettings({ compactRow: true }); // another tab, or a reload
+	assert.ok(ui.usageLine.classList.contains('cc-usageRow--compact'));
+});
+
+test('in-page UI: the usage row never leaves the composer or lands beside page regions', () => {
+	const { CC, ctx } = makeUi('en-US');
+	ctx.getComputedStyle = (el) => el.css || {};
+	const node = (parent, props = {}) => ({
+		parentElement: parent, css: {}, buttons: 0, region: false, wrapsRegion: false, isComposer: false,
+		matches() { return this.region; },
+		querySelector() { return this.wrapsRegion ? {} : null; },
+		querySelectorAll() { return { length: this.buttons }; },
+		closest() { let c = this; while (c && !c.isComposer) c = c.parentElement; return c || null; },
+		...props
+	});
+	const row = { css: { display: 'flex', flexDirection: 'row' }, buttons: 3 };
+	const page = node(null, { ...row, wrapsRegion: true });
+	const main = node(page, { ...row, region: true });
+	const outer = node(main, row);
+	const composer = node(outer, { isComposer: true });
+	const toolbar = node(composer, row);
+	assert.equal(CC.ui.findComposerRow(node(node(toolbar))), toolbar);
+	// No toolbar inside: stay at the composer, not the outer flex row.
+	assert.equal(CC.ui.findComposerRow(node(composer)), composer);
+	assert.equal(CC.ui.findComposerRow(composer), composer);
+	// No composer known and only page regions around: no safe spot.
+	assert.equal(CC.ui.findComposerRow(node(main)), null);
 });

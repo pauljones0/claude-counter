@@ -236,6 +236,10 @@
 				}
 			}
 		});
+		ui.onCompactChange = (compactRow) => {
+			currentSettings = { ...currentSettings, compactRow };
+			persistWrite({ ccSettings: currentSettings });
+		};
 		ui.onSponsoredDismiss = () => {
 			currentSettings = { ...currentSettings, sponsoredDismissed: true };
 			ui.applySettings(currentSettings);
@@ -726,7 +730,6 @@
 	}
 
 	function handleGenerationStart() {
-		if (currentConversationId) ui.setPendingCache(true);
 		if (lastDraftForecast) {
 			pendingForecast = {
 				forecast: lastDraftForecast, t: Date.now(),

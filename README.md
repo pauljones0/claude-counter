@@ -112,7 +112,7 @@ Full policy: [PRIVACY.md](./PRIVACY.md).
   the weekly limit is the tight one; a model cap shows its initial).
 - **In claude.ai:** approximate token count with a context bar, cache
   timer, usage bars, a cost estimate for longer drafts before you send,
-  and an "Export MD" button that downloads the current conversation branch as
+  and a download button that saves the current conversation branch as
   Markdown, generated locally.
 - **Alerts (all opt-in):** threshold alerts (80% / 95% by default),
   a notification after any limit resets, a one-off reminder at the next
