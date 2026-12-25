@@ -645,3 +645,30 @@ test('context window: only proof makes it 1M, and the parts match the total', as
 	loaded = false;
 	assert.equal((await count(210001)).contextLimit, 200000, 'a character estimate proves nothing');
 });
+
+test('in-page: a window past its reset shows no old percentage', () => {
+	const ui = makeUi();
+	ui.setUsage({
+		five_hour: { utilization: 97, resets_at: new Date(Date.now() - 1000).toISOString() },
+		seven_day: { utilization: 30, resets_at: new Date(Date.now() + 86400000).toISOString() }
+	}, Date.now());
+	assert.equal(ui.sessionUsageSpan.textContent, 'Session · Reset due · refresh');
+	assert.ok(ui.sessionBar.classes.has('cc-hidden') && !ui.sessionGroup.classes.has('cc-hidden'));
+	assert.match(ui.weeklyUsageSpan.textContent, /70% left/);
+	ui.setUsage({ five_hour: { utilization: 2, resets_at: new Date(Date.now() + 3600000).toISOString() } }, Date.now());
+	assert.match(ui.sessionUsageSpan.textContent, /98% left/);
+	assert.ok(!ui.sessionBar.classes.has('cc-hidden'));
+});
+
+test('details sentences: weekly money, no invented savings, advice without waste', () => {
+	const text = s.detailsText('en');
+	const waste = s.wasteMath({ seven_day: { utilization: 40 } }, { planPrice: 52 }, { projectedFinishPct: 50 });
+	assert.equal(text.waste(waste, null), '~50% projected unused this week ≈ $6.00 of the price you entered');
+	assert.match(text.waste(null, { advice: 'upgrade-or-credits' }), /weekly cap hit repeatedly/);
+	assert.match(text.waste(null, { advice: 'session-capped', sessionHits: 4 }), /4 times/);
+	assert.equal(text.waste(null, { advice: 'fits' }), '');
+	for (const tip of s.advisorTips({ composition: { pct: 85 } })) assert.doesNotMatch(text.tip(tip), /saves/);
+	const summary = s.summaryText({ snapshot: { usage: { five_hour: { utilization: 97, resets_at: new Date(now - 1000).toISOString() } }, updatedAt: now } }, now);
+	assert.match(summary, /Reset due/);
+	assert.doesNotMatch(summary, /3% left/);
+});

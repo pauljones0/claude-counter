@@ -278,7 +278,7 @@
 			const jump = pts[i][key] - pts[i - 1][key];
 			if (jump > (key === 'weekly' ? 0.01 : 0.05) && jump < 50 && pts[i].t >= since && pts[i].t - pts[i - 1].t < 6 * 3600000
 				&& (!model || !pts[i].model || modelFamily(pts[i].model) === modelFamily(model))) {
-				jumps.push({ jump, model: pts[i].model || null, contextTokens: pts[i].contextTokens || null, sent: pts[i].weightedTokens > 0 });
+				jumps.push({ jump, model: pts[i].model || null, contextTokens: pts[i].contextTokens || null, cacheWarm: pts[i].cacheWarm, sent: pts[i].weightedTokens > 0 });
 			}
 		}
 		const sent = jumps.filter((j) => j.sent);
@@ -300,27 +300,66 @@
 		const half = Math.max(0.15 * mid, Z80 * (1 + 0.95 / (n - 1)) * Math.sqrt(cv2 * (mid + mid * mid / n)));
 		return { mid, low: Math.max(0, Math.floor(mid - half)), high: Math.floor(mid + half) };
 	}
-	function messagesLeftV2(history, usage, { model = null, contextTokens = null } = {}) {
+	/** Weekly points burned per session point over the last week, or null.
+	 * A ratio of sums, so weekly readings rounded to whole percents,
+	 * which often do not move for one message, still average out. */
+	function weeklyPerSession(history) {
+		const pts = historyPoints(history, 'session').filter((pt) => num(pt.weekly) !== null);
+		const since = pts.length ? pts[pts.length - 1].t - 7 * 86400000 : 0;
+		let session = 0, weekly = 0;
+		for (let i = 1; i < pts.length; i++) {
+			const dSession = pts[i].session - pts[i - 1].session, dWeekly = pts[i].weekly - pts[i - 1].weekly;
+			if (pts[i].t < since || pts[i].t - pts[i - 1].t >= 6 * 3600000
+				|| dSession < 0 || dSession >= 50 || dWeekly < 0 || dWeekly >= 50) continue;
+			session += dSession;
+			weekly += dWeekly;
+		}
+		return session > 0 && weekly > 0 ? weekly / session : null;
+	}
+	/**
+	 * Messages left before the first of the session and weekly limits
+	 * runs out; `window` names it. `fresh`/`range` are for a chat of your
+	 * usual size, `thisChat`/`chatRange` for one holding contextTokens.
+	 * Null when a needed window has ended or there is too little history.
+	 */
+	function messagesLeftV2(history, usage, { model = null, contextTokens = null, nowMs = Date.now() } = {}) {
+		const live = base.liveUsage(usage, nowMs);
+		const session = num(live?.five_hour?.utilization), weekly = num(live?.seven_day?.utilization);
+		const spent = weekly >= 100 ? 'weekly' : session >= 100 ? 'session' : null;
+		if (spent) return { window: spent, fresh: 0, thisChat: 0, range: { low: 0, high: 0 }, chatRange: { low: 0, high: 0 } };
+		if (live?.five_hour?.ended || (session === null && weekly === null)) return null;
 		// No-5h plans: weekly jumps, not session jumps at weekly scale.
-		const useWeekly = num(usage?.five_hour?.utilization) === null;
-		const pct = useWeekly ? num(usage?.seven_day?.utilization) : num(usage?.five_hour?.utilization);
-		if (pct === null) return null;
-		if (pct >= 100) return { fresh: 0, thisChat: 0, range: { low: 0, high: 0 } };
-		const jumps = costJumps(history, useWeekly ? 'weekly' : 'session', model);
+		let window = session === null ? 'weekly' : 'session';
+		const jumps = costJumps(history, window, model);
 		if (jumps.length < 3) return null;
 		const values = jumps.map((j) => j.jump);
-		const { mid, low, high } = countLeft(100 - pct, values);
-		const fresh = Math.floor(mid);
+		let costs = values, remaining = 100 - (session ?? weekly);
+		let left = countLeft(remaining, costs);
+		const ratio = session !== null && weekly !== null ? weeklyPerSession(history) : null;
+		if (ratio) {
+			const weeklyCosts = values.map((v) => v * ratio);
+			const weeklyLeft = countLeft(100 - weekly, weeklyCosts);
+			if (weeklyLeft.mid < left.mid) {
+				window = 'weekly';
+				costs = weeklyCosts;
+				remaining = 100 - weekly;
+				left = weeklyLeft;
+			}
+		}
 		// This-chat messages scale with context size vs typical jump context.
-		let thisChat = fresh;
+		let factor = 1;
 		const contexts = jumps.map((j) => j.contextTokens).filter((c) => num(c) > 0);
 		if (num(contextTokens) > 0 && contexts.length >= 3) {
-			const typical = median(contexts);
-			thisChat = Math.floor(mid / Math.max(0.5, Math.min(4, contextTokens / Math.max(1000, typical))));
+			factor = Math.max(0.5, Math.min(4, contextTokens / Math.max(1000, median(contexts))));
 		} else if (num(contextTokens) > 100000) {
-			thisChat = Math.floor(fresh / 2); // large-context heuristic, labelled estimate
+			factor = 2; // large-context heuristic, labelled estimate
 		}
-		return { fresh, thisChat, range: { low, high }, medianJump: median(values), samples: jumps.length };
+		const chat = factor === 1 ? left : countLeft(remaining, costs.map((c) => c * factor));
+		return {
+			window, fresh: Math.floor(left.mid), thisChat: Math.floor(chat.mid),
+			range: { low: left.low, high: left.high }, chatRange: { low: chat.low, high: chat.high },
+			medianJump: median(values), samples: jumps.length
+		};
 	}
 
 	// ---------- History import / merge ----------

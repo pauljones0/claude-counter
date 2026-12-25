@@ -614,3 +614,44 @@ test('popup: no English left in Japanese, and percentages follow its word order'
 		}
 	}
 });
+
+const sends = (extra = {}) => Array.from({ length: 11 }, (_, i) => ({ t: now - (11 - i) * 60000, session: i * 4, weekly: 10 + i, ...extra }));
+
+test('hero: names the week when it runs out first, and the open chat when it is large', async () => {
+	const week = await openPopup({ stored: { ccSnapshot: usageSnap(40, 97), ccHistory: sends() } });
+	assert.equal(week.$('messages-label').textContent, 'messages left this week.');
+	const history = sends({ contextTokens: 20000 });
+	const context = (updatedAt) => ({ planningTokens: 80000, updatedAt });
+	const large = await openPopup({ stored: { ccSnapshot: usageSnap(40, 20), ccHistory: history, ccContext: context(now) } });
+	assert.equal(large.$('messages-count').textContent, 'About 4');
+	assert.equal(large.$('hero-sub').textContent, 'In your open chat. About 15 in a new one.');
+	const old = await openPopup({ stored: { ccSnapshot: usageSnap(40, 20), ccHistory: history, ccContext: context(now - 5 * 3600000) } });
+	assert.equal(old.$('hero-sub').textContent, 'At your usual length.');
+});
+
+test('popup: a window past its reset shows "Reset due", not the old number', async () => {
+	const snap = usageSnap(97, 30);
+	snap.usage.five_hour.resets_at = new Date(now - 1000).toISOString();
+	const { $ } = await openPopup({ stored: { ccSnapshot: snap, ccHistory: sends() } });
+	assert.equal($('session-block').hidden, false);
+	assert.equal($('session-pct').textContent, '—');
+	assert.match($('session-reset').textContent, /Reset due/);
+	assert.match($('weekly-pct').textContent, /70%/);
+	assert.ok($('messages-left').hidden && $('estimate-note').hidden && $('empty').hidden);
+});
+
+test('breakdown: by model, chat or project; chat rows open the chat', async () => {
+	const id = '11111111-2222-3333-4444-555555555555';
+	const history = sends({ model: 'claude-opus-4', project: 'Thesis' }).map((p, i) => ({ ...p, conversationId: i % 2 ? id : 'aaaaaaaa-0000' }));
+	const { $ } = await openPopup({ stored: { ccSnapshot: usageSnap(40, 20), ccHistory: history, ccContext: { conversationId: id, updatedAt: now } } });
+	const pick = async (by) => {
+		$('attribution-by').value = by;
+		await $('attribution-by').fire('change');
+		return $('attribution').children.map((row) => row.textContent);
+	};
+	assert.match((await pick('model'))[0], /^opus: 10\.0pt/);
+	assert.match((await pick('project'))[0], /^Thesis: /);
+	const chats = await pick('conversation');
+	assert.ok(chats.some((t) => t.startsWith('Last open chat: ')) && chats.some((t) => t.startsWith('Chat aaaaaaaa: ')));
+	assert.ok($('attribution').children.some((row) => row.children[0].href === `https://claude.ai/chat/${id}`));
+});

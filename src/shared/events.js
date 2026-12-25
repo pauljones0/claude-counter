@@ -586,7 +586,7 @@
 		if (pct === null) return null;
 		// A forecast that declined to project leaves nothing to call waste.
 		if (forecast && num(forecast.projectedFinishPct) === null) return null;
-		// Nor does the first half of a week support a yearly figure.
+		// Nor does the first half of a week say how it will end.
 		if (num(forecast?.expectedPct) !== null && forecast.expectedPct < 50) return null;
 		const projected = num(forecast?.projectedFinishPct) ?? pct;
 		const unused = (finish) => Math.max(0, 100 - finish);
@@ -596,23 +596,29 @@
 		return {
 			projectedFinishPct: projected, unusedPct,
 			unusedRange: forecast?.range ? { low: unused(forecast.range.high), high: unused(forecast.range.low) } : null,
-			monthlyWaste: price ? price * (unusedPct / 100) : null,
-			yearlyWaste: price ? price * 12 * (unusedPct / 100) : null,
-			currency: s.planCurrency || 'USD',
-			underUseAlert: unusedPct >= 40
+			// This week's share of the price. One week says nothing about a year.
+			weekPrice: price ? price * 12 / 52 : null,
+			currency: s.planCurrency || 'USD'
 		};
 	}
 
-	function planFit(history) {
-		const pts = base.normalizeHistory(history).filter((pt) => pt.weekly !== null && pt.weekly !== undefined);
+	/** Which plan the history points to. Being stopped by any limit
+	 * (session, or a model cap in `usage`) rules out a cheaper one. */
+	function planFit(history, usage = null) {
+		const all = base.normalizeHistory(history);
+		const pts = all.filter((pt) => pt.weekly !== null);
 		// Advice about a weekly plan needs at least one full week.
 		if (pts.length < 10 || pts[pts.length - 1].t - pts[0].t < 7 * 86400000) return null;
 		const maxWeekly = Math.max(...pts.map((p) => p.weekly));
 		// Separate arrivals at the cap, not snapshots taken while capped.
-		const hits = pts.filter((p, i) => p.weekly >= 99 && !(i > 0 && pts[i - 1].weekly >= 99)).length;
-		if (maxWeekly < 50) return { advice: 'downgrade-candidate', maxWeekly };
-		if (hits >= 2) return { advice: 'upgrade-or-credits', maxWeekly };
-		return { advice: 'fits', maxWeekly };
+		const arrivals = (key) => all.filter((pt) => pt[key] !== null)
+			.filter((p, i, list) => p[key] >= 99 && !(i > 0 && list[i - 1][key] >= 99)).length;
+		const sessionHits = arrivals('session');
+		const nearModelCap = (Array.isArray(usage?.buckets) ? usage.buckets : []).some((b) => num(b?.pct) >= 90);
+		const advice = arrivals('weekly') >= 2 ? 'upgrade-or-credits'
+			: sessionHits >= 3 ? 'session-capped'
+				: maxWeekly < 50 && !sessionHits && !nearModelCap ? 'downgrade-candidate' : 'fits';
+		return { advice, maxWeekly, sessionHits };
 	}
 
 	// Popup-only analytics helpers moved from analytics.js for page payload.
@@ -631,32 +637,26 @@
 		return { grid, max, hasData: max > 0 };
 	}
 
-	// ---------- 10. Advisor tips, non-double-counted ----------
+	// ---------- 10. Advisor tips ----------
 	function advisorTips({ composition = null, cache = null, usage = null, messages = null } = {}) {
-		const tips = [];
-		// Savings are rules of thumb, not measurements, and are labelled so.
-		let remainingFraction = 1; // each applies to what previous tips leave
-		const add = (id, text, savingPct, vars) => { // vars: the numbers, for translations
-			const effective = Math.max(0, Math.min(90, savingPct)) * remainingFraction;
-			remainingFraction *= 1 - Math.max(0, Math.min(90, savingPct)) / 100;
-			tips.push({ id, text, savingPct: Math.round(effective * 10) / 10, vars });
-		};
+		const tips = []; // most useful first; no savings figure, as none is measured
+		const add = (id, text, vars) => tips.push({ id, text, vars }); // vars: the numbers, for translations
 		if (composition && composition.pct >= 80) {
-			add('fresh-chat', `This chat is ${Math.round(composition.pct)}% of context — a fresh chat for the next task avoids re-reading it.`, 30, { pct: composition.pct });
+			add('fresh-chat', `This chat is ${Math.round(composition.pct)}% of context — a fresh chat for the next task avoids re-reading it.`, { pct: composition.pct });
 		} else if (composition && composition.pct >= 50) {
-			add('compact', `Context ${Math.round(composition.pct)}% full — compacting/summarizing soon is cheaper than late.`, 15, { pct: composition.pct });
+			add('compact', `Context ${Math.round(composition.pct)}% full — compacting/summarizing soon is cheaper than late.`, { pct: composition.pct });
 		}
 		if (cache && cache.penaltyUsd >= 0.05 && !cache.expired) {
-			add('cache', `Send before cache expiry or this chat costs ${cache.label}.`, 10, { usd: cache.penaltyUsd });
+			add('cache', `Send before cache expiry or this chat costs ${cache.label}.`, { usd: cache.penaltyUsd });
 		}
 		if (messages && messages.fresh > 0 && messages.thisChat < messages.fresh * 0.6) {
-			add('smaller-model', `~${messages.thisChat} messages left in this chat vs ~${messages.fresh} fresh — smaller model or fresh chat stretches it.`, 20, { here: messages.thisChat, fresh: messages.fresh });
+			add('smaller-model', `~${messages.thisChat} messages left in this chat vs ~${messages.fresh} fresh — smaller model or fresh chat stretches it.`, { here: messages.thisChat, fresh: messages.fresh });
 		}
 		const binding = base.bindingUsage ? base.bindingUsage(usage) : null;
 		if (binding && binding.pct >= 90 && binding.pct < 100) {
-			add('pace', `${binding.label || binding.key} at ${Math.round(binding.pct)}% — short messages / smaller model until reset.`, 10, binding);
+			add('pace', `${binding.label || binding.key} at ${Math.round(binding.pct)}% — short messages / smaller model until reset.`, binding);
 		}
-		return tips.sort((a, b) => b.savingPct - a.savingPct);
+		return tips;
 	}
 
 	// Popup-only advanced helpers moved from advanced.js for page payload.
@@ -954,16 +954,28 @@
 			alert: recentDelta >= 10 && ratio >= 3
 		};
 	}
-	/** Reset happened: pct dropped sharply or reset time moved forward. */
-	function detectResets(prevUsage, nextUsage) {
+	/**
+	 * Limits that reset between two readings: the old window's end has
+	 * passed (or its reset time jumped ahead while usage fell), however
+	 * little was used. A steep drop counts even without reset times.
+	 */
+	function detectResets(prevUsage, nextUsage, nowMs = Date.now()) {
 		const resets = [];
-		for (const key of ['five_hour', 'seven_day']) {
-			const prev = num(prevUsage?.[key]?.utilization), next = num(nextUsage?.[key]?.utilization);
-			if (prev !== null && next !== null && prev >= 50 && next < prev - 30) resets.push({ key, prev, next });
-		}
+		const consider = (key, prevW, nextW, field) => {
+			const prev = num(prevW?.[field]), next = num(nextW?.[field]);
+			if (prev === null || next === null || prev <= 0) return;
+			const before = base.parseResetMs(prevW.resets_at), after = base.parseResetMs(nextW.resets_at);
+			const fell = next < prev;
+			// Reported reset times wobble by seconds; a new window is hours on.
+			const moved = !!(before && after) && after - before > 10 * 60000;
+			const passed = !!before && before <= nowMs;
+			if ((fell && prev >= 50 && next < prev - 30) || (moved && (fell || passed)) || (passed && fell && !after)) {
+				resets.push({ key, prev, next });
+			}
+		};
+		for (const key of ['five_hour', 'seven_day']) consider(key, prevUsage?.[key], nextUsage?.[key], 'utilization');
 		for (const b of Array.isArray(nextUsage?.buckets) ? nextUsage.buckets : []) {
-			const prevB = (Array.isArray(prevUsage?.buckets) ? prevUsage.buckets : []).find((x) => x.key === b.key);
-			if (prevB && prevB.pct >= 50 && b.pct < prevB.pct - 30) resets.push({ key: b.key, prev: prevB.pct, next: b.pct });
+			consider(b?.key, (Array.isArray(prevUsage?.buckets) ? prevUsage.buckets : []).find((x) => x?.key === b?.key), b, 'pct');
 		}
 		return resets;
 	}
@@ -990,11 +1002,6 @@
 	}
 
 	// Popup/background-only helpers moved from advanced.js for page payload.
-	const PROVENANCE = Object.freeze({
-		official: 'official', measured: 'measured', estimated: 'estimated',
-		modelled: 'modelled', userEntered: 'you entered', local: 'local history'
-	});
-	function provenanceTag(kind) { return PROVENANCE[kind] || 'estimated'; }
 	/** Rows describing where each headline number comes from. */
 	function provenanceRows(usage, context = null) {
 		const rows = [];
@@ -1011,12 +1018,6 @@
 		rows.push({ label: 'Forecasts / pace / messages-left', provenance: 'modelled' });
 		rows.push({ label: 'Cache penalty / API-equivalent $', provenance: 'estimated' });
 		return rows;
-	}
-	/** Headline window: weekly when there is no 5h limit (e.g. Ultra). */
-	function headlineUsage(usage) {
-		const binding = base.bindingUsage ? base.bindingUsage(usage) : null;
-		if (binding) return binding;
-		return null;
 	}
 	/** Read a PDF page count locally from raw bytes text (best effort). */
 	function pdfPageCountFromText(text) {
@@ -1054,24 +1055,17 @@
 				historyPoints: Array.isArray(p.history) ? p.history.length : 0
 			}));
 	}
-	function displayPct(pct, settings = {}) {
-		if (num(pct) === null) return null;
-		const s = base.normalizeSettings ? base.normalizeSettings(settings) : settings;
-		return s.usageDisplay === 'remaining' ? Math.max(0, 100 - pct) : pct;
-	}
 	function localDayKey(t) { const d = new Date(t); const pad = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+	/** Recorded weekly-quota rises by source. Weekly readings only: session
+	 * points are another unit, and adding them in would count work twice. */
 	function attributionBreakdown(history, by = 'model') {
 		const pts = base.normalizeHistory ? base.normalizeHistory(history) : [];
 		const totals = new Map();
 		let total = 0;
 		for (let i = 1; i < pts.length; i++) {
-			const dWeekly = num(pts[i].weekly) !== null && num(pts[i - 1].weekly) !== null
-				? pts[i].weekly - pts[i - 1].weekly : null;
-			const dSession = num(pts[i].session) !== null && num(pts[i - 1].session) !== null
-				? pts[i].session - pts[i - 1].session : null;
-			const delta = dWeekly !== null && dWeekly > 0 && dWeekly < 50 ? dWeekly
-				: dSession !== null && dSession > 0 && dSession < 50 ? dSession / 7 : null;
-			if (delta === null) continue;
+			if (pts[i].weekly === null || pts[i - 1].weekly === null) continue;
+			const delta = pts[i].weekly - pts[i - 1].weekly;
+			if (!(delta > 0 && delta < 50)) continue;
 			let key;
 			if (by === 'day') key = localDayKey(pts[i].t);
 			else if (by === 'conversation') key = pts[i].conversationId || 'unknown chat';
@@ -1100,32 +1094,20 @@
 			return sum;
 		};
 		const D = 86400000;
-		const windows = [7, 30, 90].map((days) => {
+		// History is kept for 90 days, so 30 is the longest period that can
+		// have a whole one before it. A partly recorded one is no baseline.
+		const windows = [7, 30].map((days) => {
 			const current = burnBetween(nowMs - days * D, nowMs);
 			const previous = burnBetween(nowMs - 2 * days * D, nowMs - days * D);
+			const hasPrevious = previous > 0 && pts[0].t <= nowMs - (2 * days - 1) * D;
 			return {
 				days, current, previous,
-				changePct: previous > 0 ? ((current - previous) / previous) * 100 : null,
-				hasPrevious: previous > 0
+				changePct: hasPrevious ? ((current - previous) / previous) * 100 : null,
+				hasPrevious
 			};
 		});
 		return { windows, provenance: 'local history' };
 	}
-	/** Keep only the final measured usage per message id. */
-	function dedupeMeasuredUsage(events) {
-		const byId = new Map();
-		const anonymous = [];
-		for (const e of Array.isArray(events) ? events : []) {
-			if (!base.isFinalMeasuredUsage(e)) continue;
-			const id = e.id || e.message?.id || e.uuid || null;
-			const tokens = base.measuredInputTokensFinal(e);
-			if (tokens === null) continue;
-			if (id) byId.set(id, { id, inputTokens: tokens });
-			else anonymous.push({ id: null, inputTokens: tokens });
-		}
-		return [...byId.values(), ...anonymous];
-	}
-
 	// Popup/background-only helpers moved from reliability.js for page payload.
 	/**
 	 * Pace measured in working time only: weekends excluded unless
@@ -1185,7 +1167,7 @@
 		};
 	}
 
-	const api = { sessionForecast, activityWeights, weeklyForecast, creditsBurn, drainAnomaly, detectResets, parseHistoryImport, PROVENANCE, provenanceTag, provenanceRows, headlineUsage, pdfPageCountFromText, dailyBudget, profileLabel, listProfiles, displayPct, attributionBreakdown, periodComparison, dedupeMeasuredUsage, workingPace, burnRateSplit, usageHeatmap, advisorTips, replyCostStats, apiEquivalentCost, wasteMath, planFit, expiredHistoryPatch, weekKey, shouldSendWeeklyDigest, weeklyDigest, snapshotExport, BACKUP_KIND, BACKUP_MAX_BYTES, buildBackup, parseBackup, summaryText, diagnosticsText, csvCell, paceVerdictShort, badgeText, badgeColor, crossedThresholds, historyToCsv, historyToJson, trendSummary, estimateMessagesLeft, estimateMessagesRange, detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
+	const api = { sessionForecast, activityWeights, weeklyForecast, creditsBurn, drainAnomaly, detectResets, parseHistoryImport, provenanceRows, pdfPageCountFromText, dailyBudget, profileLabel, listProfiles, attributionBreakdown, periodComparison, workingPace, burnRateSplit, usageHeatmap, advisorTips, replyCostStats, apiEquivalentCost, wasteMath, planFit, expiredHistoryPatch, weekKey, shouldSendWeeklyDigest, weeklyDigest, snapshotExport, BACKUP_KIND, BACKUP_MAX_BYTES, buildBackup, parseBackup, summaryText, diagnosticsText, csvCell, paceVerdictShort, badgeText, badgeColor, crossedThresholds, historyToCsv, historyToJson, trendSummary, estimateMessagesLeft, estimateMessagesRange, detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
 	CC.events = api;
 	// Merge into shared so popup/content can use one namespace.
 	Object.assign(base, api);

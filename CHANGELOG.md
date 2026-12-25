@@ -31,8 +31,8 @@ earlier milestones listed below.
   limits that Claude Code passes to it.
 - History exports include model, context size, cache state, and effort.
 - German, French, Spanish, Portuguese, and Japanese text in settings,
-  notifications, the welcome page, and on claude.ai. Some longer estimate
-  sentences are still English only.
+  notifications, the welcome page, and on claude.ai.
+- The Details breakdown can group by model, chat, or project.
 
 - The usage row on claude.ai collapses to the tightest limit with one
   click, and stays that way.

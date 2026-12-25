@@ -36,33 +36,34 @@
 		const dayHour = ({ day, hour }) => // 2023-01-01 was a Sunday, day 0
 			`${new Date(2023, 0, 1 + day).toLocaleDateString(locale, { weekday: 'short' })} ${clock(hour)}`;
 
-		const tip = ({ id, savingPct, vars }) => {
-			const text = {
-				'fresh-chat': () => t('tipFreshChat', { pct: whole(vars.pct) }),
-				compact: () => t('tipCompact', { pct: whole(vars.pct) }),
-				cache: () => t('tipCache', { amount: usd(vars.usd) }),
-				'smaller-model': () => t('tipSmallerModel', { here: vars.here, fresh: vars.fresh }),
-				pace: () => t('tipPace', {
-					label: vars.key === 'five_hour' ? t('sessionShort') : vars.key === 'seven_day' ? t('weeklyShort') : vars.label,
-					pct: whole(vars.pct)
-				})
-			}[id]();
-			return t('tipSaving', { tip: text, pct: savingPct.toLocaleString(locale) });
-		};
+		const tip = ({ id, vars }) => ({
+			'fresh-chat': () => t('tipFreshChat', { pct: whole(vars.pct) }),
+			compact: () => t('tipCompact', { pct: whole(vars.pct) }),
+			cache: () => t('tipCache', { amount: usd(vars.usd) }),
+			'smaller-model': () => t('tipSmallerModel', { here: vars.here, fresh: vars.fresh }),
+			pace: () => t('tipPace', {
+				label: vars.key === 'five_hour' ? t('sessionShort') : vars.key === 'seven_day' ? t('weeklyShort') : vars.label,
+				pct: whole(vars.pct)
+			})
+		}[id]());
 
 		return {
 			n, signed, points, clock, tip,
 
+			/** Projected unused quota and plan advice; either may be absent. */
 			waste(waste, fit) {
-				const { low, high } = waste.unusedRange || { low: waste.unusedPct, high: waste.unusedPct };
-				const pct = span(whole(low), whole(high));
-				const perYear = (unused) => shared.formatMoney(waste.yearlyWaste * unused / waste.unusedPct, waste.currency, locale);
+				const { low, high } = waste?.unusedRange || { low: waste?.unusedPct, high: waste?.unusedPct };
+				const pct = waste && span(whole(low), whole(high));
+				const worth = (unused) => shared.formatMoney(waste.weekPrice * unused / 100, waste.currency, locale);
 				return join(
-					waste.yearlyWaste
-						? t('wasteMoney', { pct, amount: span(perYear(low), perYear(high)) })
+					!waste ? '' : waste.weekPrice
+						? t('wasteMoney', { pct, amount: span(worth(low), worth(high)) })
 						: t('wasteNoPrice', { pct }),
-					fit?.advice === 'downgrade-candidate' ? t('fitDowngrade', { pct: whole(fit.maxWeekly) })
-						: fit?.advice === 'upgrade-or-credits' ? t('fitUpgrade') : ''
+					{
+						'downgrade-candidate': () => t('fitDowngrade', { pct: whole(fit.maxWeekly) }),
+						'upgrade-or-credits': () => t('fitUpgrade'),
+						'session-capped': () => t('fitSession', { n: whole(fit.sessionHits) })
+					}[fit?.advice]?.()
 				);
 			},
 			drain: (drain) => t('drainAlert', { ratio: n(drain.ratio) }),
@@ -172,7 +173,7 @@
 	 * lead the way the popup leads (settings.usageDisplay). */
 	function summaryText({ snapshot = null, settings = null } = {}, nowMs = Date.now(), locale = 'en') {
 		const t = (key, vars) => shared.tf(key, locale, vars);
-		const usage = snapshot?.usage || null;
+		const usage = shared.liveUsage(snapshot?.usage || null, nowMs);
 		if (!usage) return t('summaryNone');
 		const leadLeft = shared.normalizeSettings(settings).usageDisplay !== 'used';
 		const share = (pct) => t(leadLeft ? 'pctLeft' : 'pctUsed', { n: Math.round(leadLeft ? 100 - pct : pct) });
@@ -185,6 +186,7 @@
 		for (const [key, name] of [['five_hour', 'session'], ['seven_day', 'weekly']]) {
 			const w = usage[key];
 			if (isPct(w?.utilization)) lines.push(withReset(`${t(name)}: ${share(w.utilization)}`, w.resets_at));
+			else if (w?.ended) lines.push(`${t(name)}: ${shared.resetLabel(w, nowMs, locale)}`);
 		}
 		for (const b of Array.isArray(usage.buckets) ? usage.buckets : []) {
 			if (!isPct(b?.pct)) continue;
