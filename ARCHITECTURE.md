@@ -11,7 +11,7 @@ Four execution contexts share `storage.local`:
 
 | Context | Owns | Writes |
 |---|---|---|
-| Content script (per claude.ai tab) | Ingestion, forecasting, in-page UI | Snapshot, history, profiles, context, draft, settings (dismissal) |
+| Content script (per claude.ai tab) | Ingestion, forecasting, in-page UI | Snapshot, history, profiles, context, draft, two settings (compact row, dismissal) |
 | Popup | Settings, clear/import history, refresh request | Settings, history (clear/import), refresh flag |
 | Background (SW / event page) | Badge, notifications, digest, queue reminder | Every merged write; schema version, digest week, queue reminder |
 | Page world (injected bridge) | fetch/SSE interception, usage/conversation RPC | Nothing (postMessage only) |
@@ -21,7 +21,7 @@ Merge semantics for every shared key live in one pure module,
 union-merge, snapshot/context/draft newer-wins (future timestamps
 clamped), forecast log dedupe-by-key, sponsored dismissal sticky,
 and a clear-history tombstone (`ccHistoryClearedAt`) so a stale
-tab's union-merge can never resurrect cleared points. Org switch
+tab's union-merge can never resurrect cleared points or chat contexts. Org switch
 and clear use `replace: true` (wholesale, no union; a clear empties the
 profiles in storage, not the sender's copy of them), and the
 tombstone still applies to them. An org switch still merges
@@ -51,8 +51,11 @@ Each stored object has a field allowlist (`FIELDS`), settings, reminder
 and fetch status included: a field it does not name is dropped.
 Every merge, `replace: true` included, ends in `enforcePrivacy`:
 no organization names, no profiles or chat IDs the user turned off,
-and a sticky sponsored dismissal. Once a day at worker start the
-background also drops history older than 90 days.
+and a sticky sponsored dismissal. Writes from a claude.ai tab are marked
+`fromPage` (the background sets it from the sender) and change only
+`PAGE_SETTINGS` within `ccSettings`. Once a day at worker start the
+background also drops history and chat contexts older than 90 days, and
+the profiles of accounts not used since.
 The reply is `{ok: true, merged}` or `{ok: false, error}`. This
 exists because Web Locks are origin-scoped — content (claude.ai)
 and extension contexts cannot lock against each other. Senders share

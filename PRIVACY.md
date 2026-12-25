@@ -1,6 +1,6 @@
 # Claude Counter privacy policy
 
-Last updated: 2026-12-24
+Last updated: 2026-12-25
 
 ## The short version
 
@@ -49,15 +49,24 @@ Saved in the browser's local extension storage, on your device only:
 - Recent cost estimates and how accurate they were.
 - A separate usage record for each Claude account you use, labeled with
   its ID code. It holds that account's latest reading, with the same
-  spending details and API key names, and its history. Turning this off
-  deletes these records.
+  spending details and API key names, its history, and the size and ID code of
+  the last chat counted there. A record is deleted once its account has
+  not been used for 90 days, and turning this off deletes them all.
 
 If you close the small fallback pill on claude.ai, that choice is kept in
 the tab's session storage and is gone when the tab closes.
 
 The name of your account or organization is not saved.
 
-You can clear or turn off the history in the popup. Turning it off stops
+**Private windows:** browsers keep extensions out of private (incognito)
+windows unless you allow them there. If you allow Claude Counter, what it
+saves from a private window goes into the same storage as everything else
+and is still there after that window closes.
+
+You can clear or turn off the history in the popup. Clearing removes the
+history of every account, the saved cost estimates, and the saved chat ID
+codes; the latest reading and your settings stay. A chat you still have open
+is counted, and its ID code saved, again. Turning it off stops
 new entries and stops saving chat ID codes; entries already saved stay
 until you clear them or they expire. A history or backup file you choose
 to import is still added, with any chat ID codes in it. Cost estimates and the latest reading

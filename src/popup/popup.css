@@ -171,17 +171,6 @@ p { margin: 4px 0; }
 /* Underlined: colour alone does not set a link apart from the text. */
 a { color: var(--accent-text); text-underline-offset: 2px; }
 
-/* Sponsored: present only at the limit, clearly not ours. */
-#sponsored {
-	margin-top: 16px; padding: 12px 14px; display: grid; gap: 6px;
-	border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
-}
-#sponsored p { margin: 0; }
-.sponsored-label {
-	font-size: 11px; font-weight: 600; letter-spacing: .09em;
-	text-transform: uppercase; color: var(--faint);
-}
-
 /* Disclosure rows: title only, strong chevron. */
 details { border-top: 1px solid var(--hairline); margin-top: 14px; }
 details + details { margin-top: 0; }

@@ -976,3 +976,34 @@ test('branch switch: the watcher goes on change, navigation or timeout, and reco
 	await app.navigate('/chat/c2');
 	assert.equal(live(), 0, 'the old chat is not kept in memory');
 });
+
+test('clear history: an open tab forgets the chat ID it was holding', async () => {
+	const t = Date.now() - 60000;
+	const context = { updatedAt: t, orgId: 'org-a', conversationId: 'c1' };
+	const app = await startMain({ stored: {
+		ccSnapshot: { updatedAt: t, orgId: 'org-a', usage: { five_hour: { utilization: 5, resets_at: iso(t + HOUR) } } },
+		ccContext: context, ccProfiles: { 'org-a': { accountId: 'org-a', updatedAt: t, history: [], context } }
+	} });
+	const measured = () => app.handlers['cc:measured_usage']({ orgId: 'org-a', conversationId: 'c1', input_tokens: 10 });
+	measured();
+	await settle();
+	assert.equal(app.writes('ccContext').length, 1, 'held before the clear');
+	app.changed({ ccHistoryClearedAt: { newValue: t + 1 }, ccContext: { newValue: null } });
+	measured();
+	app.usageCalls[0]?.resolve(body(6, t + HOUR));
+	app.handlers['cc:message_limit']({ orgId: 'org-a', windows: { '5h': { utilization: 0.07, resets_at: iso(t + HOUR) } } });
+	await app.clock.advance(2000);
+	assert.equal(app.writes('ccContext').length, 1);
+	const profiles = app.writes('ccProfiles');
+	assert.ok(profiles.length);
+	assert.equal(profiles.at(-1)['org-a'].context, null);
+});
+
+test('settings: a claude.ai tab sends only the setting changed there', async () => {
+	const app = await startMain({ stored: { ccSettings: { recordHistory: false } } });
+	app.ui.onCompactChange(true);
+	app.ui.onSponsoredDismiss();
+	await settle();
+	assert.deepEqual(app.writes('ccSettings'), [{ compactRow: true }, { sponsoredDismissed: true }]);
+	assert.ok(app.rpc.filter((m) => m.type === 'cc:storage-write').every((m) => m.fromPage === true));
+});

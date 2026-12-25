@@ -332,9 +332,9 @@ test('popup: ~8 common settings visible, Forecast/Advanced nested collapsed', ()
 	assert.match(html, /id="alerts-label">Alerts at 80% \/ 95%</);
 	// Default view still collapsed: no open disclosures, nested included.
 	assert.doesNotMatch(html, /<details[^>]*\bopen\b/);
-	// Sponsored slot stays disabled in code; internal default unchanged.
+	// Sponsored slot stays disabled in code; so is its setting.
 	assert.equal(s.SPONSORED.enabled, false);
-	assert.equal(s.DEFAULT_SETTINGS.showSponsored, true);
+	assert.equal(s.DEFAULT_SETTINGS.showSponsored, false);
 });
 
 test('welcome: checklist steps are storage-aware, alerts opt-in noted', () => {
