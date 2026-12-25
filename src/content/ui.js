@@ -353,18 +353,21 @@
 		_observeDom() {
 			if (!CC.domWatch) return;
 			CC.domWatch.observe(document.documentElement,
-				{ attributes: true, attributeFilter: ['data-mode', 'class'] },
-				() => this.applyTheme());
+				{ attributes: true, attributeFilter: ['data-mode', 'class'], childList: true },
+				() => { this.applyTheme(); this.ensureDomScope(); });
 			this.ensureDomScope();
 		}
 
 		/** An observer on a replaced body never fires again (and pins the
-		 * old tree in memory), so move it along. */
+		 * old tree in memory), so move it along with what we keep there. */
 		ensureDomScope() {
-			if (!CC.domWatch || this._domScope === document.body) return;
+			if (!CC.domWatch || !document.body || this._domScope === document.body) return;
 			this._unobserveDom?.();
 			this._domScope = document.body;
-			if (!document.contains(this.liveSpan)) document.body.appendChild(this.liveSpan);
+			for (const el of [this.liveSpan, this.lengthTooltip, this.cacheTooltip,
+				this.sessionTooltip, this.weeklyTooltip, this.bucketTooltip]) {
+				if (el && !document.contains(el)) document.body.appendChild(el);
+			}
 			this._unobserveDom = CC.domWatch.observe(document.body,
 				{ childList: true, subtree: true },
 				() => this._checkAttached(),

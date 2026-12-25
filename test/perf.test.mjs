@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import './helpers/fixed-clock.mjs';
-import { runSource } from './helpers/vm-app.mjs';
+import { runSource, makeClock, settle } from './helpers/vm-app.mjs';
+import { load, makeContext, uiHarness } from './helpers/fake-dom.mjs';
 
 const require = createRequire(import.meta.url);
 const shared = require('../src/shared/core.js');
@@ -49,19 +50,6 @@ test('appendHistory throttled skip returns same array (no storage write signal)'
 });
 
 // ---------- content-script DOM + tokenizer behaviour ----------
-
-const load = (context, ...files) => {
-	for (const f of files) {
-		runSource(`src/content/${f}`, context);
-	}
-	return context.ClaudeCounter;
-};
-const makeContext = (extra = {}) => {
-	const context = vm.createContext({ console, setTimeout, clearTimeout, Date, ...extra });
-	context.globalThis = context;
-	context.window = context;
-	return context;
-};
 
 function domWatchHarness() {
 	const observers = [];
@@ -259,40 +247,6 @@ test('over budget, the oldest text is estimated and the newest still counted', a
 	assert.equal(m.totalTokens, kept + Math.ceil((4500007 - kept) / 3.5));
 });
 
-function uiHarness() {
-	const stats = { textWrites: 0, styleWrites: 0, attrWrites: 0, rebuilds: 0 };
-	class El {
-		constructor() {
-			this.children = []; this.attrs = {}; this.title = ''; this.className = ''; this._text = '';
-			this.tabIndex = -1; this.isConnected = true; this.dataset = {};
-			// Direct writes (style.width = …) count like setProperty().
-			this.style = new Proxy({ setProperty() { stats.styleWrites++; } },
-				{ set: (t, k, v) => { stats.styleWrites++; t[k] = v; return true; } });
-			this.classList = { add() {}, remove() {}, toggle() {}, contains: () => false };
-		}
-		get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); }
-		set textContent(v) { stats.textWrites++; this._text = String(v); this.children = []; }
-		appendChild(c) { this.children.push(c); return c; }
-		replaceChildren(...kids) { stats.rebuilds++; this._text = ''; this.children = kids; }
-		setAttribute(k, v) { stats.attrWrites++; this.attrs[k] = v; }
-		hasAttribute(k) { return k in this.attrs; }
-		addEventListener() {}
-	}
-	const root = new El();
-	root.dataset.mode = 'dark';
-	const document = { documentElement: root, body: new El(), createElement: () => new El(), createElementNS: () => new El(),
-		createTextNode: (t) => { const e = new El(); e._text = t; return e; },
-		querySelector: () => null, contains: () => true };
-	const CC = load(makeContext({ document }), '../shared/core.js', '../shared/usage.js', '../shared/i18n.js', 'constants.js', 'ui.js');
-	const watched = [];
-	CC.domWatch = { observe: (target) => {
-		const w = { target, live: true }; watched.push(w); return () => { w.live = false; };
-	} };
-	const ui = new CC.ui.CounterUI();
-	ui.initialize();
-	return { ui, root, stats, watched, document, El };
-}
-
 test('ui: repeating the same usage or header render writes nothing to the DOM', () => {
 	const { ui, root, stats } = uiHarness();
 	const u = usage(40, 20);
@@ -386,4 +340,141 @@ test('claude.ai pages carry every string they use, and not the popup ones', () =
 		for (const m of src.matchAll(re)) for (const key of m.slice(1)) if (key) need(key, file);
 	}
 	assert.equal(page.en.welcomeHeadline, undefined);
+});
+
+test('ui: a replaced body gets the tooltips and live region, without waiting for a tick', () => {
+	const { ui, watched, document, El, root } = uiHarness();
+	const html = watched.find((w) => w.target === root);
+	assert.equal(html.options.childList, true);
+	document.contains = (el) => document.body.children.includes(el);
+	document.body = new El();
+	html.callback();
+	for (const el of [ui.liveSpan, ui.sessionTooltip, ui.weeklyTooltip, ui.cacheTooltip, ui.lengthTooltip, ui.bucketTooltip]) {
+		assert.ok(document.body.children.includes(el));
+	}
+	assert.equal(watched.at(-1).target, document.body);
+});
+
+test('ui: the reset countdown moves with the clock, without new usage', async () => {
+	const clock = makeClock();
+	const { ui } = uiHarness({ Date: clock.FakeDate });
+	const u = usage(40, 20);
+	u.five_hour.resets_at = new Date(clock.now() + 64 * 60000).toISOString();
+	ui.setUsage(u, clock.now());
+	const before = ui.sessionUsageSpan.textContent;
+	await clock.advance(30 * 60000);
+	ui.tick();
+	assert.notEqual(ui.sessionUsageSpan.textContent, before);
+	assert.match(ui.sessionUsageSpan.textContent, /34m/);
+});
+
+test('token cache: switching between chats recounts neither, and it stays bounded', async () => {
+	const CC = load(makeContext(), 'constants.js', 'tokens.js');
+	let counted = 0;
+	CC.tokenizer = { isLoaded: () => true, countTokens: (t) => { counted++; return t.length; } };
+	const make = (id, n) => ({ current_leaf_message_uuid: `${id}${n - 1}`, chat_messages: Array.from({ length: n }, (_, i) => ({
+		uuid: `${id}${i}`, parent_message_uuid: i ? `${id}${i - 1}` : null, sender: 'human', content: [{ type: 'text', text: 'abcd' }] })) });
+	const count = (c) => CC.tokens.computeConversationMetrics(c);
+	await count(make('a', 50));
+	await count(make('b', 50));
+	assert.equal(counted, 100);
+	assert.equal((await count(make('a', 50))).totalTokens, 200);
+	assert.equal(counted, 100);
+	await count(make('c', 4000)); // two huge chats push the oldest out
+	await count(make('d', 4000));
+	counted = 0;
+	await count(make('b', 50));
+	assert.equal(counted, 50);
+});
+
+test('hashing a huge unchanged message yields and can be cancelled', async () => {
+	let clock = 0, yields = 0;
+	class FakeDate extends Date { static now() { return (clock += 5); } }
+	const CC = load(makeContext({ Date: FakeDate, scheduler: { yield: async () => { yields++; } } }), 'constants.js', 'tokens.js');
+	CC.tokenizer = { isLoaded: () => true, countTokens: (t) => t.length };
+	const big = chat('x'.repeat(3000000));
+	const { totalTokens } = await CC.tokens.computeConversationMetrics(big);
+	yields = 0;
+	assert.equal((await CC.tokens.computeConversationMetrics(big)).totalTokens, totalTokens);
+	assert.ok(yields >= 3 && yields < 30, `cached recount yields while hashing: ${yields}`);
+	let polls = 0;
+	assert.equal(await CC.tokens.computeConversationMetrics(big, { isStale: () => ++polls > 1 }), null);
+});
+
+test('claude.ai pages: every shared helper a page script names is loaded there', () => {
+	const manifest = JSON.parse(readFileSync(new URL('../manifest_chrome.json', import.meta.url), 'utf8'));
+	const scripts = manifest.content_scripts.flatMap((cs) => cs.js);
+	const sharedFiles = scripts.filter((f) => f.startsWith('src/shared/'));
+	const page = load(makeContext(), ...sharedFiles.map((f) => f.replace('src/', '../'))).shared;
+	const missing = new Set();
+	for (const file of scripts) {
+		const src = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+		for (const [, name] of src.matchAll(/\b(?:CC\.shared|base|shared)\??\.(\w+)/g)) if (!(name in page)) missing.add(`${file}: ${name}`);
+	}
+	assert.deepEqual([...missing], []);
+	// Popup/background-only helpers live in events.js.
+	for (const name of ['weeklyForecast', 'periodComparison', 'workingPace']) {
+		assert.equal(page[name], undefined);
+		assert.equal(typeof shared[name], 'function');
+	}
+});
+
+test('bridge: opening a chat shares the page\'s own tree download', async () => {
+	const clock = makeClock();
+	const posted = [], fetched = [];
+	let listener, reply;
+	const context = makeContext({ Date: clock.FakeDate, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+		URL, Request, CustomEvent, AbortController, TextDecoder,
+		location: { origin: 'https://claude.ai' }, history: { pushState() {}, replaceState() {} },
+		fetch: (url) => { fetched.push(url); return reply(); },
+		postMessage: (m) => posted.push(m), addEventListener: (_t, fn) => { listener = fn; } });
+	runSource('src/injected/bridge.js', context);
+	const source = vm.runInContext('window', context);
+	const tree = (name) => new globalThis.Response(JSON.stringify({ name }));
+	const own = (id) => context.fetch(`/api/organizations/o/chat_conversations/${id}?tree=True`);
+	let n = 0;
+	const ask = (id, extra = { reuse: true }) => listener({ source, origin: 'https://claude.ai',
+		data: { cc: 'ClaudeCounter', type: 'cc:request', requestId: `r${++n}`, kind: 'conversation', payload: { orgId: 'o', conversationId: id, ...extra } } });
+	const drain = async (ms = 0) => { for (let i = 0; i < 5; i++) { await new Promise((r) => setTimeout(r, 1)); await settle(); } await clock.advance(ms); };
+
+	// Asked first, as on navigation; the page starts and finishes later.
+	let land;
+	reply = () => new Promise((r) => { land = r; });
+	ask('c1');
+	const page = own('c1');
+	await clock.advance(500);
+	land(tree('one'));
+	assert.equal((await (await page).json()).name, 'one', 'the page still gets its body');
+	await drain();
+	assert.equal(fetched.length, 1);
+	assert.deepEqual(posted.map((m) => [m.type, m.payload.name]), [['cc:response', 'one']], 'delivered once');
+
+	// Without reuse (branch switch, export) it is always a new download.
+	await clock.advance(1000);
+	reply = async () => tree('two');
+	await ask('c1', {});
+	assert.equal(fetched.length, 2);
+	assert.equal(posted.at(-1).payload.name, 'two');
+
+	// A failed page download falls back to our own.
+	await clock.advance(6000);
+	let calls = 0;
+	reply = async () => { if (!calls++) throw new Error('aborted'); return tree('three'); };
+	const failed = assert.rejects(own('c2'), /aborted/);
+	const asked = ask('c2');
+	await failed;
+	await drain(500);
+	await asked;
+	assert.equal(posted.at(-1).payload.name, 'three');
+
+	// Nobody asked: the event delivers it, and the copy is let go.
+	posted.length = 0;
+	reply = async () => tree('four');
+	await own('c3');
+	await drain(6000);
+	assert.deepEqual(posted.map((m) => m.type), ['cc:conversation']);
+	const late = ask('c3');
+	await clock.advance(500);
+	await late;
+	assert.equal(fetched.length, 6);
 });

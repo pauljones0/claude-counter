@@ -135,24 +135,33 @@
 		return stableStringify(minimal);
 	}
 
+	const HASH_CHARS = 262144; // most text hashed without a yield check
 	// Local FNV-1a over the categorized texts: hashing is ~100x cheaper
 	// than re-tokenizing, and messages are immutable once sent (only the
 	// streaming tail changes, which changes the hash). The old cache
 	// hashed via a bridge round-trip per message and was never wired in.
-	function hashTexts(texts) {
+	// Paced like the counting: one message can hold megabytes.
+	async function hashTexts(texts, superseded) {
 		let h = 2166136261;
 		let len = 0;
 		for (const text of texts) {
 			len += text.length;
-			for (let i = 0; i < text.length; i++) {
-				h ^= text.charCodeAt(i);
-				h = Math.imul(h, 16777619);
+			for (let i = 0; i < text.length;) {
+				for (const end = Math.min(text.length, i + HASH_CHARS); i < end; i++) {
+					h ^= text.charCodeAt(i);
+					h = Math.imul(h, 16777619);
+				}
+				if (i < text.length && await superseded()) return null;
 			}
 			h ^= 0x9e3779b9; h = Math.imul(h, 16777619);
 		}
 		return `${len}:${(h >>> 0).toString(16)}`;
 	}
 
+	const MAX_TRUNK_MESSAGES = 4000;
+	const CACHE_MAX_MESSAGES = 2 * MAX_TRUNK_MESSAGES; // always fits the open chat
+	/** Most recently used messages, across chats: going back to a chat
+	 * does not count it again. Entries are a few numbers, no text. */
 	class TokenCache {
 		constructor() {
 			this._byMessageId = new Map(); // uuid -> { fp, counts, attachmentTokens }
@@ -164,18 +173,18 @@
 		get(messageId, fp, tokenizerLoaded) {
 			if (!messageId) return null;
 			const cached = this._byMessageId.get(messageId);
-			return cached && cached.fp === fp && cached.tokenizerLoaded === tokenizerLoaded ? cached : null;
+			if (!cached || cached.fp !== fp || cached.tokenizerLoaded !== tokenizerLoaded) return null;
+			this._byMessageId.delete(messageId); // to the recent end
+			this._byMessageId.set(messageId, cached);
+			return cached;
 		}
 
 		set(messageId, fp, tokenizerLoaded, counts, attachmentTokens) {
 			if (!messageId) return;
+			this._byMessageId.delete(messageId);
 			this._byMessageId.set(messageId, { fp, tokenizerLoaded, counts, attachmentTokens });
-		}
-
-		pruneToMessageIds(keepIds) {
-			const keep = new Set(keepIds);
-			for (const id of this._byMessageId.keys()) {
-				if (!keep.has(id)) this._byMessageId.delete(id);
+			if (this._byMessageId.size > CACHE_MAX_MESSAGES) {
+				this._byMessageId.delete(this._byMessageId.keys().next().value);
 			}
 		}
 	}
@@ -269,8 +278,8 @@
 		const shared = CC.shared || {};
 		let trunk = buildTrunk(conversation);
 		// Hostile/huge payloads: cap messages and characters, and yield
-		// between chunks, so no conversation can freeze the tab.
-		const MAX_TRUNK_MESSAGES = 4000;
+		// between chunks. Serializing one tool block is the only step
+		// that cannot be split.
 		if (trunk.length > MAX_TRUNK_MESSAGES) trunk = trunk.slice(-MAX_TRUNK_MESSAGES);
 		// Compaction: context restarts from the summary — pre-summary
 		// history no longer occupies the window.
@@ -278,8 +287,6 @@
 		if (compactionEarly?.compacted && compactionEarly.summaryIndex > 0) {
 			trunk = trunk.slice(compactionEarly.summaryIndex);
 		}
-		const trunkIds = trunk.map((m) => m.uuid).filter(Boolean);
-		tokenCache.pruneToMessageIds(trunkIds);
 		const model = conversation?.model || conversation?.settings?.model ||
 			[...trunk].reverse().map((m) => m?.model).find(Boolean) || null;
 
@@ -333,7 +340,8 @@
 			prepared[i] = null;
 			// Re-read per message: the tokenizer can arrive mid-run.
 			const exact = !!CC.tokenizer?.isLoaded();
-			const fp = msg?.uuid ? hashTexts([...parts.history, ...parts.tools, ...parts.files, `att:${attachmentTokens}|over:${over}|model:${model || ''}`]) : null;
+			const fp = msg?.uuid ? await hashTexts([...parts.history, ...parts.tools, ...parts.files, `att:${attachmentTokens}|over:${over}|model:${model || ''}`], superseded) : null;
+			if (msg?.uuid && fp === null) return null;
 			let cached = fp ? tokenCache.get(msg.uuid, fp, exact) : null;
 			if (!cached) {
 				const counts = { history: Math.ceil(over / 3.5), tools: 0, files: 0 };

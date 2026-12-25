@@ -48,6 +48,18 @@ earlier milestones listed below.
 - The row is never placed outside the message box. Hiding the fallback
   pill lasts for the tab, reloads included.
 
+### Performance
+- Code only the popup or background uses is no longer loaded on claude.ai:
+  about 20 KiB less per page.
+- Opening a chat reuses the copy claude.ai is already downloading instead
+  of fetching it a second time.
+- Going back to a chat does not count it again, and the tokenizer is not
+  loaded when the token count and message forecast are both off.
+- The page wakes when the cache timer's text changes, not every second,
+  and typing saves the draft forecast at most once a second.
+- Popup Details is recalculated only when its data changes or a new minute
+  starts.
+
 ### Fixed (forecast accuracy)
 - Messages left divides by your mean message cost, not the median (which
   overstated the count), and shows a two-sided range. Cheap messages are

@@ -310,65 +310,6 @@
 		};
 	}
 
-	// ---------- Working-hours pace ----------
-	/**
-	 * Pace measured in working time only: weekends excluded unless
-	 * settings.workWeekends, hours outside [workStartHour,
-	 * workEndHour) local excluded. Returns time ahead/behind in
-	 * working ms plus the catch-up multiplier (burn rate needed from
-	 * now to finish exactly at cap, relative to even working pace;
-	 * >1 means you must burn faster than even to use it all, <1
-	 * means slow down). Null when the window has no working time.
-	 */
-	function workingPace(w, nowMs = Date.now(), settings = {}) {
-		const s = base.normalizeSettings(settings);
-		const pct = num(w?.utilization);
-		const resetMs = base.parseResetMs(w?.resets_at);
-		if (pct === null || !resetMs) return null;
-		const totalMs = Math.min(num(w.window_hours) > 0 ? w.window_hours : 168, 24 * 31) * 3600000;
-		const startMs = resetMs - totalMs;
-		const workStart = num(s.workStartHour) ?? 9;
-		const workEnd = num(s.workEndHour) ?? 17;
-		if (workEnd <= workStart) return null;
-		// Integrate working ms in [from,to] in 15-min steps (max 672
-		// steps for a 7d window — cheap, no tz math beyond local).
-		const workingMsBetween = (from, to) => {
-			if (to <= from) return 0;
-			const step = 15 * 60000;
-			let sum = 0;
-			for (let t = from; t < to; t += step) {
-				const mid = new Date(Math.min(t + step / 2, to));
-				const day = mid.getDay();
-				if (!s.workWeekends && (day === 0 || day === 6)) continue;
-				const h = mid.getHours() + mid.getMinutes() / 60;
-				if (h >= workStart && h < workEnd) sum += Math.min(step, to - t);
-			}
-			return sum;
-		};
-		const totalWorkingMs = workingMsBetween(startMs, resetMs);
-		if (totalWorkingMs <= 0) return null;
-		const elapsedWorkingMs = workingMsBetween(startMs, Math.min(nowMs, resetMs));
-		const remainingWorkingMs = Math.max(0, totalWorkingMs - elapsedWorkingMs);
-		const expectedPct = (elapsedWorkingMs / totalWorkingMs) * 100;
-		const deltaPct = pct - expectedPct;
-		const timeAheadMs = (deltaPct / 100) * totalWorkingMs; // + = ahead of pace (burned early)
-		const remainingPct = Math.max(0, 100 - pct);
-		const evenRatePerWorkingHour = 100 / (totalWorkingMs / 3600000);
-		const requiredRate = remainingWorkingMs > 0 ? remainingPct / (remainingWorkingMs / 3600000) : null;
-		const catchUpMultiplier = requiredRate !== null && evenRatePerWorkingHour > 0
-			? requiredRate / evenRatePerWorkingHour : null;
-		const fmt = base.formatDurationMs(Math.abs(timeAheadMs));
-		return {
-			pct, expectedPct, deltaPct, timeAheadMs,
-			totalWorkingMs, elapsedWorkingMs, remainingWorkingMs,
-			catchUpMultiplier,
-			status: deltaPct > 2 ? 'over' : deltaPct < -2 ? 'under' : 'on',
-			label: Math.abs(deltaPct) <= 2
-				? 'on working-hours pace'
-				: `${fmt} ${deltaPct > 0 ? 'ahead of' : 'behind'} working-hours pace${catchUpMultiplier !== null ? ` · burn ×${catchUpMultiplier.toFixed(2)} even pace to finish at cap` : ''}`
-		};
-	}
-
 	// ---------- Queue-at-reset reminder (local only, no auto-send) ----------
 	const REMINDER_LATE_MS = 24 * 3600000;
 
@@ -460,10 +401,11 @@
 	function nextTickDelayMs({ nowMs = Date.now(), hidden = false, cacheUntilMs = null, resetMsList = [], reminderMs = null } = {}) {
 		// setTimeout overflows past 2^31 ms and would fire at once.
 		if (hidden) return reminderMs > nowMs ? Math.min(reminderMs - nowMs + 1000, 2 ** 31 - 1) : null;
-		const perSecond = (cacheUntilMs && cacheUntilMs > nowMs)
-			|| resetMsList.some((ms) => ms && ms > nowMs && ms - nowMs < 60000);
+		const perSecond = resetMsList.some((ms) => ms && ms > nowMs && ms - nowMs < 60000);
 		const period = perSecond ? 1000 : 60000;
-		return period - (nowMs % period);
+		const delay = period - (nowMs % period);
+		// The cache timer shows whole minutes: wake when that text changes.
+		return cacheUntilMs > nowMs ? Math.min(delay, (cacheUntilMs - nowMs) % 60000 || 60000) : delay;
 	}
 
 	// ---------- postMessage boundary validation ----------
@@ -593,7 +535,7 @@
 		makeSnapshot, mergeSnapshot, snapshotStaleInfo, hasUsableUsage, isAllZeroUsage,
 		isRetryableStatus, retryDelayMs,
 		parseLimitRefused, extractStreamLimit, applyUsageFloor,
-		pacificPeakInfo, peakWindow, workingPace, reminderTarget, queueReminderState, nextTickDelayMs,
+		pacificPeakInfo, peakWindow, reminderTarget, queueReminderState, nextTickDelayMs,
 		validateBridgeRequest, validateBridgeEvent, BRIDGE_KINDS, BRIDGE_EVENT_TYPES,
 	});
 	CC.shared = base;

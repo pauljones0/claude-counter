@@ -49,7 +49,7 @@ async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMe
 		bridge: {
 			on: (type, fn) => { handlers[type] = fn; },
 			requestUsage: (orgId) => call(usageCalls, { orgId }),
-			requestConversation: (orgId, id) => call(conversationCalls, { orgId, id })
+			requestConversation: (orgId, id, opts) => call(conversationCalls, { orgId, id, reuse: !!opts?.reuse })
 		}
 	});
 	runSource('src/content/main.js', context);
@@ -615,6 +615,43 @@ test('update: an orphaned tab says so and stops writing', async () => {
 	assert.equal(app.rpc.length, sent);
 	assert.equal(notices, 1);
 	assert.equal(app.shown.at(-1).five_hour.utilization, 70); // bars still live
+});
+
+test('chat fetch: skipped when the page\'s own tree already arrived; retries never reuse', async () => {
+	const app = await startMain();
+	assert.equal(app.conversationCalls[0].reuse, true);
+	app.conversationCalls[0].reject(new Error('Bridge request timed out (conversation)'));
+	await app.clock.advance(60000);
+	assert.equal(app.conversationCalls[1].reuse, false);
+	app.conversationCalls[1].resolve({ id: 't' });
+	await app.navigate('/chat/c1/x'); // same chat, tree in hand
+	assert.equal(app.conversationCalls.length, 2);
+	await app.navigate('/chat/c2');
+	assert.equal(app.conversationCalls.length, 3);
+});
+
+test('tokenizer: not loaded while nothing on the page counts tokens, then on demand', async () => {
+	let loads = 0;
+	const off = { ccSettings: { showTokens: false, showPreSendForecast: false } };
+	const app = await startMain({ stored: off,
+		compute: async (data) => ({ id: data.id, tokenizerLoaded: loads > 0 }),
+		tokenizer: { ensureLoadedIdle: async () => { loads++; return true; } } });
+	app.conversationCalls[0].resolve({ id: 't' });
+	await settle();
+	assert.equal(loads, 0);
+	app.changed({ ccSettings: { newValue: { showTokens: true, showPreSendForecast: false } } });
+	await settle();
+	assert.equal(loads, 1);
+	assert.deepEqual(app.metrics, ['t', 't']);
+});
+
+test('draft: typing stores at most one preview a second and sends nothing else early', async () => {
+	const { app, type } = await startDraft();
+	const sent = () => app.rpc.filter((m) => m.write && 'ccDraft' in m.write).length;
+	for (let i = 1; i <= 10; i++) await type('word '.repeat(100 * i)); // 4 seconds
+	assert.ok(sent() >= 1 && sent() <= 4, `${sent()} writes`);
+	await app.clock.advance(1500);
+	assert.ok(app.writes('ccDraft').at(-1).forecast.draftTokens > 1000);
 });
 
 // ---------- Bridge client ----------

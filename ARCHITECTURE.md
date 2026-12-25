@@ -103,7 +103,9 @@ handshake (timeout, retryable) before RPCs; a bridge that never ran is
 re-injected on the next call instead of timing out forever. A page
 that forges the guard flag can still keep the bridge from starting.
 Conversation RPC returns its payload once, as the response — never
-also as an event.
+also as an event. When a chat is opened the RPC says `reuse`: if the page
+is downloading the same tree, or did so seconds ago, the bridge answers
+with that copy instead of fetching it again.
 
 ## Module rules
 

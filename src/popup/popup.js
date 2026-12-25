@@ -213,9 +213,14 @@
 	}
 
 	/** Everything inside Details. Runs a dozen passes over the history,
-	 * so only while Details is open; the toggle listener catches up. */
+	 * so only while Details is open (the toggle listener catches up),
+	 * and only when something it shows changed or a new minute began. */
+	let extrasInputs = [];
 	function renderExtras(usage) {
 		if ($('details').open === false) return;
+		const inputs = [snapshot, settings, history, context, profiles, draft, observations, locale, Math.floor(Date.now() / 60000)];
+		if (inputs.every((v, i) => v === extrasInputs[i])) return;
+		extrasInputs = inputs;
 		// Buckets / credits / routines / plan — hidden when absent, never 0%.
 		const bucketsEl = $('buckets');
 		const bits = [];
@@ -1092,7 +1097,13 @@
 		if (!['ccSnapshot', 'ccSettings', 'ccHistory', 'ccContext', 'ccProfiles', 'ccDraft', 'ccForecastLog', 'ccFetchStatus', 'ccQueueReminder']
 			.some((k) => changes[k])) return;
 		if (changes.ccSnapshot) { snapshot = changes.ccSnapshot.newValue || null; refreshHint = ''; if (refreshTimer) { stopRefreshing(); announce(tr('updated', { age: shared.formatAge(snapshot?.updatedAt, Date.now(), locale) })); } }
-		if (changes.ccSettings) settings = shared.normalizeSettings(changes.ccSettings.newValue);
+		if (changes.ccSettings) {
+			const next = shared.normalizeSettings(changes.ccSettings.newValue);
+			// Our own save coming back: its control already rendered it.
+			const echo = JSON.stringify(next) === JSON.stringify(settings);
+			if (echo && Object.keys(changes).length === 1) return;
+			if (!echo) settings = next;
+		}
 		if (changes.ccHistory) history = shared.normalizeHistory(changes.ccHistory.newValue);
 		if (changes.ccContext) context = changes.ccContext.newValue || null;
 		if (changes.ccProfiles) profiles = changes.ccProfiles.newValue || null;
