@@ -92,10 +92,16 @@ const render = timeit('usage render', () => {
 	ui.setUsage({ five_hour: { ...sample.five_hour, utilization: step % 90 }, seven_day: sample.seven_day }, Date.now());
 	ui.setConversationMetrics({ totalTokens: 1000 + step });
 }, 500);
-ui.tick();
-for (const k of Object.keys(stats)) stats[k] = 0;
-ui.tick();
-const idleWrites = Object.values(stats).reduce((a, b) => a + b, 0);
+// Every account shape: a missing window must be as quiet as a full row.
+let idleWrites = 0;
+for (const [shape, updatedAt] of [[sample, Date.now()], [{ five_hour: sample.five_hour }, Date.now()],
+	[{ seven_day: sample.seven_day }, Date.now()], [sample, Date.now() - 86400e3], [null, Date.now()]]) {
+	ui.setUsage(shape, updatedAt);
+	ui.tick();
+	for (const k of Object.keys(stats)) stats[k] = 0;
+	ui.tick();
+	idleWrites += Object.values(stats).reduce((a, b) => a + b, 0);
+}
 console.log(`In-page UI: ${render.ms.toFixed(3)} ms script per render (budget ${HELPER_MS} ms), ${idleWrites} DOM writes on an idle tick (budget 0)`);
 if (render.ms > HELPER_MS) failures.push('in-page render');
 if (idleWrites) failures.push('idle tick writes to the DOM');

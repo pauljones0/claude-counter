@@ -56,7 +56,8 @@
 
 	function scheduleAnchorSearch(callback) {
 		pendingAnchorCallbacks.add(callback);
-		const wait = 1000 - (Date.now() - lastAnchorSearchMs);
+		// abs: a clock set back must not hold searches until it catches up.
+		const wait = 1000 - Math.abs(Date.now() - lastAnchorSearchMs);
 		if (wait <= 0) {
 			if (anchorTimer) { clearTimeout(anchorTimer); anchorTimer = null; }
 			runAnchorCallbacks();

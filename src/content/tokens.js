@@ -270,7 +270,8 @@
 		let sliceStart = Date.now();
 		/** Yields when the slice is used up; true once superseded. */
 		const superseded = async () => {
-			if (Date.now() - sliceStart < SLICE_MS) return false;
+			// abs: a clock set back mid-run must not stop the yielding.
+			if (Math.abs(Date.now() - sliceStart) < SLICE_MS) return false;
 			await yieldToPage();
 			sliceStart = Date.now();
 			return !!isStale?.();
