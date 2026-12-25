@@ -24,6 +24,7 @@
 	/* Form-field edges: >=3:1 on --bg and --surface in both themes. */
 	--control: #8a8064;
 	--focus: #a34a2c;
+	--check-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 10'%3E%3Cpath d='M1.5 5.2L4.5 8.2L10.5 1.8' fill='none' stroke='%23faf9f5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) {
@@ -41,6 +42,7 @@
 		--line: #5a564a;
 		--hairline: #3d3a32;
 		--focus: #e08a6d;
+	--check-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 10'%3E%3Cpath d='M1.5 5.2L4.5 8.2L10.5 1.8' fill='none' stroke='%231e1d1a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 	}
 }
 :root[data-theme="light"] { color-scheme: light; }
@@ -283,14 +285,17 @@ button:disabled { opacity: .45; cursor: default; }
 }
 #settings label > input[type="checkbox"] { margin-top: 2px; }
 #settings input[type="checkbox"] {
-	appearance: none; flex: none; width: 16px; height: 16px; margin: 0;
-	border: 1.5px solid var(--muted); border-radius: 5px; cursor: pointer;
-	display: grid; place-content: center; transition: background .15s ease, border-color .15s ease;
+	appearance: none; -webkit-appearance: none; -moz-appearance: none;
+	display: inline-block; vertical-align: middle;
+	flex: none; width: 16px; height: 16px; margin: 0;
+	border: 1.5px solid var(--muted); border-radius: 5px;
+	background-color: transparent; background-repeat: no-repeat;
+	background-position: center; background-size: 10px 8px;
+	cursor: pointer;
 }
-#settings input[type="checkbox"]:checked { background: var(--fg); border-color: var(--fg); }
-#settings input[type="checkbox"]:checked::after {
-	content: ""; width: 8px; height: 5px; margin-top: -2px;
-	border-left: 2px solid var(--bg); border-bottom: 2px solid var(--bg); transform: rotate(-45deg);
+#settings input[type="checkbox"]:checked {
+	background-color: var(--fg); border-color: var(--fg);
+	background-image: var(--check-svg);
 }
 #settings .block-label {
 	display: grid; gap: 6px; padding: 9px 0 4px;
@@ -344,6 +349,7 @@ select { width: 100%; }
 	.bar { border: 1px solid CanvasText; }
 	.stack > div, .swatch, .heatmap > div, #sparkline { forced-color-adjust: none; }
 	button, select, input { border: 1px solid ButtonText; }
+	#settings input[type="checkbox"] { appearance: auto; }
 }
 @media (prefers-contrast: more) {
 	:root, :root[data-theme], :root:not([data-theme="light"]) {

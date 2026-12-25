@@ -1,47 +1,22 @@
-/**
- * @file bridge.js — Injected into the PAGE context (not the content-script sandbox).
- *
- * This script runs as a <script> tag on claude.ai so it can:
- *   1. Wrap window.fetch BEFORE any framework caches it, letting us
- *      intercept SSE streams (for message_limit events) and conversation
- *      tree fetches (for token counting) without breaking claude.ai.
- *   2. Wrap history.pushState/replaceState to fire cc:urlchange events,
- *      since claude.ai is a SPA and doesn't trigger normal navigation.
- *   3. Handle RPC requests from the content script (via postMessage)
- *      to fetch /usage and conversation data — operations that need
- *      the page's origin cookies.
- *
- * Communication protocol:
- *   Content script -> bridge:  { cc: 'ClaudeCounter', type: 'cc:request', requestId, kind, payload }
- *   Bridge -> content script:  { cc: 'ClaudeCounter', type: 'cc:response', requestId, ok, payload, error }
- *   Bridge -> content script:  { cc: 'ClaudeCounter', type: 'cc:*', payload }  (events)
- */
+
 (() => {
 	'use strict';
 
-	// Double-injection guard: extension reload/reinjection must not
-	// stack duplicate fetch wrappers or RPC responders.
 	if (window.__claudeCounterBridgeV1) return;
-	// Non-enumerable: the guard is the bridge's only global.
 	Object.defineProperty(window, '__claudeCounterBridgeV1', { value: true });
 
 	const CC_MARKER = 'ClaudeCounter';
-	// Byte budgets at the trust boundary: a hostile or broken page
-	// payload must never make us clone/parse/postMessage unbounded data.
 	const MAX_SSE_EVENT_BYTES = 262144;
 	const MAX_USAGE_BYTES = 1048576;
 	const MAX_CONVERSATION_BYTES = 16777216;
 	const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 	const isId = (v) => typeof v === 'string' && ID_RE.test(v);
 
-	// Capture original fetch before anyone else can wrap it
 	const originalFetch = window.fetch;
 
-	// Wrap history methods early to detect SPA navigation (before frameworks cache them)
 	const originalPushState = history.pushState.bind(history);
 	const originalReplaceState = history.replaceState.bind(history);
 
-	// Fail-open: an interceptor must never break the host page.
 	history.pushState = function (...args) {
 		const result = originalPushState(...args);
 		try { window.dispatchEvent(new CustomEvent('cc:urlchange')); } catch { /* host first */ }
@@ -62,13 +37,10 @@
 
 		const isCompletion = sameOrigin && (url.includes('/completion') || url.includes('/retry_completion'));
 
-		// Detect generation start (completion requests, claude.ai only)
 		if (isCompletion && method === 'POST') {
 			try { post('cc:generation_start', {}); } catch { /* host first */ }
 		}
 
-		// Registered before the reply, so our own request for the same
-		// chat waits for this download instead of repeating it.
 		const treeMeta = method === 'GET' && url.includes('/chat_conversations/') && url.includes('tree=')
 			? getConversationMeta(url) : null;
 		const shareTree = treeMeta ? trackPageTree(treeMeta) : null;
@@ -82,16 +54,12 @@
 		}
 
 		const contentType = response.headers.get('content-type') || '';
-		// Only completion streams carry message_limit; teeing every
-		// event-stream on the origin wastes CPU and connection.
 		if (isCompletion && contentType.includes('event-stream')) {
 			handleEventStream(response, chatFromUrl(url));
 		} else if (isCompletion && method === 'POST' && response.status >= 400 && response.status < 500) {
-			// A message refused before any stream starts: plain JSON.
 			handleRefusedMessage(response, chatFromUrl(url).orgId);
 		}
 
-		// Catch conversation tree fetches
 		if (treeMeta) handleConversationResponse(treeMeta, response, shareTree);
 
 		return response;
@@ -115,8 +83,7 @@
 		);
 	}
 
-	/** Resolved by the URL parser, as fetch does: `//host/x` and
-	 * `/\host/x` name another site, not a claude.ai path. */
+	
 	function toAbsoluteUrl(input) {
 		if (typeof input === 'string') {
 			try { return new URL(input, 'https://claude.ai/').href; } catch { return ''; }
@@ -140,17 +107,12 @@
 	}
 
 	function getConversationMeta(url) {
-		// /api/organizations/{orgId}/chat_conversations/{conversationId}
 		const match = url.match(/^https:\/\/claude\.ai\/api\/organizations\/([^/]+)\/chat_conversations\/([^/?]+)/);
 		return match ? { orgId: match[1], conversationId: match[2] } : null;
 	}
 
-	/** Read a response body as JSON with a hard byte cap (streaming,
-	 * so an oversized body is abandoned, not buffered whole). */
+	
 	async function readJsonCapped(response, maxBytes) {
-		// Abandoned bodies are cancelled so an unread clone does not
-		// buffer. Never awaited: cancelling one branch of a cloned
-		// body only settles once the page's branch is cancelled too.
 		const abandon = (stream) => {
 			try { stream?.cancel?.()?.catch?.(() => {}); } catch { /* gone */ }
 			return null;
@@ -176,8 +138,7 @@
 		return JSON.parse(text);
 	}
 
-	/** The page's latest tree download. Dropped soon after it lands:
-	 * a tree can be many MB. */
+	
 	const PAGE_TREE_KEEP_MS = 5000;
 	const PAGE_TREE_START_MS = 400; // a navigation is announced before its fetch
 	const PAGE_TREE_WAIT_MS = 10000;
@@ -213,16 +174,12 @@
 	async function handleConversationResponse({ orgId, conversationId }, response, shareTree) {
 		let data = null;
 		try {
-			// An error body is not a conversation.
 			if (response.ok) data = await readJsonCapped(response.clone(), MAX_CONVERSATION_BYTES);
-		} catch {
-			// ignore parse failures
-		}
+		} catch { /* ignore */ }
 		if (!shareTree(data) && data) post('cc:conversation', { orgId, conversationId, data });
 	}
 
-	/** Anything handleSseData() acts on contains one of these. Nearly
-	 * every frame is a text delta: skip those without parsing. */
+	
 	const SSE_HINT_RE = /limit|"ml"|windows|error|quota|input_tokens/i;
 
 		async function handleRefusedMessage(response, orgId) {
@@ -253,8 +210,6 @@
 					if (!SSE_HINT_RE.test(raw)) return;
 					try {
 						const json = JSON.parse(raw);
-						// Tolerate compressed frames ({t:'ml',ml:{...}},
-						// {type:'limit',limit:{...}}, bare windows/limits).
 						const limit = json?.message_limit || json?.ml || json?.limit || json?.usage_limit
 							|| ((json?.windows || Array.isArray(json?.limits)) ? json : null);
 						if (limit && (limit.windows || limit.limits || limit.five_hour || limit.seven_day)) {
@@ -266,21 +221,15 @@
 						if (json?.usage?.input_tokens || json?.message?.usage?.input_tokens) {
 							post('cc:measured_usage', { ...(json.usage || json.message.usage), orgId, conversationId });
 						}
-					} catch {
-						// ignore
-					}
+					} catch { /* ignore */ }
 			}
 			while (true) {
 				const { done, value } = await reader.read();
 				if (done) break;
 				buffer += decoder.decode(value, { stream: true });
 				if (dataLines.length > 4096) { dataLines = []; dataBytes = 0; } // drop runaway event
-				// A CR ending the chunk stays in the buffer: its LF may be
-				// next, and CR + LF read apart would end the event early.
 				const lines = buffer.split(/\r\n|\n|\r(?!$)/);
 				buffer = lines.pop() || '';
-				// Only the unfinished line counts: one large chunk may
-				// hold many complete, valid events.
 				if (buffer.length > MAX_SSE_EVENT_BYTES) buffer = '';
 				for (const line of lines) {
 					if (line === '') { flushEvent(); continue; }
@@ -296,22 +245,10 @@
 				dataLines.push(buffer.slice(5).trim());
 			}
 			flushEvent();
-		} catch {
-			// best-effort; don't break claude.ai
-		}
+		} catch { /* ignore */ }
 	}
 
-	/**
-	 * @typedef {Object} BridgeRequest
-	 * @property {'ClaudeCounter'} cc
-	 * @property {'cc:request'} type
-	 * @property {string} requestId
-	 * @property {'usage'|'conversation'|'ping'} kind
-	 * @property {Object} payload
-	 * Runtime mirror of shared/reliability.js validateBridgeRequest
-	 * (the page world cannot load extension shared code). A parity
-	 * test runs both over the same requests.
-	 */
+	
 	function validateRequest(data) {
 		if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
 		if (data.cc !== CC_MARKER || data.type !== 'cc:request') return null;
@@ -325,8 +262,7 @@
 		return data;
 	}
 
-	/** fetch + JSON body under one hard timeout (headers alone
-	 * resolving used to let a hung body outlive the client timeout). */
+	
 	async function fetchJsonWithTimeout(url, opts = {}, timeoutMs = 10000, maxBytes = MAX_USAGE_BYTES) {
 		const controller = new AbortController();
 		const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -344,8 +280,7 @@
 		}
 	}
 
-	/** Retry-After as seconds: a number or an HTTP date. Null if absent,
-	 * unreadable, or already past. */
+	
 	function retryAfterSeconds(res) {
 		const value = res.headers.get('retry-after');
 		if (!value) return null;
@@ -354,11 +289,6 @@
 		return wait > 0 ? wait : null;
 	}
 
-	// Trust boundary: any page script can post cc:request. The bridge
-	// only ever fetches two fixed claude.ai endpoints with validated
-	// IDs (no arbitrary URL/credentials exfiltration), but replayed or
-	// flooded requests could hammer those endpoints with the user's
-	// cookies — dedupe requestIds and rate-limit per kind.
 	const seenRequestIds = new Map(); // requestId -> expiry ms
 	const lastRequestAt = { usage: 0, conversation: 0, ping: 0 };
 	const MIN_INTERVAL_MS = { usage: 1500, conversation: 750, ping: 250 };
@@ -366,7 +296,6 @@
 		const now = Date.now();
 		for (const [id, exp] of seenRequestIds) if (exp < now) seenRequestIds.delete(id);
 		if (seenRequestIds.has(data.requestId)) return false;
-		// Negative after the clock was set back: not a reason to refuse.
 		const elapsed = now - lastRequestAt[data.kind];
 		if (elapsed >= 0 && elapsed < MIN_INTERVAL_MS[data.kind]) return false;
 		seenRequestIds.set(data.requestId, now + 60000);
@@ -420,9 +349,6 @@
 						res.ok ? 'Conversation fetch: bad or oversized JSON' : `Conversation fetch ${res.status}`);
 					return;
 				}
-				// Response only: the caller owns it. (This used to also
-				// post a cc:conversation event, cloning the whole tree
-				// through postMessage twice.)
 				postResponse(requestId, true, json, null);
 				return;
 			}
