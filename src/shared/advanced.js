@@ -18,7 +18,7 @@
 	'use strict';
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 	const base = CC.shared || {};
-	base.core.assertDeps('advanced.js', ['normalizeSettings', 'medianOf', 'pastTime', 'parseUsageBuckets']);
+	base.core.assertDeps('advanced.js', ['normalizeSettings', 'liveUsage', 'pricingFor', 'medianOf', 'pastTime', 'parseUsageBuckets']);
 	const { num, clamp100, quantile, ID_MAX_CHARS } = base.core;
 	const median = base.medianOf;
 
@@ -366,9 +366,14 @@
 			if (num(b?.pct) === null || !`${b.key} ${b.label}`.toLowerCase().includes(family)) continue;
 			const window = num(b.window_hours) > 0 && b.window_hours <= 6 ? 'session' : 'weekly';
 			const main = mains[window];
-			if (!main || !(b.pct > main.currentPct) || (best && b.pct <= best.currentPct)) continue;
-			const ratio = Math.min(10, b.pct / Math.max(1, main.currentPct));
-			const [pct, low, high] = [main.pct, main.low, main.high].map((v) => v * ratio);
+			if (!main || main.currentPct === null || !(b.pct > main.currentPct) || (best && b.pct <= best.currentPct)) continue;
+			// Whole percents hide up to half a point on each side, which
+			// matters most when both are small: widen the band by that.
+			const slack = [b.pct, main.currentPct].every(Number.isInteger) ? 0.5 : 0;
+			const ratioOf = (cap, spent) => Math.min(10, cap / Math.max(1, spent));
+			const pct = main.pct * ratioOf(b.pct, main.currentPct);
+			const low = main.low * ratioOf(b.pct - slack, main.currentPct + slack);
+			const high = main.high * Math.min(10, (b.pct + slack) / Math.max(0.5, main.currentPct - slack));
 			best = {
 				window, label: String(b.label || family).slice(0, 40), pct, low, high,
 				basis: `scaled from the ${window} estimate`, currentPct: b.pct,
@@ -378,18 +383,26 @@
 		}
 		return best;
 	}
-	/** Input weight of re-reading context: cheap from cache, dear without. */
-	const contextShare = (warm) => (warm ? 0.05 : 0.5);
+	/**
+	 * Weight of one send, in input tokens at the model's standard rate:
+	 * context at its cache-read rate when warm, its cache-write rate when
+	 * cold, reply at its output rate. A long-prompt tier raises them all.
+	 */
+	function sendWeight({ fresh, context, output, warm, model }) {
+		const unit = base.pricingFor(model).input;
+		const p = base.pricingFor(model, fresh + context);
+		return (fresh * p.input + context * (warm ? p.cacheRead : p.cacheWrite) + output * p.output) / unit;
+	}
 	const TYPICAL_DRAFT_TOKENS = 500;
 	/**
-	 * Weighted-token model (estimated): draft + attachments at input
-	 * weight, context at the model's own cache-read rate when warm and
-	 * cache-write rate when cold (as in cacheEconomics; that quota
-	 * follows API price ratios is an assumption), expected
-	 * reply (its length set by effort) at ~5x input weight, peak multiplier on
+	 * Weighted-token model (estimated): draft, attachments, context and
+	 * expected reply (its length set by effort) by sendWeight; that quota
+	 * follows API price ratios is an assumption. Peak multiplier on
 	 * top. Converted to % via learned limit sizes when available;
 	 * otherwise via median observed jump scaling. Nominal 80% range
-	 * from that window's own past forecast errors.
+	 * from that window's own past forecast errors, widened when the size
+	 * of an attachment is itself a guess. A window past its reset has no
+	 * current reading, so nothing is said about fitting in it.
 	 */
 	function preSendForecast({
 		draftTokens = 0, draftChars = null, attachmentTokens = 0, attachments = null,
@@ -399,17 +412,20 @@
 	} = {}) {
 		const draft = num(draftTokens) > 0 ? draftTokens
 			: num(draftChars) > 0 ? Math.round(draftChars / 3.5) : 0;
-		const attach = attachments ? weighAttachments(attachments, model).tokens : (num(attachmentTokens) || 0);
+		const weighed = attachments ? weighAttachments(attachments, model) : null;
+		const attach = weighed ? weighed.tokens : (num(attachmentTokens) || 0);
 		if (draft <= 0 && attach <= 0) return null;
 		const effortKey = String(effort || 'auto').toLowerCase();
 		const output = num(expectedOutputTokens) > 0 ? expectedOutputTokens
 			: (EFFORT_OUTPUT_TOKENS[effortKey] ?? 1000);
-		const context = num(contextTokens) || 0;
+		const context = Math.max(0, num(contextTokens) || 0);
+		const live = base.liveUsage(usage, nowMs);
 		const peak = peakHourInfo(nowMs, settings, usage);
-		const weightedTokens = Math.round(
-			(draft + attach + context * contextShare(cacheWarm) + output * 5)
-			* peak.multiplier
-		);
+		const weigh = (attached) => sendWeight({ fresh: draft + attached, context, output, warm: cacheWarm, model }) * peak.multiplier;
+		const weightedTokens = Math.round(weigh(attach));
+		// How far the attachment guess alone can move the weight, in logs.
+		const sizeDown = weighed ? Math.log(weigh(attach) / weigh(weighed.low)) : 0;
+		const sizeUp = weighed ? Math.log(weigh(weighed.high) / weigh(attach)) : 0;
 		const learned = learnedLimitSizes(observations, history, model);
 		const accuracy = forecastAccuracy(observations);
 		const coldStart = base.sessionJumps(history, model);
@@ -423,15 +439,16 @@
 				// Too few stamped sends to learn from: scale your typical
 				// message by this one's weight against theirs, so a large
 				// chat or a cold cache costs more here as well.
-				const typical = median(coldStart.map((j) => TYPICAL_DRAFT_TOKENS + output * 5
-					+ (j.contextTokens ?? context) * contextShare(j.cacheWarm !== false)));
+				const typical = median(coldStart.map((j) => sendWeight({ fresh: TYPICAL_DRAFT_TOKENS,
+					context: j.contextTokens ?? context, output, warm: j.cacheWarm !== false, model })));
 				pct = median(coldStart.map((j) => j.jump)) * Math.max(0.2, Math.min(10, weightedTokens / typical));
 				basis = 'scaled from your typical message jump (local history)';
 			}
 			if (pct === null) return null;
 			// Session and weekly errors differ; never pool their bands.
-			const uncertainty = forecastAccuracy(observations, window).uncertaintyFactor;
-			const low = pct / uncertainty, high = pct * uncertainty;
+			// Size and model errors are independent: add them in quadrature.
+			const spread = Math.log(forecastAccuracy(observations, window).uncertaintyFactor);
+			const low = pct / Math.exp(Math.hypot(spread, sizeDown)), high = pct * Math.exp(Math.hypot(spread, sizeUp));
 			return {
 				window, pct, low, high, basis,
 				currentPct: current,
@@ -441,9 +458,9 @@
 				fitsHigh: current === null ? null : current + high < 100
 			};
 		};
-		const session = usage?.five_hour ? pctFor('session', usage.five_hour) : null;
-		const weekly = usage?.seven_day ? pctFor('weekly', usage.seven_day) : null;
-		const bucket = modelCapForecast(usage, model, { session, weekly });
+		const session = live?.five_hour ? pctFor('session', live.five_hour) : null;
+		const weekly = live?.seven_day ? pctFor('weekly', live.seven_day) : null;
+		const bucket = modelCapForecast(live, model, { session, weekly });
 		const windows = [session, weekly, bucket].filter(Boolean);
 		const nameOf = (w) => (w.label ? `${w.label} ${w.window}` : w.window);
 		const firstToRunOut = windows.length

@@ -262,3 +262,46 @@ test('replies left: this model, last week only', () => {
 	assert.equal(s.replyCostStats(log, { five_hour: { utilization: 50 } }, null, 'claude-opus-5-6').repliesLeft.median, 10);
 });
 
+const flat = { peakStartHour: 0, peakEndHour: 0, peakMultiplier: 1 };
+test('pre-send weight follows the model\'s own cache, output and long-prompt rates', () => {
+	const weight = (model, cacheWarm, contextTokens = 100000) => s.preSendForecast({
+		draftTokens: 1000, expectedOutputTokens: 1000, contextTokens, cacheWarm, model, settings: flat, nowMs: now }).weightedTokens;
+	assert.equal(weight('claude-opus-5-6', true), 11000); // 1,000 + 5% of 100,000 + 5 x 1,000
+	assert.equal(weight('claude-opus-5', true), 16000); // 10% cache reads
+	assert.equal(weight('claude-fable-5-2', true), 8500); // 2.5% cache reads
+	assert.equal(weight('claude-opus-5-6', false), 131000); // a cold cache is written at 1.25x
+	assert.equal(weight('claude-opus-5-6', true, -5000), 6000);
+	// Haiku 5.5 past 100K tokens: every rate is 5x its standard one.
+	assert.equal(weight('claude-haiku-5-5', false, 200000), 5 * (1000 + 250000 + 5000));
+	// The cold-minus-warm gap is the penalty cacheEconomics prices.
+	for (const model of ['claude-opus-5-6', 'claude-sonnet-4-6', 'claude-haiku-5-5']) {
+		const { penaltyUsd } = s.cacheEconomics({ contextTokens: 50000, model });
+		const gap = weight(model, false, 50000) - weight(model, true, 50000);
+		assert.ok(Math.abs(gap * s.pricingFor(model).input / 1e6 - penaltyUsd) < 1e-5, model);
+	}
+});
+
+test('pre-send band admits what is guessed: attachment size, rounded caps, ended windows', () => {
+	const observations = Array.from({ length: 20 }, (_, i) => ['session', 'weekly'].map((window) =>
+		({ t: now - i * 60000, window, weightedTokens: 10000, predictedPct: 1, actualPct: 1.02 }))).flat();
+	const usage = (over = {}) => ({
+		five_hour: { utilization: 97, resets_at: new Date(now + H).toISOString(), window_hours: 5 },
+		seven_day: { utilization: 1, resets_at: new Date(now + D).toISOString(), window_hours: 168 }, ...over });
+	const send = (extra) => s.preSendForecast({ draftTokens: 2000, usage: usage(), observations, settings: flat, model: 'claude-opus-5-6', nowMs: now, ...extra });
+	const width = (w) => w.high / w.low;
+	const known = send({ attachmentTokens: 3000 }), guessed = send({ attachments: [{ name: 'a.pdf' }] });
+	assert.equal(guessed.weightedTokens, known.weightedTokens);
+	assert.ok(width(guessed.session) > 1.2 * width(known.session));
+	assert.ok(guessed.session.low < guessed.session.pct && guessed.session.pct < guessed.session.high);
+	// 3% of a cap against 1% of the week could be 2.5 / 1.5 or 3.5 / 0.5.
+	const cap = (pct, week) => send({ usage: usage({ seven_day: { ...usage().seven_day, utilization: week }, buckets: [{ key: 'seven_day_opus', label: 'Opus', pct, window_hours: 168 }] }) });
+	const small = cap(3, 1), large = cap(90, 45), exact = cap(3.1, 1.2);
+	assert.ok(width(small.bucket) > 3 * width(small.weekly));
+	assert.ok(width(large.bucket) < 1.05 * width(large.weekly));
+	assert.ok(Math.abs(width(exact.bucket) - width(exact.weekly)) < 1e-9);
+	// 97% belonged to a window that has since reset: no verdict from it.
+	const ended = send({ usage: usage({ five_hour: { utilization: 97, resets_at: new Date(now - H).toISOString(), window_hours: 5 } }) });
+	assert.ok(ended.session.pct > 0);
+	assert.equal(ended.session.fits, null);
+	assert.equal(ended.session.afterPct, null);
+});

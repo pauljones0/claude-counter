@@ -249,7 +249,11 @@ for (const n of [3, 10, 40, 150]) {
 // The hidden limit and a per-send cost error decide the real cost; it is
 // read back exactly or in whole percents. Scored on the unrounded cost.
 const preSend = {};
-for (const coarse of [false, true]) {
+// In the last row every send has a PDF of unknown length, whose real size
+// falls anywhere (log-uniform) in the range the forecast admits to.
+for (const [name, { coarse = false, pdf = false }] of Object.entries({
+	'exact readings': {}, 'whole percents': { coarse: true }, 'PDFs of unknown length': { pdf: true }
+})) {
 	let hits = 0, runs = 0, logError = 0;
 	for (let run = 0; run < 150; run++) {
 		const limit = 4e5 + rand() * 8e5, sigma = 0.1 + rand() * 0.4;
@@ -257,9 +261,11 @@ for (const coarse of [false, true]) {
 		for (let i = 0; i < 60; i++) {
 			if (level > 80) level = 0;
 			const read = (v) => (coarse ? Math.round(v) : v);
-			const f = shared.preSendForecast({ draftTokens: Math.round(1000 * Math.exp(gauss())), expectedOutputTokens: 1000, model: 'claude-sonnet-5-6',
+			const f = shared.preSendForecast({ draftTokens: Math.round(1000 * Math.exp(gauss())), expectedOutputTokens: 1000, ...(pdf ? { attachments: [{ name: 'a.pdf' }] } : {}), model: 'claude-sonnet-5-6',
 				usage: { five_hour: { utilization: read(level) } }, observations: log, settings: { peakMode: 'off' }, nowMs: now });
-			const actual = 100 * f.weightedTokens / limit * Math.exp(sigma * gauss());
+			const range = pdf ? shared.weighAttachment({ name: 'a.pdf' }) : null;
+			const extra = range ? range.low * (range.high / range.low) ** rand() - range.tokens : 0;
+			const actual = 100 * (f.weightedTokens + extra) / limit * Math.exp(sigma * gauss());
 			if (f.session && i >= 20) {
 				runs++;
 				if (actual >= f.session.low && actual <= f.session.high) hits++;
@@ -270,7 +276,7 @@ for (const coarse of [false, true]) {
 			level += actual;
 		}
 	}
-	preSend[coarse ? 'whole percents' : 'exact readings'] = { coveragePct: pctOf(hits, runs), typicalBiasPct: pctOf(Math.exp(logError / runs) - 1, 1), forecasts: runs };
+	preSend[name] = { coveragePct: pctOf(hits, runs), typicalBiasPct: pctOf(Math.exp(logError / runs) - 1, 1), forecasts: runs };
 }
 
 const report = {
