@@ -205,9 +205,12 @@
 			return this._requestSpaced('usage', { orgId }, { timeoutMs: 15000, spacingMs: 1600, isCurrent });
 		}
 
-		async requestConversation(orgId, conversationId, { isCurrent } = {}) {
-			return this._requestSpaced('conversation', { orgId, conversationId },
-				{ timeoutMs: 20000, spacingMs: 850, isCurrent });
+		/** reuse: the page's own copy of this tree, if it is loading or
+		 * seconds old, will do. Waiting for that copy (10s at most) can
+		 * come on top of the bridge's own 20s fetch. */
+		async requestConversation(orgId, conversationId, { isCurrent, reuse = false } = {}) {
+			return this._requestSpaced('conversation', { orgId, conversationId, ...(reuse ? { reuse } : {}) },
+				{ timeoutMs: reuse ? 32000 : 20000, spacingMs: 850, isCurrent });
 		}
 
 	}

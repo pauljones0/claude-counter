@@ -22,30 +22,6 @@
 	const { num, clamp100, quantile } = base.core;
 	const median = base.medianOf;
 
-	// ---------- 6. Provenance tags ----------
-	const PROVENANCE = Object.freeze({
-		official: 'official', measured: 'measured', estimated: 'estimated',
-		modelled: 'modelled', userEntered: 'you entered', local: 'local history'
-	});
-	function provenanceTag(kind) { return PROVENANCE[kind] || 'estimated'; }
-	/** Rows describing where each headline number comes from. */
-	function provenanceRows(usage, context = null) {
-		const rows = [];
-		if (usage?.five_hour) rows.push({ label: 'Session %', provenance: 'official' });
-		if (usage?.seven_day) rows.push({ label: 'Weekly %', provenance: 'official' });
-		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
-			if (!b || typeof b.pct !== 'number') continue;
-			rows.push({ label: `${b.label || b.key || 'Limit'} %`, provenance: 'official' });
-		}
-		if (usage?.credits) rows.push({ label: 'Credits', provenance: 'official' });
-		if (context?.calibrated) {
-			rows.push({ label: 'Context tokens', provenance: context.calibrated.tier === 'measured' ? 'measured' : 'estimated' });
-		}
-		rows.push({ label: 'Forecasts / pace / messages-left', provenance: 'modelled' });
-		rows.push({ label: 'Cache penalty / API-equivalent $', provenance: 'estimated' });
-		return rows;
-	}
-
 	// ---------- 1. Modern limits[] array + no-5h plans ----------
 	const MODEL_RE = /(opus|sonnet|haiku|fable|design)/;
 	const SESSION_RE = /five|5h|session/;
@@ -131,12 +107,6 @@
 		out.hasFiveHour = !!out.five_hour;
 		out.hasSevenDay = !!out.seven_day;
 		return out;
-	}
-	/** Headline window: weekly when there is no 5h limit (e.g. Ultra). */
-	function headlineUsage(usage) {
-		const binding = base.bindingUsage ? base.bindingUsage(usage) : null;
-		if (binding) return binding;
-		return null;
 	}
 	function isNoFiveHourPlan(usage) {
 		return !!(usage && !usage.five_hour && (usage.seven_day || (usage.buckets || []).length));
@@ -240,14 +210,6 @@
 		const items = (Array.isArray(list) ? list : []).map((a) => weighAttachment({ ...a, model: a.model || model }));
 		const sum = (k) => items.reduce((acc, i) => acc + (i[k] || 0), 0);
 		return { items, tokens: sum('tokens'), low: sum('low'), high: sum('high'), count: items.length };
-	}
-	/** Read a PDF page count locally from raw bytes text (best effort). */
-	function pdfPageCountFromText(text) {
-		if (typeof text !== 'string') return null;
-		const counts = [...text.matchAll(/\/Type\s*\/Page[^s]/g)].length;
-		if (counts > 0) return counts;
-		const declared = [...text.matchAll(/\/Count\s+(\d+)/g)].map((m) => parseInt(m[1], 10)).filter((n) => n > 0);
-		return declared.length ? Math.max(...declared) : null;
 	}
 
 	// ---------- 4. Learned limit size + forecast error ----------
@@ -370,21 +332,8 @@
 		}].slice(-200);
 	}
 
-
 	/** Today's weekly budget: remaining weekly % spread over the
 	 * fractional days left until reset. Null without a weekly window. */
-	function dailyBudget(usage, nowMs = Date.now()) {
-		const pct = num(usage?.seven_day?.utilization);
-		const resetMs = base.parseResetMs ? base.parseResetMs(usage?.seven_day?.resets_at) : null;
-		if (pct === null || !resetMs || resetMs <= nowMs) return null;
-		const daysLeft = (resetMs - nowMs) / 86400000;
-		const remaining = Math.max(0, 100 - pct);
-		const perDay = remaining / Math.max(1, daysLeft); // last day: what is left, not a daily rate
-		return {
-			remainingPct: remaining, daysLeft, perDayPct: perDay,
-			label: `weekly budget ≈${perDay.toFixed(1)}%/day for ${daysLeft.toFixed(1)} days to finish at cap (modelled)`
-		};
-	}
 	// ---------- 2. Pre-send forecast: will this message fit? ----------
 	/**
 	 * Cost against the open chat's own model cap, when that cap is
@@ -490,9 +439,6 @@
 	}
 
 	// ---------- 8. Multi-account profiles + Enterprise/API defensive ----------
-	function profileLabel(profile) {
-		return profile?.accountId ? `account ${String(profile.accountId).slice(0, 8)}` : 'account';
-	}
 	function upsertProfile(rawProfiles, accountId, patch = {}, nowMs = Date.now()) {
 		const profiles = (rawProfiles && typeof rawProfiles === 'object' && !Array.isArray(rawProfiles)) ? { ...rawProfiles } : {};
 		if (!accountId || accountId === '__proto__' || accountId === 'constructor') return profiles;
@@ -536,19 +482,6 @@
 		const entries = Object.entries(out).sort((x, y) => (y[1].updatedAt || 0) - (x[1].updatedAt || 0));
 		return Object.fromEntries(entries.slice(0, 10));
 	}
-	function listProfiles(rawProfiles) {
-		if (!rawProfiles || typeof rawProfiles !== 'object') return [];
-		return Object.values(rawProfiles)
-			.filter((p) => p && p.accountId)
-			.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-			.map((p) => ({
-				accountId: p.accountId, label: profileLabel(p), updatedAt: p.updatedAt || null,
-				sessionPct: num(p.usage?.five_hour?.utilization),
-				weeklyPct: num(p.usage?.seven_day?.utilization),
-				plan: p.usage?.plan || null,
-				historyPoints: Array.isArray(p.history) ? p.history.length : 0
-			}));
-	}
 	/** Enterprise / API Console spend, only if a payload carries it. */
 	function parseSpendBuckets(raw) {
 		if (!raw || typeof raw !== 'object') return null;
@@ -581,65 +514,6 @@
 		}
 		return Object.keys(out).length ? out : null;
 	}
-	function displayPct(pct, settings = {}) {
-		if (num(pct) === null) return null;
-		const s = base.normalizeSettings ? base.normalizeSettings(settings) : settings;
-		return s.usageDisplay === 'remaining' ? Math.max(0, 100 - pct) : pct;
-	}
-
-	// ---------- 9. Attribution + period comparisons ----------
-	function localDayKey(t) { const d = new Date(t); const pad = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
-	function attributionBreakdown(history, by = 'model') {
-		const pts = base.normalizeHistory ? base.normalizeHistory(history) : [];
-		const totals = new Map();
-		let total = 0;
-		for (let i = 1; i < pts.length; i++) {
-			const dWeekly = num(pts[i].weekly) !== null && num(pts[i - 1].weekly) !== null
-				? pts[i].weekly - pts[i - 1].weekly : null;
-			const dSession = num(pts[i].session) !== null && num(pts[i - 1].session) !== null
-				? pts[i].session - pts[i - 1].session : null;
-			const delta = dWeekly !== null && dWeekly > 0 && dWeekly < 50 ? dWeekly
-				: dSession !== null && dSession > 0 && dSession < 50 ? dSession / 7 : null;
-			if (delta === null) continue;
-			let key;
-			if (by === 'day') key = localDayKey(pts[i].t);
-			else if (by === 'conversation') key = pts[i].conversationId || 'unknown chat';
-			else if (by === 'project') key = pts[i].project || 'no project';
-			else key = pts[i].model ? (base.modelFamily ? base.modelFamily(pts[i].model) : pts[i].model) : 'unknown model';
-			totals.set(key, (totals.get(key) || 0) + delta);
-			total += delta;
-		}
-		return {
-			by, total,
-			rows: [...totals.entries()].map(([key, points]) => ({
-				key, points, share: total > 0 ? points / total : 0
-			})).sort((a, b) => b.points - a.points)
-		};
-	}
-	function periodComparison(history, nowMs = Date.now()) {
-		const pts = base.normalizeHistory ? base.normalizeHistory(history) : [];
-		const burnBetween = (fromMs, toMs) => {
-			let sum = 0;
-			for (let i = 1; i < pts.length; i++) {
-				if (pts[i].t < fromMs || pts[i].t > toMs) continue;
-				const d = num(pts[i].weekly) !== null && num(pts[i - 1].weekly) !== null
-					? pts[i].weekly - pts[i - 1].weekly : null;
-				if (d > 0 && d < 50) sum += d;
-			}
-			return sum;
-		};
-		const D = 86400000;
-		const windows = [7, 30, 90].map((days) => {
-			const current = burnBetween(nowMs - days * D, nowMs);
-			const previous = burnBetween(nowMs - 2 * days * D, nowMs - days * D);
-			return {
-				days, current, previous,
-				changePct: previous > 0 ? ((current - previous) / previous) * 100 : null,
-				hasPrevious: previous > 0
-			};
-		});
-		return { windows, provenance: 'local history' };
-	}
 
 	// ---------- 12. Streaming double-count guard ----------
 	/**
@@ -660,32 +534,16 @@
 		if (!base.measuredInputTokens) return null;
 		return base.measuredInputTokens(obj) ?? base.measuredInputTokens(obj.message || {});
 	}
-	/** Keep only the final measured usage per message id. */
-	function dedupeMeasuredUsage(events) {
-		const byId = new Map();
-		const anonymous = [];
-		for (const e of Array.isArray(events) ? events : []) {
-			if (!isFinalMeasuredUsage(e)) continue;
-			const id = e.id || e.message?.id || e.uuid || null;
-			const tokens = measuredInputTokensFinal(e);
-			if (tokens === null) continue;
-			if (id) byId.set(id, { id, inputTokens: tokens });
-			else anonymous.push({ id: null, inputTokens: tokens });
-		}
-		return [...byId.values(), ...anonymous];
-	}
 
 	Object.assign(base, {
-		PROVENANCE, provenanceTag, provenanceRows,
-		parseLimitsArray, headlineUsage, isNoFiveHourPlan,
+		parseLimitsArray, isNoFiveHourPlan,
 		peakHourInfo,
-		weighImage, weighAttachment, weighAttachments, pdfPageCountFromText,
+		weighImage, weighAttachment, weighAttachments,
 		normalizeObservations, observationsFromHistory, learnedLimitSizes,
-		forecastAccuracy, recordForecastObservation, observationsForOrg, dailyBudget,
+		forecastAccuracy, recordForecastObservation, observationsForOrg,
 		preSendForecast,
-		profileLabel, upsertProfile, mergeProfiles, listProfiles, parseSpendBuckets, displayPct,
-		attributionBreakdown, periodComparison,
-		isFinalMeasuredUsage, measuredInputTokensFinal, dedupeMeasuredUsage
+		upsertProfile, mergeProfiles, parseSpendBuckets,
+		isFinalMeasuredUsage, measuredInputTokensFinal,
 	});
 	CC.shared = base;
 	if (typeof module !== 'undefined' && module.exports) module.exports = base;

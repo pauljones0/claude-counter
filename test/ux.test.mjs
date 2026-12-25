@@ -49,19 +49,20 @@ async function openPopup({ stored = {}, permissions, sendMessage } = {}) {
 		return el;
 	});
 	const store = clone(stored);
+	const changeListeners = [], frames = [];
 	const chrome = {
 		runtime: { getManifest: () => ({ version: '0.0.0' }), sendMessage },
 		permissions: { contains: async () => false, request: async () => true, ...permissions },
 		storage: {
 			local: { get: async () => clone(store), set: async (w) => { Object.assign(store, clone(w)); } },
-			onChanged: { addListener() {} }
+			onChanged: { addListener: (fn) => changeListeners.push(fn) }
 		}
 	};
 	const warnings = [];
 	const context = vm.createContext({
 		console: { ...console, warn: (...args) => warnings.push(args.map(String).join(' ')) },
 		setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); t.unref(); return t; }, clearTimeout,
-		setInterval: () => 0, URL, Blob, Intl, Date, Math, JSON, chrome,
+		setInterval: () => 0, requestAnimationFrame: (fn) => frames.push(fn), URL, Blob, Intl, Date, Math, JSON, chrome,
 		navigator: { language: 'en-US' },
 		document: {
 			activeElement: null, getElementById: (id) => byId.get(id) || null,
@@ -73,7 +74,14 @@ async function openPopup({ stored = {}, permissions, sendMessage } = {}) {
 	runSource('src/popup/details-text.js', context);
 	runSource('src/popup/popup.js', context);
 	await flush();
-	return { $: (id) => byId.get(id), setting: (k) => inputs.find((i) => i.dataset.setting === k), store, warnings };
+	return { $: (id) => byId.get(id), setting: (k) => inputs.find((i) => i.dataset.setting === k), store, warnings, shared: context.ClaudeCounter.shared,
+		/** Deliver a storage change; returns how many renders it caused. */
+		changed: (changes) => {
+			for (const fn of changeListeners) fn(clone(changes), 'local');
+			const due = frames.splice(0);
+			for (const fn of due) fn();
+			return due.length;
+		} };
 }
 const file = (data) => ({ target: { files: [{ size: 100, text: async () => (typeof data === 'string' ? data : JSON.stringify(data)) }] } });
 const usageSnap = (session, weekly, updatedAt = now) => ({
@@ -321,4 +329,24 @@ test('floating pill respects the bars toggle and % used, and is never empty', ()
 	ui.settings = { ...ui.settings, showUsageBars: false };
 	ui._showFloating();
 	assert.deepEqual(calls, ['Claude · Session 27% left · Weekly 59% left', 'Claude · Session 73% used · Weekly 41% used', null]);
+});
+
+test('popup: Details recomputes only for data it shows; our own settings echo renders nothing', async () => {
+	const { $, setting, shared, store, changed } = await openPopup({ stored: { ccSnapshot: usageSnap(30, 40) } });
+	let passes = 0;
+	const original = shared.weeklyForecast;
+	shared.weeklyForecast = (...args) => { passes++; return original(...args); };
+	assert.equal(changed({ ccFetchStatus: { newValue: { state: 'ok', at: now } } }), 1);
+	assert.equal(passes, 0, 'nothing in Details depends on the fetch status');
+	assert.equal(changed({ ccSnapshot: { newValue: usageSnap(35, 45) } }), 1);
+	assert.equal(passes, 1);
+	const toggle = setting('showPace');
+	toggle.checked = false;
+	await toggle.fire('change');
+	await flush();
+	assert.equal(passes, 2);
+	assert.equal(changed({ ccSettings: { newValue: store.ccSettings } }), 0);
+	assert.equal(changed({ ccSettings: { newValue: { ...store.ccSettings, showPace: true } } }), 1, 'another page changed it');
+	assert.equal(passes, 3);
+	assert.ok($('details'));
 });

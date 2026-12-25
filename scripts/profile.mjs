@@ -2,12 +2,15 @@
 // profile.mjs — local perf budget check: page payload bytes, startup
 // (compile + run), helper timing, and the two scripts loaded outside the
 // content-script payload (page bridge, lazy tokenizer) on own budgets.
-// Startup runs every module that needs no page; ui.js/main.js DOM work
-// and memory are not covered here.
+// Startup runs every module that needs no page. ui.js runs against a fake
+// DOM: script time and DOM write counts, not layout or paint. main.js is
+// compiled but not run here (test/recovery.test.mjs drives it).
 // No network. Run: node scripts/profile.mjs
 import { readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import v8 from 'node:v8';
 import vm from 'node:vm';
+import { load, makeContext, uiHarness } from '../test/helpers/fake-dom.mjs';
 const require = createRequire(import.meta.url);
 require('../src/shared/core.js');
 const usage = require('../src/shared/usage.js');
@@ -77,8 +80,42 @@ const tokenizerSrc = readFileSync(new URL('../src/vendor/o200k_base.js', import.
 const evalMs = timeit('tokenizer', () => {
 	vm.runInContext(tokenizerSrc, vm.createContext({ TextEncoder, TextDecoder }));
 }, 1, 3).ms;
-const TOKENIZER_EVAL_MS = 1500; // generous: CI machines vary
+const TOKENIZER_EVAL_MS = 400; // about 10x a desktop: CI machines vary
 console.log(`Tokenizer evaluation: ${evalMs.toFixed(0)} ms, one main-thread block at idle (budget ${TOKENIZER_EVAL_MS} ms)`);
 if (evalMs > TOKENIZER_EVAL_MS) failures.push('tokenizer evaluation');
+
+// In-page UI: a render with new numbers, and a tick where nothing moved.
+const { ui, stats } = uiHarness();
+let step = 0;
+const render = timeit('usage render', () => {
+	step++;
+	ui.setUsage({ five_hour: { ...sample.five_hour, utilization: step % 90 }, seven_day: sample.seven_day }, Date.now());
+	ui.setConversationMetrics({ totalTokens: 1000 + step });
+}, 500);
+ui.tick();
+for (const k of Object.keys(stats)) stats[k] = 0;
+ui.tick();
+const idleWrites = Object.values(stats).reduce((a, b) => a + b, 0);
+console.log(`In-page UI: ${render.ms.toFixed(3)} ms script per render (budget ${HELPER_MS} ms), ${idleWrites} DOM writes on an idle tick (budget 0)`);
+if (render.ms > HELPER_MS) failures.push('in-page render');
+if (idleWrites) failures.push('idle tick writes to the DOM');
+
+// Memory kept after opening many chats (token cache; trees must be freed).
+v8.setFlagsFromString('--expose-gc');
+const gc = vm.runInNewContext('gc');
+const heap = () => { gc(); return process.memoryUsage().heapUsed; };
+const CC = load(makeContext(), 'constants.js', 'tokens.js');
+CC.tokenizer = { isLoaded: () => true, countTokens: (t) => t.length };
+const openChat = (c) => CC.tokens.computeConversationMetrics({
+	current_leaf_message_uuid: `${c}-99`,
+	chat_messages: Array.from({ length: 100 }, (_, i) => ({ uuid: `${c}-${i}`, parent_message_uuid: i ? `${c}-${i - 1}` : null,
+		sender: 'human', content: [{ type: 'text', text: `${c}:${i} `.repeat(500) }] }))
+});
+const CHATS = 200, HEAP_BYTES = 6 * 1024 * 1024;
+const heapBefore = heap();
+for (let c = 0; c < CHATS; c++) await openChat(c);
+const kept = Math.max(0, heap() - heapBefore);
+console.log(`Memory kept after ${CHATS} chats of 100 messages: ${kib(kept)} (budget ${kib(HEAP_BYTES)})`);
+if (kept > HEAP_BYTES) failures.push('memory kept after many chats');
 
 if (failures.length) { console.error(`PERF BUDGET EXCEEDED: ${failures.join('; ')}`); process.exit(1); }

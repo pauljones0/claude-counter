@@ -9,7 +9,8 @@
  *   - Fetches conversation trees and computes token metrics
  *   - Handles usage window rollovers (auto-refreshes when a 5h/7d window resets)
  *   - Watches for branch navigation (Previous/Next buttons) to re-count tokens
- *   - Runs a 1-second tick loop for countdown timers and time-position markers
+ *   - Ticks when a visible countdown changes: each minute, each second only
+ *     in the last minute before a reset
  */
 (() => {
 	'use strict';
@@ -110,6 +111,8 @@
 	let conversationInFlight = false;
 	let pendingOrgReplace = null; // cookie org awaiting endpoint confirmation
 	let conversationPending = null;
+	let treeSeenFor = null; // chat whose tree arrived since we opened it
+	let recountDue = false; // shown count is an estimate nobody will redo yet
 	let lastDraftSignature = '';
 	const rollover = { five_hour: null, seven_day: null }; // {resetMs, tries, nextMs}
 	const ZERO_CONFIRM_MS = 5 * 60000;
@@ -139,6 +142,10 @@
 	const ext = globalThis.browser || globalThis.chrome;
 	let currentSettings = CC.shared ? CC.shared.normalizeSettings(null) : null;
 	const keepsProfiles = () => !currentSettings || currentSettings.keepAccountProfiles !== false;
+	/** Is anything on the page counting tokens? If not, the 2 MB
+	 * tokenizer stays unloaded and the popup shows the estimate. */
+	const needsTokenizer = () => !currentSettings || currentSettings.showTokens !== false
+		|| currentSettings.showPreSendForecast !== false;
 	let storedReady = null;
 	if (ext?.storage?.local && CC.shared) {
 		storedReady = ext.storage.local.get(['ccSettings', 'ccSnapshot', 'ccHistory', 'ccHistoryClearedAt', 'ccProfiles', 'ccForecastLog', 'ccContext', 'ccQueueReminder']).then((stored) => {
@@ -182,6 +189,7 @@
 				currentSettings = CC.shared.normalizeSettings(changes.ccSettings.newValue);
 				ui.applySettings(currentSettings);
 				if (!keepsProfiles()) profilesState = {}; // deleted from storage too
+				if (recountDue && needsTokenizer()) recountWhenLoaded();
 			}
 			// Adopt other tabs' newer state instead of clobbering it on
 			// our next write. Own-write echoes are no-ops by timestamp.
@@ -276,11 +284,11 @@
 		return pending ? persistWriteNow(pending.values, { orgId: pending.orgId }) : Promise.resolve();
 	}
 	function persistWrite(write, opts = {}) {
-		// Coalesce high-frequency snapshot/history/profile writes
-		// (SSE bursts, forged-event floods) into one store RPC/sec.
+		// Coalesce high-frequency snapshot/history/profile/draft writes
+		// (SSE bursts, forged floods, typing) into one store RPC/sec.
 		// Settings/clear/replace/context writes are immediate.
 		const coalescable = !opts.replace
-			&& Object.keys(write).every((k) => ['ccSnapshot', 'ccHistory', 'ccProfiles', 'ccForecastLog'].includes(k));
+			&& Object.keys(write).every((k) => ['ccSnapshot', 'ccHistory', 'ccProfiles', 'ccForecastLog', 'ccDraft'].includes(k));
 		if (!coalescable) {
 			flushCoalescedWrite();
 			return persistWriteNow(write, opts);
@@ -688,7 +696,8 @@
 		return true;
 	}
 
-	async function refreshConversation(attempt = 1) {
+	/** reuse: a copy the page itself just downloaded is fresh enough. */
+	async function refreshConversation(attempt = 1, { reuse = false } = {}) {
 		clearTimeout(conversationRetryTimer);
 		if (!(await bridgeReady)) bridgeReady = CC.injectBridgeOnce();
 		await bridgeReady;
@@ -704,9 +713,10 @@
 		// Captured before the await: labelling the reply with whatever
 		// chat is open when it lands put one chat's tokens on another.
 		const conversationId = currentConversationId;
+		if (reuse && treeSeenFor === conversationId) return;
 		try {
 			const data = await CC.bridge.requestConversation(orgId, conversationId,
-				{ isCurrent: () => conversationId === currentConversationId });
+				{ isCurrent: () => conversationId === currentConversationId, reuse });
 			await handleConversationPayload({ orgId, conversationId, data });
 		} catch (err) {
 			// Timeouts, 429 and 5xx get three more tries while this chat
@@ -754,6 +764,7 @@
 	async function handleConversationPayload(payload) {
 		if (!isUsablePayload(payload)) return;
 		clearTimeout(conversationRetryTimer); // the page's own fetch did it
+		treeSeenFor = payload.conversationId;
 		// Single-flight: concurrent payloads queue latest-only instead
 		// of running concurrent tokenizations that discard each other.
 		if (conversationInFlight) {
@@ -775,6 +786,22 @@
 		}
 	}
 
+	/** The count on show is an estimate: redo it once the tokenizer is
+	 * in. A hidden tab may wait for hours, so it holds the tree weakly. */
+	function recountWhenLoaded(payload = null) {
+		recountDue = !needsTokenizer();
+		if (recountDue) return;
+		const seq = conversationSeq;
+		const ref = payload ? new WeakRef(payload.data) : lastConversationRef;
+		const held = document.hidden ? null : payload;
+		CC.tokenizer?.ensureLoadedIdle().then((loaded) => {
+			if (!loaded || seq !== conversationSeq) return undefined;
+			const data = held?.data ?? ref?.deref();
+			return data ? handleConversationPayload({ orgId: currentOrgId, conversationId: currentConversationId, data })
+				: refreshConversation();
+		}).catch(() => {});
+	}
+
 	async function handleConversationPayloadNow(payload) {
 		if (!isUsablePayload(payload)) return; // may have waited in the queue
 		const { orgId, conversationId, data } = payload;
@@ -793,12 +820,8 @@
 		ui.setConversationMetrics(metrics);
 		scheduleTick();
 		refreshOpenDraft();
-		if (metrics.tokenizerLoaded === false) {
-			// Estimated: count again once the tokenizer is in.
-			CC.tokenizer?.ensureLoadedIdle().then((loaded) => {
-				if (loaded && seq === conversationSeq) return handleConversationPayload(payload);
-			}).catch(() => {});
-		}
+		recountDue = false;
+		if (metrics.tokenizerLoaded === false) recountWhenLoaded(payload);
 		contextState = {
 				planningTokens: metrics.planningTokens, calibrated: metrics.calibrated,
 				composition: metrics.composition, turnsToFull: metrics.turnsToFull,
@@ -894,6 +917,8 @@
 		if (currentConversationId !== prevConversationId) {
 			conversationSeq++;
 			clearTimeout(conversationRetryTimer);
+			treeSeenFor = null;
+			recountDue = false;
 			lastConversationRef = null;
 			lastContextMeta = {};
 			lastDraftSignature = '';
@@ -919,7 +944,7 @@
 		updateOrgIdIfNeeded(getOrgIdFromCookie());
 
 		// Side by side: a hung chat fetch must not hold up the usage bars.
-		const conversation = refreshConversation(); // clears the metrics when no chat is open
+		const conversation = refreshConversation(1, { reuse: true }); // clears the metrics when no chat is open
 		await storedReady; // a fresh stored reading saves the usage fetch
 		if (!usageState || CC.shared?.isStale(lastUsageUpdateMs)
 			|| (prevOrgId && currentOrgId !== prevOrgId)) await refreshUsage();
@@ -1093,8 +1118,8 @@
 	}
 
 	// Event-driven timers: no fixed 1s interval. Tick aligns to the
-	// next second boundary only while a per-second countdown is live,
-	// otherwise to the next minute; paused entirely while hidden and
+	// next second boundary only in the last minute before a reset,
+	// otherwise to the next minute or cache-timer change; paused entirely while hidden and
 	// re-armed (with an immediate catch-up tick) on visibilitychange.
 	// Draft forecast is input-driven (debounced 300ms, hash-skipped),
 	// not polled.

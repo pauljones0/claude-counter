@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url);
 require('../src/shared/core.js');
 require('../src/shared/usage.js');
 require('../src/shared/i18n.js');
+require('../src/shared/events.js');
 require('../src/shared/analytics.js');
 const analytics = require('../src/shared/analytics.js');
 const shared = require('../src/shared/advanced.js');

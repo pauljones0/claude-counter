@@ -171,10 +171,14 @@ test('queue-at-reset reminder: notify once per reset, local only', () => {
 	assert.equal(s.queueReminderState(u, { queueReminder: false }, null, now).armed, null);
 });
 
-test('tick scheduling: second-aligned in countdown, minute otherwise, paused hidden', () => {
+test('tick scheduling: second-aligned near a reset, else by the minute or cache text, paused hidden', () => {
 	const now = 1_800_000_000_500;
 	assert.equal(s.nextTickDelayMs({ nowMs: now, hidden: true }), null);
-	assert.equal(s.nextTickDelayMs({ nowMs: now, cacheUntilMs: now + 120000 }), 500);
+	// The cache timer reads in whole minutes: next wake is its next change.
+	assert.equal(s.nextTickDelayMs({ nowMs: now, cacheUntilMs: now + 130000 }), 10000);
+	assert.equal(s.nextTickDelayMs({ nowMs: now, cacheUntilMs: now + 120000 }), 59500);
+	assert.equal(s.nextTickDelayMs({ nowMs: now, cacheUntilMs: now + 3000 }), 3000);
+	assert.equal(s.nextTickDelayMs({ nowMs: now, cacheUntilMs: now - 1 }), 59500);
 	assert.equal(s.nextTickDelayMs({ nowMs: now, resetMsList: [now + 30000] }), 500);
 	assert.equal(s.nextTickDelayMs({ nowMs: now, resetMsList: [now + 3600000] }), 59500);
 });

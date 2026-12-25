@@ -65,7 +65,19 @@
 			try { post('cc:generation_start', {}); } catch { /* host first */ }
 		}
 
-		const response = await originalFetch.apply(window, args);
+		// Registered before the reply, so our own request for the same
+		// chat waits for this download instead of repeating it.
+		const treeMeta = method === 'GET' && url.includes('/chat_conversations/') && url.includes('tree=')
+			? getConversationMeta(url) : null;
+		const shareTree = treeMeta ? trackPageTree(treeMeta) : null;
+
+		let response;
+		try {
+			response = await originalFetch.apply(window, args);
+		} catch (err) {
+			shareTree?.(null);
+			throw err;
+		}
 
 		const contentType = response.headers.get('content-type') || '';
 		// Only completion streams carry message_limit; teeing every
@@ -76,12 +88,7 @@
 		}
 
 		// Catch conversation tree fetches
-		if (url && url.includes('/chat_conversations/') && url.includes('tree=')) {
-			const meta = getConversationMeta(url);
-			if (meta) {
-				handleConversationResponse(meta, response);
-			}
-		}
+		if (treeMeta) handleConversationResponse(treeMeta, response, shareTree);
 
 		return response;
 	};
@@ -158,15 +165,54 @@
 		return JSON.parse(text);
 	}
 
-	async function handleConversationResponse({ orgId, conversationId }, response) {
-		if (!response.ok) return; // error body is not a conversation
+	/** The page's latest tree download. Dropped soon after it lands:
+	 * a tree can be many MB. */
+	const PAGE_TREE_KEEP_MS = 5000;
+	const PAGE_TREE_START_MS = 400; // a navigation is announced before its fetch
+	const PAGE_TREE_WAIT_MS = 10000;
+	let pageTree = null;
+	const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+	/** Returns settle(tree or null): did a waiting request take it? */
+	function trackPageTree(meta) {
+		const entry = { ...meta, tree: null, claimed: false };
+		let settle;
+		entry.tree = new Promise((resolve) => { settle = resolve; });
+		pageTree = entry;
+		return (data) => {
+			settle(data);
+			const drop = () => { if (pageTree === entry) pageTree = null; };
+			if (data) setTimeout(drop, PAGE_TREE_KEEP_MS); else drop();
+			return !!data && entry.claimed;
+		};
+	}
+
+	/** The tree the page itself is loading or just loaded, or null. */
+	async function takePageTree({ orgId, conversationId }) {
+		const find = () => (pageTree?.orgId === orgId && pageTree.conversationId === conversationId ? pageTree : null);
+		if (!find()) await wait(PAGE_TREE_START_MS);
+		const entry = find();
+		if (!entry) return null;
+		entry.claimed = true; // the reply carries it: no event as well
+		const tree = await Promise.race([entry.tree, wait(PAGE_TREE_WAIT_MS)]);
+		if (!tree) entry.claimed = false; // too slow: let the event deliver it
+		return tree || null;
+	}
+
+	async function handleConversationResponse({ orgId, conversationId }, response, shareTree) {
+		let data = null;
 		try {
-			const data = await readJsonCapped(response.clone(), MAX_CONVERSATION_BYTES);
-			if (data) post('cc:conversation', { orgId, conversationId, data });
+			// An error body is not a conversation.
+			if (response.ok) data = await readJsonCapped(response.clone(), MAX_CONVERSATION_BYTES);
 		} catch {
 			// ignore parse failures
 		}
+		if (!shareTree(data) && data) post('cc:conversation', { orgId, conversationId, data });
 	}
+
+	/** Anything handleSseData() acts on contains one of these. Nearly
+	 * every frame is a text delta: skip those without parsing. */
+	const SSE_HINT_RE = /limit|"ml"|windows|error|quota|input_tokens/i;
 
 	async function handleEventStream(response, orgId) {
 		try {
@@ -185,6 +231,7 @@
 				if (raw) handleSseData(raw);
 			};
 			function handleSseData(raw) {
+					if (!SSE_HINT_RE.test(raw)) return;
 					try {
 						const json = JSON.parse(raw);
 						// Tolerate compressed frames ({t:'ml',ml:{...}},
@@ -338,6 +385,8 @@
 				const orgId = payload?.orgId;
 				const conversationId = payload?.conversationId;
 				if (!orgId || !conversationId) throw new Error('Missing orgId/conversationId');
+				const shared = payload.reuse === true ? await takePageTree(payload) : null;
+				if (shared) { postResponse(requestId, true, shared, null); return; }
 
 				const url = `https://claude.ai/api/organizations/${orgId}/chat_conversations/${conversationId}?tree=true&rendering_mode=messages&render_all_tools=true`;
 				const { res, json } = await fetchJsonWithTimeout(url, {
