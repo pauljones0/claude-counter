@@ -54,6 +54,7 @@
 /* Usage row: limits, at most one note, two quiet buttons */
 .cc-usageRow {
 	position: relative;
+	container-type: inline-size;
 	box-sizing: border-box;
 	display: flex;
 	flex-wrap: wrap;
@@ -81,9 +82,13 @@
 }
 /* Notes are sentences: they wrap instead of running out of the row. */
 .cc-pace, .cc-presend, .cc-stale { flex: 0 1 auto; min-width: 0; white-space: normal; }
-@media (max-width: 480px) {
-	.cc-usageGroup { flex: 0 1 auto; min-width: 0; }
-	.cc-usageText { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Narrow row (small window, split screen, sidebar open): text wraps
+   onto a second line instead of being cut with an ellipsis, and the
+   bars give up a little length so a label and its bar share a line. */
+@container (max-width: 420px) {
+	.cc-usageGroup { flex: 0 1 auto; min-width: 0; flex-wrap: wrap; row-gap: 2px; }
+	.cc-usageText { flex: 0 1 auto; min-width: 0; white-space: normal; }
+	.cc-bar--usage { width: 48px; min-width: 48px; flex-basis: 48px; }
 }
 .cc-binding { font-weight: 600; }
 .cc-lowText { color: var(--cc-risk); font-weight: 600; }

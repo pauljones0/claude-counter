@@ -154,6 +154,26 @@
 		<p id="save-status" class="small warn-text" hidden></p>
 		<!-- ~8 common controls visible; Forecast and Advanced are
 		     nested collapsed rows below, not a wall. -->
+		<!-- Live preview of the claude.ai header counter and usage row.
+		     Decorative: it mirrors the toggles below, so it is hidden
+		     from screen readers rather than announced on every change. -->
+		<figure id="settings-preview" class="settings-preview" aria-hidden="true">
+			<figcaption data-i18n="settingsPreview">Preview on claude.ai. It changes as you turn settings on and off.</figcaption>
+			<div id="preview-stage" class="preview-stage">
+				<div id="preview-header" class="preview-header">
+					<span class="preview-length" id="preview-length"><span id="preview-tokens"></span><span class="preview-mini"><span id="preview-mini-fill" class="preview-fill"></span></span></span>
+					<span id="preview-cache"></span>
+				</div>
+				<div class="preview-composer"><span class="preview-placeholder">Reply to Claude…</span><span class="preview-send"></span></div>
+				<div id="preview-row" class="preview-row">
+					<span class="preview-group"><span id="preview-session"></span><span class="preview-bar"><span id="preview-session-fill" class="preview-fill binding"></span></span></span>
+					<span class="preview-group"><span id="preview-weekly"></span><span class="preview-bar"><span id="preview-weekly-fill" class="preview-fill"></span></span></span>
+					<span id="preview-pace" class="preview-pace"></span>
+					<span class="preview-actions"><svg viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.7 1.8v3h-3"/></svg><svg viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></span>
+				</div>
+				<p id="preview-empty" class="preview-empty" hidden></p>
+			</div>
+		</figure>
 		<h2 class="settings-group" data-i18n="show">Show</h2>
 		<label><input type="checkbox" data-setting="showTokens"> <span data-i18n="tokenCounter">Token counter</span></label>
 		<label><input type="checkbox" data-setting="showCacheTimer"> <span><span data-i18n="cacheTimer">Cache timer</span><span class="setting-note" data-i18n="cacheTimerNote">How long this chat stays cached; replying while warm usually costs less.</span></span></label>

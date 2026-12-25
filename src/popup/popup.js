@@ -463,6 +463,55 @@ let settings = shared.normalizeSettings(demo?.settings);
 
 	}
 
+	/** Live preview at the top of Settings: the claude.ai header counter
+	 * and the usage row under the message box, drawn from the current
+	 * settings and the latest reading (sample numbers before one exists).
+	 * Pace is a warning that only shows while usage burns too fast, so
+	 * the preview shows that warning as its example. */
+	function renderSettingsPreview() {
+		const stage = $('preview-stage');
+		if (!stage) return;
+		if (settings.theme === 'light' || settings.theme === 'dark') stage.dataset.theme = settings.theme;
+		else delete stage.dataset.theme;
+		const usage = snapshot?.usage || null;
+		const pctOf = (w, fallback) => (typeof w?.utilization === 'number' ? w.utilization : fallback);
+		const sessionUsed = pctOf(usage?.five_hour, 35);
+		const weeklyUsed = pctOf(usage?.seven_day, 22);
+		const used = settings.usageDisplay === 'used';
+		const shown = (u) => (used ? u : 100 - u);
+
+		const tokens = $('preview-length');
+		const cache = $('preview-cache');
+		tokens.hidden = settings.showTokens === false;
+		cache.hidden = settings.showCacheTimer === false;
+		$('preview-tokens').textContent = shared.tf ? shared.tf('tokensExact', locale, { n: '1,240' }) : '1,240 tokens';
+		$('preview-mini-fill').style.width = '40%';
+		cache.textContent = `${shared.t('cachedFor', locale)} ${shared.formatDurationMs ? shared.formatDurationMs(4 * 60000, locale) : '4m'}`;
+		$('preview-header').hidden = tokens.hidden && cache.hidden;
+
+		const row = $('preview-row');
+		row.hidden = settings.showUsageBars === false;
+		const sessionTightest = sessionUsed >= weeklyUsed;
+		const resetSrc = sessionTightest ? usage?.five_hour : usage?.seven_day;
+		const reset = shared.resetLabel
+			? shared.resetLabel(resetSrc?.resets_at ? resetSrc : Date.now() + 144 * 60000, Date.now(), locale) : '';
+		const label = (w, u, withReset) => `${shared.t(w, locale)} ${pctText(u)}${withReset && reset ? ` · ${reset}` : ''}`;
+		$('preview-session').textContent = label('inpageSession', sessionUsed, sessionTightest);
+		$('preview-weekly').textContent = label('inpageWeekly', weeklyUsed, !sessionTightest);
+		for (const [id, u, tight] of [['preview-session', sessionUsed, sessionTightest], ['preview-weekly', weeklyUsed, !sessionTightest]]) {
+			$(id).className = tight ? 'preview-binding' : '';
+			const fill = $(`${id}-fill`);
+			fill.style.width = `${Math.max(0, Math.min(100, shown(u)))}%`;
+			fill.className = `preview-fill${tight ? ' binding' : ''}${100 - u < 10 ? ' low' : ''}`;
+		}
+		const pace = $('preview-pace');
+		pace.hidden = settings.showPace === false;
+		pace.textContent = `▲ ${tr('paceBurningEta', { eta: shared.formatDurationMs ? shared.formatDurationMs(80 * 60000, locale) : '1h 20m' })}`;
+		const empty = $('preview-empty');
+		empty.hidden = !($('preview-header').hidden && row.hidden);
+		empty.textContent = shared.t('previewNothing', locale);
+	}
+
 	/** Settings inputs (non-checkbox). */
 	function renderSettings() {
 		$('alerts-label').textContent = tr('alertsAt', { thresholds: settings.alertThresholds.map((t) => `${t}%`).join(' / ') });
@@ -692,6 +741,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 
 		renderExtras(usage);
 		renderSettings();
+		renderSettingsPreview();
 		renderSponsoredSlot(usage);
 
 		for (const input of document.querySelectorAll('[data-setting]')) {

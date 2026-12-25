@@ -72,6 +72,8 @@
 			rowCollapse: "Show only the tightest limit",
 			rowExpand: "Show all limits",
 			durationUnits: "d|h|m|s",
+			settingsPreview: "Preview on claude.ai. It changes as you turn settings on and off.",
+			previewNothing: "Nothing from Claude Counter is shown on claude.ai.",
 		},
 		de: {
 			session: "Sitzung (5 Std.)",
@@ -137,6 +139,8 @@
 			rowCollapse: "Nur das knappste Limit zeigen",
 			rowExpand: "Alle Limits zeigen",
 			durationUnits: " T.| Std.| Min.| Sek.",
+			settingsPreview: "Vorschau auf claude.ai. Sie ändert sich, wenn du Einstellungen ein- oder ausschaltest.",
+			previewNothing: "Von Claude Counter wird nichts auf claude.ai angezeigt.",
 		},
 		fr: {
 			session: "Session (5 h)",
@@ -202,6 +206,8 @@
 			rowCollapse: "Afficher seulement la limite la plus proche",
 			rowExpand: "Afficher toutes les limites",
 			durationUnits: " j| h| min| s",
+			settingsPreview: "Aperçu sur claude.ai. Il change quand vous activez ou désactivez des réglages.",
+			previewNothing: "Rien de Claude Counter n’est affiché sur claude.ai.",
 		},
 		es: {
 			session: "Sesión (5h)",
@@ -267,6 +273,8 @@
 			rowCollapse: "Mostrar solo el límite más ajustado",
 			rowExpand: "Mostrar todos los límites",
 			durationUnits: " d| h| min| s",
+			settingsPreview: "Vista previa en claude.ai. Cambia al activar o desactivar ajustes.",
+			previewNothing: "No se muestra nada de Claude Counter en claude.ai.",
 		},
 		pt: {
 			session: "Sessão (5h)",
@@ -332,6 +340,8 @@
 			rowCollapse: "Mostrar só o limite mais apertado",
 			rowExpand: "Mostrar todos os limites",
 			durationUnits: " d| h| min| s",
+			settingsPreview: "Pré-visualização no claude.ai. Muda ao ativar ou desativar definições.",
+			previewNothing: "Nada do Claude Counter é mostrado no claude.ai.",
 		},
 		ja: {
 			session: "セッション",
@@ -397,6 +407,8 @@
 			rowCollapse: "最も厳しい上限だけを表示",
 			rowExpand: "すべての上限を表示",
 			durationUnits: "日|時間|分|秒",
+			settingsPreview: "claude.ai での表示プレビュー。設定を切り替えると変わります。",
+			previewNothing: "claude.ai には Claude Counter の表示がありません。",
 		},
 	};
 

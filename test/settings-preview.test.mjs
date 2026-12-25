@@ -1,0 +1,179 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import { makeClock, runSource } from './helpers/vm-app.mjs';
+
+const popupHtml = readFileSync(new URL('../src/popup/popup.html', import.meta.url), 'utf8');
+const now = Date.UTC(2026, 0, 15, 12);
+
+class El {
+	constructor(tag = 'div') {
+		this.tagName = tag.toUpperCase();
+		this.children = [];
+		this.style = {};
+		this.dataset = {};
+		this.attributes = {};
+		this._classes = new Set();
+		this._text = '';
+		this.hidden = false;
+		this.checked = false;
+		this.disabled = false;
+		this.value = '';
+		this.listeners = {};
+		this.classList = {
+			add: (...c) => c.forEach((x) => this._classes.add(x)),
+			remove: (...c) => c.forEach((x) => this._classes.delete(x)),
+			toggle: (c, f) => { if (f === undefined) f = !this._classes.has(c); if (f) this._classes.add(c); else this._classes.delete(c); return f; },
+			contains: (c) => this._classes.has(c)
+		};
+	}
+	get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); }
+	set textContent(v) { this._text = String(v); this.children = []; }
+	set className(v) { this._classes = new Set(String(v).split(/\s+/).filter(Boolean)); }
+	get className() { return [...this._classes].join(' '); }
+	appendChild(c) { this.children.push(c); return c; }
+	replaceChildren(...k) { this.children = k; }
+	addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
+	setAttribute(k, v) { this.attributes[k] = String(v); }
+	getAttribute(k) { return this.attributes[k] ?? null; }
+	removeAttribute(k) { delete this.attributes[k]; }
+	toggleAttribute(k, force) {
+		if (force) this.attributes[k] = ''; else delete this.attributes[k];
+		if (k === 'hidden') this.hidden = !!force;
+	}
+	click() {}
+}
+
+function runPopup(demo) {
+	const clock = makeClock(now);
+	const byId = new Map();
+	for (const m of popupHtml.matchAll(/id="([^"]+)"/g)) if (!byId.has(m[1])) byId.set(m[1], new El());
+	const i18n = [...popupHtml.matchAll(/data-i18n="([^"]+)"/g)].map((m) => { const el = new El(); el.dataset.i18n = m[1]; return el; });
+	const settingInputs = [...popupHtml.matchAll(/data-setting="([^"]+)"/g)].map((m) => { const el = new El('input'); el.dataset.setting = m[1]; return el; });
+	const document = {
+		byId, settingInputs, activeElement: null,
+		documentElement: new El('html'),
+		getElementById: (id) => byId.get(id) || null,
+		createElement: (tag) => new El(tag),
+		querySelectorAll: (sel) => (sel === '[data-i18n]' ? i18n : sel === '[data-setting]' ? settingInputs : [])
+	};
+	const context = vm.createContext({
+		console, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, Date: clock.FakeDate,
+		URL, Blob, Intl, Math, JSON, navigator: { language: 'en-US' }, document, __CC_DEMO__: demo
+	});
+	context.window = context;
+	context.globalThis = context;
+	for (const file of ['core.js', 'usage.js', 'i18n.js', 'i18n-extension.js', 'analytics.js', 'advanced.js', 'reliability.js', 'storage.js', 'events.js']) {
+		runSource(`src/shared/${file}`, context);
+	}
+	runSource('src/popup/details-text.js', context);
+	runSource('src/popup/popup.js', context);
+	return document;
+}
+
+const snapshot = {
+	usage: {
+		five_hour: { utilization: 35, resets_at: new Date(now + 144 * 60000).toISOString(), window_hours: 5 },
+		seven_day: { utilization: 22, resets_at: new Date(now + 3 * 86400000).toISOString(), window_hours: 168 }
+	},
+	state: 'ok', updatedAt: now, fetchedAt: now, source: 'usage', orgId: 'org-a'
+};
+const render = (settings = {}) => runPopup({ snapshot, settings, history: [] }).byId;
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const fire = async (doc, id, value) => {
+	const el = doc.byId.get(id);
+	if (value !== undefined) el.value = value;
+	for (const fn of el.listeners.change || []) await fn({ target: el });
+	await settle();
+};
+const toggle = async (doc, key, checked) => {
+	const input = doc.settingInputs.find((i) => i.dataset.setting === key);
+	input.checked = checked;
+	for (const fn of input.listeners.change || []) await fn({ target: input });
+	await settle();
+};
+
+test('settings preview: sits at the top of Settings and is decorative', () => {
+	const settings = popupHtml.slice(popupHtml.indexOf('<section id="settings">'));
+	assert.ok(settings.indexOf('id="settings-preview"') < settings.indexOf('data-setting="showTokens"'));
+	assert.match(popupHtml, /<figure id="settings-preview"[^>]*aria-hidden="true"/);
+	assert.match(popupHtml, /data-i18n="settingsPreview"/);
+});
+
+test('settings preview: default shows header counter and usage row with % left', () => {
+	const el = render();
+	assert.equal(el.get('preview-header').hidden, false);
+	assert.equal(el.get('preview-length').hidden, false);
+	assert.equal(el.get('preview-cache').hidden, false);
+	assert.equal(el.get('preview-row').hidden, false);
+	assert.match(el.get('preview-session').textContent, /^Session 65% left · Resets in /);
+	assert.equal(el.get('preview-weekly').textContent, 'Weekly 78% left');
+	assert.equal(el.get('preview-session-fill').style.width, '65%');
+	assert.equal(el.get('preview-weekly-fill').style.width, '78%');
+	assert.equal(el.get('preview-pace').hidden, false);
+	assert.equal(el.get('preview-empty').hidden, true);
+	assert.equal(el.get('preview-stage').dataset.theme, undefined);
+});
+
+test('settings preview: token counter and cache timer toggles hide their header parts', async () => {
+	const doc = runPopup({ snapshot, settings: {}, history: [] });
+	await toggle(doc, 'showTokens', false);
+	assert.equal(doc.byId.get('preview-length').hidden, true);
+	assert.equal(doc.byId.get('preview-cache').hidden, false);
+	assert.equal(doc.byId.get('preview-header').hidden, false);
+	await toggle(doc, 'showCacheTimer', false);
+	assert.equal(doc.byId.get('preview-header').hidden, true);
+	await toggle(doc, 'showTokens', true);
+	assert.equal(doc.byId.get('preview-length').hidden, false);
+	assert.equal(doc.byId.get('preview-header').hidden, false);
+});
+
+test('settings preview: usage bars toggle hides the row under the message box', async () => {
+	const doc = runPopup({ snapshot, settings: {}, history: [] });
+	await toggle(doc, 'showUsageBars', false);
+	assert.equal(doc.byId.get('preview-row').hidden, true);
+	await toggle(doc, 'showUsageBars', true);
+	assert.equal(doc.byId.get('preview-row').hidden, false);
+});
+
+test('settings preview: messages left and pace toggle hides the pace warning', async () => {
+	const doc = runPopup({ snapshot, settings: {}, history: [] });
+	assert.match(doc.byId.get('preview-pace').textContent, /May run out in ~/);
+	await toggle(doc, 'showPace', false);
+	assert.equal(doc.byId.get('preview-pace').hidden, true);
+	await toggle(doc, 'showPace', true);
+	assert.equal(doc.byId.get('preview-pace').hidden, false);
+});
+
+test('settings preview: percentages lead with % used flips labels and bar fills', async () => {
+	const doc = runPopup({ snapshot, settings: {}, history: [] });
+	await fire(doc, 'usage-display', 'used');
+	assert.match(doc.byId.get('preview-session').textContent, /^Session 35% used · Resets in /);
+	assert.equal(doc.byId.get('preview-weekly').textContent, 'Weekly 22% used');
+	assert.equal(doc.byId.get('preview-session-fill').style.width, '35%');
+	assert.equal(doc.byId.get('preview-weekly-fill').style.width, '22%');
+	await fire(doc, 'usage-display', 'remaining');
+	assert.equal(doc.byId.get('preview-weekly').textContent, 'Weekly 78% left');
+});
+
+test('settings preview: popup theme sets the preview stage theme', async () => {
+	const doc = runPopup({ snapshot, settings: {}, history: [] });
+	await fire(doc, 'theme-mode', 'dark');
+	assert.equal(doc.byId.get('preview-stage').dataset.theme, 'dark');
+	await fire(doc, 'theme-mode', 'light');
+	assert.equal(doc.byId.get('preview-stage').dataset.theme, 'light');
+	await fire(doc, 'theme-mode', 'auto');
+	assert.equal(doc.byId.get('preview-stage').dataset.theme, undefined);
+});
+
+test('settings preview: everything off says nothing is shown', () => {
+	const el = render({ showTokens: false, showCacheTimer: false, showUsageBars: false });
+	assert.equal(el.get('preview-empty').hidden, false);
+	assert.match(el.get('preview-empty').textContent, /Nothing from Claude Counter/);
+});
+
+test('settings preview: without a reading it uses sample numbers', () => {
+	const el = runPopup({ snapshot: null, settings: {}, history: [] }).byId;
+	assert.equal(el.get('preview-weekly').textContent, 'Weekly 78% left');
+});
