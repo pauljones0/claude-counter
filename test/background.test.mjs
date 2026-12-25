@@ -295,7 +295,10 @@ test('bridge: Retry-After is read as seconds or as an HTTP date', async () => {
 		return posted[0].payload.retryAfterSec;
 	};
 	assert.equal(await ask('120'), 120);
+	// HTTP dates are whole seconds, so the delay can be just under 300
+	// and, if the clock crosses a second while the bridge reads it, the
+	// computed delay can land a second above 300.
 	const fromDate = await ask(new Date(Date.now() + 300000).toUTCString());
-	assert.ok(fromDate > 290 && fromDate <= 300, `${fromDate}`);
+	assert.ok(fromDate > 290 && fromDate <= 301, `${fromDate}`);
 	for (const none of [null, 'soon', '0', new Date(Date.now() - 60000).toUTCString()]) assert.equal(await ask(none), null);
 });
