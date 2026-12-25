@@ -10,10 +10,8 @@
 	--surface: #ffffff;
 	--fg: #201f1c;
 	--muted: #4f4c42;
-	--faint: #57544a;
 	--track: #c9bfa6;
 	--accent: #c15f3c;
-	--accent-soft: #c96a4a;
 	--accent-text: #a34a2c;
 	/* Accent marks the tightest bar only; red, cooler than the accent
 	   and always with an outlined bar, only under 10% left. */
@@ -32,11 +30,9 @@
 		--surface: #262521;
 		--fg: #f3f0e8;
 		--muted: #c9c4b6;
-		--faint: #b3ad9e;
 		/* Every fill stays >=3:1 on the track; a11y.test.mjs measures it. */
 		--track: #575448;
 		--accent: #d97757;
-		--accent-soft: #e08a6d;
 		--accent-text: #e69579;
 		--status-risk: #ff8092; --status-risk-text: #ff8092;
 		--line: #5a564a;
@@ -49,7 +45,7 @@
 :root[data-theme="dark"] {
 	color-scheme: dark;
 	--bg: #1e1d1a; --surface: #262521; --fg: #f3f0e8; --muted: #c9c4b6;
-	--faint: #b3ad9e; --track: #575448; --accent: #d97757; --accent-soft: #e08a6d;
+	--track: #575448; --accent: #d97757;
 	--accent-text: #e69579;
 	--status-risk: #ff8092; --status-risk-text: #ff8092;
 	--line: #5a564a; --hairline: #3d3a32; --focus: #e08a6d;
@@ -347,7 +343,7 @@ select { width: 100%; }
 }
 @media (prefers-contrast: more) {
 	:root, :root[data-theme], :root:not([data-theme="light"]) {
-		--muted: var(--fg); --faint: var(--fg); --line: var(--fg); --hairline: var(--fg); --control: var(--fg);
+		--muted: var(--fg); --line: var(--fg); --hairline: var(--fg); --control: var(--fg);
 	}
 }
 

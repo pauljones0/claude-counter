@@ -79,12 +79,10 @@ h1 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 40px;
 .mock-fill-session { width: 27%; }
 .mock-fill-quiet { width: 59%; background: var(--fg); opacity: .72; }
 .mock-meta { font-size: 13px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
-.mock-verdict { font-weight: 600; color: var(--fg); }
 .mock-hero { display: grid; gap: 4px; }
 .mock-messages { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 30px; font-weight: 500; line-height: 1.18; font-variant-numeric: tabular-nums; }
 .mock-sub { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
 
-.mock-verdict-line { margin: 0; font-size: 14px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
 .mock-disclosure {
 	display: flex; align-items: center; gap: 12px;
 	border-top: 1px solid var(--hairline); padding: 10px 0;
@@ -100,12 +98,12 @@ h1 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 40px;
 
 /* The row on claude.ai, drawn like the real one: short equal bars. */
 .mock-line {
-	display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 10px; padding: 8px 12px;
+	display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 10px; padding: 8px 12px;
 	border: 1px solid var(--hairline); border-radius: 10px; background: var(--surface);
 	font-size: 12px; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums;
 }
 .mock-line > span { display: inline-flex; align-items: center; gap: 8px; }
-.mock-line .mock-bar { width: 64px; height: 5px; }
+.mock-line .mock-bar { width: 48px; height: 5px; }
 .mock-line-text { white-space: nowrap; }
 .mock-line b { font-weight: 600; }
 
@@ -141,12 +139,10 @@ h1 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 40px;
 }
 .steps button:hover { border-color: var(--accent-text); color: var(--accent-text); }
 [hidden] { display: none !important; }
-.steps strong { color: var(--fg); font-weight: 600; }
 /* Checklist: a finished step ticks its number badge. */
 .steps li.done .n { background: var(--fg); color: var(--bg); }
 .steps li.done h2 { color: var(--muted); }
 
-.privacy + .privacy { margin-top: -20px; }
 .privacy { margin: 0; font-size: 13px; font-weight: 500; color: var(--muted); }
 .privacy a { color: inherit; }
 .actions { margin: 0; }

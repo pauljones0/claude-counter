@@ -795,6 +795,8 @@
 
 		_renderStale() {
 			if (!this.staleSpan || !CC.shared) return;
+			// Red only for a refused message; old numbers are a caution.
+			this.staleSpan.classList.toggle('cc-pace--risk', !this.reloadNeeded && !!this._refusedText());
 			// toggle(), not remove(): remove() rewrites the attribute even
 			// when the class is not there, and this runs on every tick.
 			if (this.reloadNeeded) {
@@ -1047,9 +1049,10 @@
 				// One reset on the row: the tightest window's, or any that
 				// is used up. The other stays one hover/focus away.
 				// A refusal names its own reset, so the row still has just one.
+				// The clock time is in the tooltip: the row stays one line.
 				const showReset = reset && (atLimit || (isTightest && !refused));
 				const state = atLimit ? `· ${this._t('limitReached')}` : plainPct(rawPct);
-				const changed = setText(span, `${label} ${state}${showReset ? ` · ${reset}` : ''}`);
+				const changed = setText(span, `${label} ${state}${showReset ? ` · ${CC.shared.withoutClock(reset)}` : ''}`);
 				span.classList.toggle('cc-binding', !!isBinding);
 				// Under 10% left the label and the bar's outline turn red
 				// too, so an empty bar still reads as "used up".

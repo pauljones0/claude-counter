@@ -530,7 +530,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 			const pct = has ? w.utilization : 0;
 			const low = 100 - pct < 10;
 			const state = !has ? '·' : pct >= 100 ? `· ${tr('limitReached')} ·` : `${pctText(pct)} ·`;
-			const reset = !has || tight || pct >= 100 ? shared.resetLabel(w, nowMs, locale) : '';
+			const reset = !has || tight || pct >= 100 ? shared.withoutClock(shared.resetLabel(w, nowMs, locale)) : '';
 			$(`preview-${id}`).textContent = reset ? `${name} ${state} ${reset}` : `${name} ${state.replace(/ ·$/, '')}`;
 			$(`preview-${id}`).className = [has && key === bindingKey && !(id === 'cap' && loneCap) && 'preview-binding',
 				low && 'preview-low'].filter(Boolean).join(' ');

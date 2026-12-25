@@ -331,6 +331,11 @@
 		});
 	}
 
+	/** A reset label without its trailing clock time, for tight rows. */
+	function withoutClock(label) {
+		return label.replace(/\s*[(（][^()（）]*[)）]$/, '');
+	}
+
 	const MAX_DATE_MS = 8.64e15; // largest representable Date
 	function parseResetMs(value) {
 		let ms = null;
@@ -799,6 +804,7 @@
 		formatDurationMs,
 		formatDurationPrecise,
 		resetLabel,
+		withoutClock,
 		parseResetMs,
 		parseUsageEndpoint,
 		parseMessageLimit,
