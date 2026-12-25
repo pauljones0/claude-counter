@@ -346,8 +346,9 @@
 	 */
 	function reminderTarget(usage, nowMs = Date.now()) {
 		const windows = limitWindows(usage);
+		const known = windows.filter((w) => w.resetMs > nowMs);
 		const target = blockingReset(windows, nowMs)
-			|| windows.reduce((best, w) => (!best || w.pct > best.pct ? w : best), null);
+			|| known.reduce((best, w) => (!best || w.pct > best.pct ? w : best), null);
 		return target?.resetMs > nowMs ? { resetMs: target.resetMs, window: target.window } : null;
 	}
 

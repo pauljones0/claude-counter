@@ -129,7 +129,7 @@
 		<div id="import-preview" hidden>
 			<p id="import-summary" class="small"></p>
 			<div class="button-row">
-				<button id="import-confirm" type="button" data-i18n="importConfirm">Import</button>
+				<button id="import-confirm" type="button" aria-describedby="import-summary" data-i18n="importConfirm">Import</button>
 				<button id="import-cancel" type="button" data-i18n="cancel">Cancel</button>
 			</div>
 		</div>
@@ -146,6 +146,8 @@
 	<details id="settings-details">
 		<summary><span class="summary-title" data-i18n="settings">Settings</span></summary>
 		<section id="settings">
+		<!-- Moved next to whichever control could not be saved. -->
+		<p id="save-status" class="small warn-text" hidden></p>
 		<!-- ~8 common controls visible; Forecast and Advanced are
 		     nested collapsed rows below, not a wall. -->
 		<h2 class="settings-group" data-i18n="show">Show</h2>
@@ -154,7 +156,7 @@
 		<label><input type="checkbox" data-setting="showUsageBars"> <span data-i18n="usageBars">Usage bars on claude.ai</span></label>
 		<label><input type="checkbox" data-setting="showPace"> <span><span data-i18n="messagesPace">Messages left and pace</span><span class="setting-note" data-i18n="messagesPaceNote">Estimates messages left from your recent usage.</span></span></label>
 		<div class="price-row display-row">
-			<label class="num-label"><span data-i18n="theme">Theme</span>
+			<label class="num-label"><span data-i18n="theme">Popup theme</span>
 			<select id="theme-mode">
 				<option value="auto" data-i18n="themeAuto">Auto</option>
 				<option value="light" data-i18n="themeLight">Light</option>
@@ -167,6 +169,12 @@
 			</select>
 		</label>
 		</div>
+		<label class="block-label"><span data-i18n="percentLead">Percentages lead with</span>
+			<select id="usage-display">
+				<option value="remaining" data-i18n="pctLeftChoice">% left</option>
+				<option value="used" data-i18n="pctUsedChoice">% used</option>
+			</select>
+		</label>
 		<h2 class="settings-group" data-i18n="alertsGroup">Alerts</h2>
 		<label><input type="checkbox" data-setting="alerts"> <span id="alerts-label">Alerts at 80% / 95%</span></label>
 		<label class="block-label" id="thresholds-label"><span data-i18n="alertThresholds">Alert me at % used (comma separated)</span>
@@ -175,19 +183,17 @@
 		<label><input type="checkbox" data-setting="resetAlerts"> <span><span data-i18n="notifyAfterReset">Notify after any limit resets</span><span class="setting-note" data-i18n="notifyAfterResetNote">Session, weekly, or a model cap, once the reset is seen.</span></span></label>
 		<label><input type="checkbox" data-setting="queueReminder"> <span><span data-i18n="remindAtReset">Remind me at the next reset to continue</span><span class="setting-note" data-i18n="remindAtResetNote">One reminder, for the limit holding you back, then this turns off. Keep a claude.ai tab open or it may come late. Never sends a message for you.</span></span></label>
 		<details class="settings-nested" id="forecast-details">
-		<summary><span class="summary-title" data-i18n="forecastGroup">Forecast</span></summary>
+		<summary><span class="summary-title" data-i18n="forecastGroup">Details and forecast</span></summary>
 		<h2 class="settings-group" data-i18n="details">Details</h2>
 		<label><input type="checkbox" data-setting="showAdvisor"> <span data-i18n="savingTips">Saving tips</span></label>
 		<label><input type="checkbox" data-setting="showHeatmap"> <span data-i18n="heatmapToggle">When-you-use-it chart</span></label>
 		<label><input type="checkbox" data-setting="showPreSendForecast"> <span data-i18n="preSendToggle">Show draft size and warn before a costly message</span></label>
 		<label><input type="checkbox" data-setting="showAttribution"> <span data-i18n="attributionToggle">Breakdown by model + weekly summary</span></label>
-		<h2 class="settings-group" data-i18n="busyHoursMode">Busy hours</h2>
 		<label><input type="checkbox" data-setting="showPeak"> <span><span data-i18n="busyHours">Busy-hours estimate</span><span class="setting-note" data-i18n="busyHoursNote">Weekday peak hours when limits may drain faster. A heuristic, not an Anthropic-published rule.</span></span></label>
 		<label class="block-label"><span data-i18n="busyHoursMode">Busy hours</span>
 			<select id="peak-mode">
 				<option value="pacific" data-i18n="peakPacific">Weekdays 5–11 Pacific time</option>
 				<option value="local" data-i18n="peakLocal">Weekday, local hours below</option>
-				<option value="off" data-i18n="peakOff">Off</option>
 			</select>
 		</label>
 		<div class="block-label" role="group" aria-labelledby="busyWindow-title"><span id="busyWindow-title" data-i18n="busyWindow">Busy-hours window</span>
@@ -238,12 +244,6 @@
 				<option value="session" data-i18n="sessionShort">Session</option>
 				<option value="weekly" data-i18n="weeklyShort">Weekly</option>
 				<option value="rotating" data-i18n="badgeRotating">Rotate on each update</option>
-			</select>
-		</label>
-		<label class="block-label"><span data-i18n="percentLead">Percentages lead with</span>
-			<select id="usage-display">
-				<option value="remaining" data-i18n="pctLeftChoice">% left</option>
-				<option value="used" data-i18n="pctUsedChoice">% used</option>
 			</select>
 		</label>
 		<label><input type="checkbox" data-setting="weeklyDigest"> <span data-i18n="mondaySummary">Monday summary notification</span></label>

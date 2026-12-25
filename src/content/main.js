@@ -144,8 +144,12 @@
 	}
 
 	const ui = new CC.ui.CounterUI({
+		/** False when no new reading came of it. */
 		onUsageRefresh: async () => {
+			const before = lastUsageUpdateMs;
+			const underway = usageFetchInFlight;
 			await refreshUsage({ force: true });
+			return underway || lastUsageUpdateMs !== before;
 		}
 	});
 	ui.initialize();
@@ -154,6 +158,10 @@
 	// Guarded: userscript builds have no extension APIs and skip this.
 	const ext = globalThis.browser || globalThis.chrome;
 	let currentSettings = CC.shared ? CC.shared.normalizeSettings(null) : null;
+	/** A stored refusal, shown in every tab until a newer reading. */
+	const showStoredRefusal = (snap) => {
+		if (snap?.state === 'limit-refused') ui.setRefused({ at: snap.fetchedAt || 0, resetsAtMs: snap.resetsAtMs || null });
+	};
 	const keepsProfiles = () => !currentSettings || currentSettings.keepAccountProfiles !== false;
 	/** Is anything on the page counting tokens? If not, the 2 MB
 	 * tokenizer stays unloaded and the popup shows the estimate. */
@@ -196,6 +204,7 @@
 				contextState = profilesState[cookieOrg]?.context || null;
 				currentOrgId = cookieOrg;
 			}
+			if (!snapOrg || !cookieOrg || snapOrg === cookieOrg) showStoredRefusal(stored.ccSnapshot);
 		}).catch(() => {});
 		ext.storage.onChanged.addListener((changes, area) => {
 			if (area !== 'local') return;
@@ -222,6 +231,7 @@
 				&& isCurrentOrg(snap.orgId)) {
 				clearUsage(snap.updatedAt);
 			}
+			if (snap && isCurrentOrg(snap.orgId)) showStoredRefusal(snap);
 			if (typeof changes.ccHistoryClearedAt?.newValue === 'number') {
 				// Clear-history tombstone from popup/another tab: drop
 				// everything at/before it so our next union-merge write
@@ -622,6 +632,7 @@
 				zeroSinceMs = zeroRecheckMs = 0;
 				cacheResetTimes(usageState);
 				ui.setPreSend(null);
+				ui.setRefused(null); // it was the other account's limit
 			}
 			currentOrgId = newOrgId;
 		}
@@ -900,17 +911,17 @@
 		if (!isEventForCurrentOrg(payload?.orgId)) return;
 		const refused = shared.parseLimitRefused(payload?.error ?? payload, payload?.status ?? null);
 		if (!refused.refused) return; // some other error
+		const now = Date.now();
 		if (ext?.storage?.local) {
 			// Keep last good usage; record refused state + reset floor.
 			// updatedAt stays the age of the numbers: a refusal carries
 			// no new reading and must not make old ones look fresh.
-			const now = Date.now();
 			persistWrite({ ccSnapshot: {
 				usage: usageState, state: 'limit-refused', source: 'sse', orgId: currentOrgId,
 				updatedAt: (usageState && lastUsageUpdateMs) || now, fetchedAt: now, resetsAtMs: refused.resetsAtMs
 			} });
 		}
-		if (usageState) ui.setUsage(usageState, lastUsageUpdateMs);
+		ui.setRefused({ at: now, resetsAtMs: refused.resetsAtMs });
 	}
 
 	function handleMessageLimit({ orgId, ...messageLimit }) {
@@ -938,7 +949,7 @@
 			exporting = false;
 		}
 		if (!data || data.error) data = cached?.deref();
-		if (!data) return;
+		if (!data) { ui.showExportFailed(); return; }
 		const markdown = shared.conversationToMarkdown(data);
 		const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown' }));
 		const a = document.createElement('a');

@@ -32,13 +32,7 @@
 	}
 	const tr = (key, vars) => (shared.tf ? shared.tf(key, locale, vars) : shared.t(key, locale));
 	const money = (n, currency) => shared.formatMoney(n, currency, locale);
-	const pctLeftText = (usedPct) => tr('pctLeft', { n: Math.round(Math.max(0, 100 - usedPct)) });
-	const windowName = (w) => tr(w === 'session' ? 'windowSession' : 'windowWeekly');
-
-	/** Screen-reader announcement; the visible numbers are not live. */
-	function announce(text) { $('live').textContent = text; }
-
-	let settings = shared.normalizeSettings(demo?.settings);
+let settings = shared.normalizeSettings(demo?.settings);
 	let snapshot = demo?.snapshot || null;
 	let history = shared.normalizeHistory(demo?.history);
 	let context = demo?.context || null;
@@ -48,6 +42,19 @@
 	let fetchStatus = demo?.fetchStatus || null; // how the last usage fetch went
 	let armedReminder = null; // the reset the reminder is waiting for
 	let heatmapHasData = false;
+
+	/** "27% left", or "73% used" when that is the chosen display. */
+	const pctText = (usedPct) => (settings.usageDisplay === 'used'
+		? tr('pctUsed', { n: Math.round(Math.max(0, usedPct)) })
+		: tr('pctLeft', { n: Math.round(Math.max(0, 100 - usedPct)) }));
+	/** claude.ai refused a message, and that limit has not reset since. */
+	const isRefused = () => snapshot?.state === 'limit-refused'
+		&& !(snapshot.resetsAtMs && snapshot.resetsAtMs <= Date.now());
+	const windowName = (w) => tr(w === 'session' ? 'windowSession' : 'windowWeekly');
+
+	/** Screen-reader announcement; the visible numbers are not live. */
+	function announce(text) { $('live').textContent = text; }
+
 
 	/** All popup writes go through the background single-writer store.
 	 * Rejects when the write was refused or could not be stored. */
@@ -141,7 +148,10 @@
 		const heroWeekly = !usage?.five_hour || (weeklyPct !== null && weeklyPct >= 100);
 		if (heroWeekly && weeklyPct !== null && weeklyPct >= 100 && range) range = { low: 0, high: 0 };
 		const pace = shared.paceForecast ? shared.paceForecast(usage) : {};
-		const verdict = settings.showPace && shared.paceVerdictShort
+		// A refused message is a fact and outranks every estimate.
+		const refused = isRefused();
+		if (refused) range = null;
+		const verdict = refused ? 'Limit reached' : settings.showPace && shared.paceVerdictShort
 			? shared.paceVerdictShort(heroWeekly ? pace.seven_day : pace.five_hour) : null;
 		// No history yet means no estimate, so no basis line either.
 		$('hero').hidden = !range && (!verdict || verdict === 'On pace');
@@ -169,7 +179,9 @@
 		if (!vEl.hidden) {
 			$('verdict-text').textContent = verdict === 'Burning too fast'
 				? shared.t('mayRunOut', locale)
-				: verdict === 'Limit reached' ? shared.t('limitReached', locale) : verdict;
+				: verdict === 'Limit reached' ? [shared.t('limitReached', locale),
+					refused && snapshot.resetsAtMs ? resetText(snapshot.resetsAtMs) : ''].filter(Boolean).join(' · ')
+					: verdict;
 			vEl.className = verdict === 'Burning too fast' ? 'burning'
 				: verdict === 'Limit reached' ? 'limit' : '';
 		}
@@ -189,7 +201,7 @@
 			: shared.t('usualLength', locale);
 		$('hero-sub').hidden = !range && !binding;
 		// The estimate is the promised headline: say why it is missing.
-		$('estimate-note').hidden = !!range || !settings.showPace || !settings.recordHistory
+		$('estimate-note').hidden = !!range || refused || !settings.showPace || !settings.recordHistory
 			|| (weeklyPct === null && !Number.isFinite(usage?.five_hour?.utilization));
 		// One contextual action under the hero (and still there when
 		// the hero has no estimate to show), only when a model
@@ -199,7 +211,7 @@
 		// Offered only when there is a known reset to wait for.
 		const target = (settings.queueReminder && armedReminder?.window ? armedReminder : null)
 			|| shared.reminderTarget(usage);
-		alertBtn.hidden = !(binding || low);
+		alertBtn.hidden = !(binding || low) || !target;
 		const alertNote = $('reset-alert-note');
 		alertNote.hidden = alertBtn.hidden || !settings.queueReminder || !target;
 		if (!alertNote.hidden) {
@@ -230,7 +242,7 @@
 		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
 			if (!b || typeof b.pct !== 'number' || b.key === bindingKey) continue;
 			const name = b.label || b.key || tr('limitGeneric');
-			const left = pctLeftText(b.pct);
+			const left = pctText(b.pct);
 			bits.push(`${b.window_hours <= 6 ? `${name} ${windowName('session')}: ${left}` : tr('bucketWeekly', { label: name, left })}${b.resets_at ? ` · ${resetText(b)}` : ''}`);
 		}
 		if (usage?.credits) {
@@ -406,8 +418,8 @@
 				const d = document.createElement('div');
 				d.className = 'row';
 				d.textContent = `${r.label}${r.plan ? ` (${r.plan})` : ''}: ${[
-					r.sessionPct === null ? tr('profileNoSession') : `${tr('sessionShort')} ${pctLeftText(r.sessionPct)}`,
-					`${tr('weeklyShort')} ${r.weeklyPct === null ? '—' : pctLeftText(r.weeklyPct)}`,
+					r.sessionPct === null ? tr('profileNoSession') : `${tr('sessionShort')} ${pctText(r.sessionPct)}`,
+					`${tr('weeklyShort')} ${r.weeklyPct === null ? '—' : pctText(r.weeklyPct)}`,
 					tr('updated', { age: shared.formatAge(r.updatedAt, Date.now(), locale) })
 				].join(' · ')}`;
 				return d;
@@ -441,8 +453,8 @@
 		$('alerts-label').textContent = tr('alertsAt', { thresholds: settings.alertThresholds.map((t) => `${t}%`).join(' / ') });
 		$('alert-thresholds').disabled = !settings.alerts;
 		$('badge-mode').disabled = !settings.showBadge;
-		$('peak-mode').disabled = !settings.showPeak;
 		const peakOff = !settings.showPeak || settings.peakMode === 'off';
+		$('peak-mode').disabled = peakOff;
 		$('peak-multiplier').disabled = peakOff;
 		// Pacific hours are fixed; show the ones in force, not the
 		// local ones that are not being used.
@@ -470,7 +482,7 @@
 		showNumber('peak-start', peakHours.start);
 		showNumber('peak-end', peakHours.end);
 		showNumber('peak-multiplier', settings.peakMultiplier);
-		$('peak-mode').value = settings.peakMode;
+		$('peak-mode').value = settings.peakMode === 'off' ? 'pacific' : settings.peakMode;
 		showNumber('work-start', settings.workStartHour);
 		showNumber('work-end', settings.workEndHour);
 	}
@@ -500,10 +512,8 @@
 		const staleInfo = shared.snapshotStaleInfo ? shared.snapshotStaleInfo(snapshot) : null;
 		let text = '';
 		let stale = false;
-		if (snapshot?.state === 'limit-refused') {
-			text = `${shared.t('limitReached', locale)}${snapshot.resetsAtMs ? ` · ${shared.resetLabel(snapshot.resetsAtMs, Date.now(), locale)}` : ''}${staleInfo && snapshot.usage ? ` · ${tr('updated', { age: shared.formatAge(snapshot.usageUpdatedAt || snapshot.updatedAt, Date.now(), locale) })}` : ''}`;
-			stale = true;
-		} else if (staleInfo) {
+		// A refusal without any reading has no numbers to date.
+		if (staleInfo && !(isRefused() && !snapshot.usage)) {
 			const age = shared.formatAge(snapshot.updatedAt, Date.now(), locale);
 			text = staleInfo.stale
 				? tr('openToRefresh', { age })
@@ -639,10 +649,10 @@
 		if (lastAlertLevel !== null && alertLevel > lastAlertLevel) {
 			const name = tightest.prefix === 'binding' ? `${bucket.label} ${windowName(bucket.window)}`
 				: tr(tightest.prefix === 'session' ? 'sessionShort' : 'weeklyShort');
-			announce(`${name}: ${alertLevel === 2 ? tr('limitReached') : pctLeftText(tightest.pct)}`);
+			announce(`${name}: ${alertLevel === 2 ? tr('limitReached') : pctText(tightest.pct)}`);
 		}
 		lastAlertLevel = alertLevel;
-		$('empty').hidden = readable || snapshot?.state === 'no-limits';
+		$('empty').hidden = readable || isRefused() || snapshot?.state === 'no-limits';
 		$('empty').textContent = fetchProblem() || `${tr('noUsage')} ${tr('noUsageReload')}`;
 		$('open-claude').hidden = $('empty').hidden;
 		const noLimits = $('no-limits');
@@ -656,22 +666,31 @@
 		renderSponsoredSlot(usage);
 
 		for (const input of document.querySelectorAll('[data-setting]')) {
-			input.checked = !!settings[input.dataset.setting];
+			const key = input.dataset.setting;
+			// Older versions could also turn busy hours off in the list.
+			input.checked = !!settings[key] && !(key === 'showPeak' && settings.peakMode === 'off');
 		}
 	}
 
 	$('details').addEventListener('toggle', () => renderExtras(snapshot?.usage || null));
 
-	async function saveSettings(opts) {
+	/** Save, or put the control back and say beside it that it failed. */
+	async function saveSettings(control) {
 		$('settings-undo').hidden = true; // undo covers only the last replacement
+		setStatus('save-status', '');
 		if (demo) return;
 		try {
-			await storeWrite({ ccSettings: settings }, opts);
+			await storeWrite({ ccSettings: settings });
 		} catch (err) {
 			// Not saved: show what is really in force, not the choice.
 			console.warn('Claude Counter: settings not saved', err);
 			const stored = await ext.storage.local.get(['ccSettings']).catch(() => null);
 			if (stored) settings = shared.normalizeSettings(stored.ccSettings);
+			// After the whole row, never inside a side-by-side pair.
+			const row = ['.block-label', '.price-row', 'label'].map((sel) => control?.closest?.(sel)).find(Boolean);
+			(row || control)?.after?.($('save-status'));
+			setStatus('save-status', tr('saveFailed'));
+			announce(tr('saveFailed'));
 		}
 	}
 
@@ -749,7 +768,7 @@
 		if (!settingsBefore) return;
 		settings = settingsBefore;
 		settingsBefore = null;
-		await saveSettings();
+		await saveSettings($('settings-undo'));
 		render();
 	});
 	const NOTIFY_KEYS = ['alerts', 'queueReminder', 'resetAlerts', 'weeklyDigest'];
@@ -775,7 +794,8 @@
 				return;
 			}
 			settings = { ...settings, [key]: input.checked };
-			await saveSettings();
+			if (key === 'showPeak' && input.checked && settings.peakMode === 'off') settings.peakMode = 'pacific';
+			await saveSettings(input);
 			render();
 		});
 	}
@@ -786,13 +806,13 @@
 	$('reset-alert').addEventListener('click', async () => {
 		if (settings.queueReminder) {
 			settings = { ...settings, queueReminder: false };
-			await saveSettings();
+			await saveSettings($('reset-alert'));
 			render();
 			return;
 		}
 		if (!(await allowAlerts($('reset-alert')))) return;
 		settings = { ...settings, queueReminder: true };
-		await saveSettings();
+		await saveSettings($('reset-alert'));
 		render();
 	});
 
@@ -903,15 +923,15 @@
 			skipped ? shared.t('importSkipped', locale) : '', extra].filter(Boolean).join(' '));
 		return true;
 	}
-	$('language').addEventListener('change', async () => { settings = { ...settings, language: $('language').value }; await saveSettings(); render(); });
+	$('language').addEventListener('change', async () => { settings = { ...settings, language: $('language').value }; await saveSettings($('language')); render(); });
 	$('badge-mode').addEventListener('change', async () => {
 		settings = { ...settings, badgeMode: $('badge-mode').value };
-		await saveSettings(); render();
+		await saveSettings($('badge-mode')); render();
 	});
 	const savePrice = async () => {
 		const price = parseFloat($('plan-price').value);
 		settings = shared.normalizeSettings({ ...settings, planPrice: price > 0 ? price : null, planCurrency: $('plan-currency').value || 'USD' });
-		await saveSettings(); render();
+		await saveSettings($('plan-price')); render();
 	};
 	$('plan-price').addEventListener('change', savePrice);
 	$('plan-currency').addEventListener('change', savePrice);
@@ -921,7 +941,7 @@
 		const ok = typed.length > 0 && typed.every((n) => n > 0 && n <= 100);
 		if (ok) {
 			settings = shared.normalizeSettings({ ...settings, alertThresholds: typed });
-			await saveSettings();
+			await saveSettings($('alert-thresholds'));
 		} else {
 			$('thresholds-label').after?.($('hours-status'));
 			announce(tr('thresholdsInvalid'));
@@ -933,11 +953,11 @@
 
 	$('usage-display').addEventListener('change', async () => {
 		settings = { ...settings, usageDisplay: $('usage-display').value };
-		await saveSettings(); render();
+		await saveSettings($('usage-display')); render();
 	});
 	$('effort-level').addEventListener('change', async () => {
 		settings = { ...settings, effortLevel: $('effort-level').value };
-		await saveSettings(); render();
+		await saveSettings($('effort-level')); render();
 	});
 	/** Save number fields together, or keep them as typed and say why. */
 	function numberGroup(ids, valid, errorKey, patch) {
@@ -952,7 +972,7 @@
 			setStatus('hours-status', ok ? '' : tr(errorKey));
 			if (!ok) { announce(tr(errorKey)); return; }
 			settings = shared.normalizeSettings({ ...settings, ...patch(...values) });
-			await saveSettings(); render();
+			await saveSettings($(ids[0])); render();
 		};
 		for (const id of ids) $(id).addEventListener('change', save);
 	}
@@ -967,7 +987,7 @@
 		// Choosing "5–11 Pacific" means exactly that: drop custom hours.
 		const { peakStartHour, peakEndHour } = mode === 'pacific' ? shared.DEFAULT_SETTINGS : settings;
 		settings = shared.normalizeSettings({ ...settings, peakMode: mode, peakStartHour, peakEndHour });
-		await saveSettings(); render();
+		await saveSettings($('peak-mode')); render();
 	});
 	numberGroup(['work-start', 'work-end'], validHours, 'hoursInvalid',
 		(start, end) => ({ workStartHour: start, workEndHour: end }));
@@ -983,7 +1003,7 @@
 	});
 	$('theme-mode').addEventListener('change', async () => {
 		settings = shared.normalizeSettings({ ...settings, theme: $('theme-mode').value });
-		await saveSettings(); render();
+		await saveSettings($('theme-mode')); render();
 	});
 
 	// Copy summary / redacted diagnostics / one-file backup.
@@ -1020,10 +1040,15 @@
 		download('claude-counter-backup.json', JSON.stringify(backup, null, 2) + '\n', 'application/json');
 		detailsStatus(tr('backupExported'));
 	});
+	let pendingBackup = null; // read and shown, waiting for Import or Cancel
 	function showBackupPreview(parsed) {
+		pendingBackup = parsed;
 		$('import-preview').hidden = !parsed;
 	}
-	$('import-cancel').addEventListener('click', () => showBackupPreview(null));
+	$('import-cancel').addEventListener('click', () => {
+		showBackupPreview(null);
+		$('import-backup').focus?.(); // the button that had it is gone
+	});
 	$('import-backup').addEventListener('change', async (e) => {
 		const file = e.target.files?.[0];
 		e.target.value = ''; // allow re-importing the same file
@@ -1039,12 +1064,19 @@
 			detailsStatus(shared.t('backupBad', locale));
 			return;
 		}
-		// Say what the file holds, then merge it (one step, as before).
+		// Asked now, so that Import can prompt straight from its click.
+		parsed.notifyHeld = demo || !ext?.permissions
+			|| await ext.permissions.contains({ permissions: ['notifications'] }).catch(() => false);
+		// Say what the file holds; nothing changes until Import.
 		const date = parsed.exportedAtMs ? new Date(parsed.exportedAtMs).toLocaleDateString(locale) : file.name || 'JSON';
 		$('import-summary').textContent = tr('importPreview', { date, points: parsed.history?.length || 0 });
-		$('import-preview').hidden = false;
-		$('import-confirm').hidden = true;
-		$('import-cancel').hidden = true;
+		showBackupPreview(parsed);
+		$('import-confirm').focus?.();
+	});
+	$('import-confirm').addEventListener('click', async () => {
+		const parsed = pendingBackup;
+		if (!parsed) return; // second half of a double-click
+		pendingBackup = null;
 		// Merge, never blind-replace: history/profiles union through
 		// the same storage contract as every other write.
 		const write = {};
@@ -1053,18 +1085,18 @@
 			write.ccSettings = parsed.settings;
 			// Notification toggles arriving via backup still need the
 			// optional permission, asked for only when not already held.
-			if (!demo && ext?.permissions && NOTIFY_KEYS.some((k) => parsed.settings[k])) {
-				const held = await ext.permissions.contains({ permissions: ['notifications'] }).catch(() => false);
-				if (!held && !(await requestNotifications())) {
-					write.ccSettings = { ...parsed.settings, ...Object.fromEntries(NOTIFY_KEYS.map((k) => [k, false])) };
-					alertsNote = shared.t('notifyDenied', locale);
-				}
+			if (!parsed.notifyHeld && NOTIFY_KEYS.some((k) => parsed.settings[k]) && !(await requestNotifications())) {
+				write.ccSettings = { ...parsed.settings, ...Object.fromEntries(NOTIFY_KEYS.map((k) => [k, false])) };
+				alertsNote = shared.t('notifyDenied', locale);
 			}
 		}
 		if (parsed.history) write.ccHistory = shared.mergeHistory(history, parsed.history);
 		if (parsed.profiles) write.ccProfiles = shared.mergeProfiles(profiles || {}, parsed.profiles);
 		const before = settings;
 		const saved = await finishImport('details-status', 'backupImported', write, parsed.history, alertsNote);
+		showBackupPreview(null);
+		$('import-backup').focus?.();
+		announce($('details-status').textContent);
 		if (saved && parsed.settings) { offerUndo(before, $('details-status')); render(); }
 	});
 

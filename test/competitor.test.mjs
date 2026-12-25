@@ -510,7 +510,7 @@ test('in-page: a binding model cap is paced on its own numbers', () => {
 		buckets: [{ key: 'seven_day_opus', label: 'Opus', pct: 88, resets_at: resets, window_hours: 168 }]
 	}, Date.now());
 	assert.match(ui.bucketUsageSpan.textContent, /^Opus weekly 12% left · Resets /);
-	assert.match(ui.paceSpan.textContent, /Burning too fast/); // weekly alone is on track
+	assert.match(ui.paceSpan.textContent, /May run out in ~/); // weekly alone is on track
 });
 
 const capped = (opus, extra = {}) => ({

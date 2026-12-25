@@ -846,3 +846,32 @@ test('limit refused: an unrelated error is not saved as a reached limit', async 
 	await app.clock.advance(1500);
 	assert.equal(app.writes('ccSnapshot').at(-1).state, 'limit-refused');
 });
+
+test('limit refused: the page is told at once, other tabs follow, an account switch drops it', async () => {
+	const refusals = (app) => { const seen = []; app.ui.setRefused = (r) => seen.push(r && plain(r)); return seen; };
+	const app = await startMain({ path: '/new' });
+	const seen = refusals(app);
+	const resetsAtMs = app.clock.now() + HOUR;
+	app.handlers['cc:limit_refused']({ error: { resets_at: iso(resetsAtMs) }, status: null });
+	assert.deepEqual(seen, [{ at: app.clock.now(), resetsAtMs }]);
+	app.document.cookie = 'lastActiveOrg=org-b';
+	await app.navigate('/recents');
+	assert.equal(seen.at(-1), null);
+	// Another tab's refusal arrives through storage, for this account only.
+	const snap = (orgId) => ({ ccSnapshot: { newValue: { usage: null, state: 'limit-refused', updatedAt: 1, fetchedAt: 5, resetsAtMs, orgId } } });
+	app.changed(snap('org-a'));
+	assert.equal(seen.at(-1), null);
+	app.changed(snap('org-b'));
+	assert.deepEqual(seen.at(-1), { at: 5, resetsAtMs });
+});
+
+test('export: no data at all is reported on the page', async () => {
+	const app = await startMain();
+	let failed = 0;
+	app.ui.showExportFailed = () => { failed++; };
+	const done = app.ui.onExportConversation();
+	await settle();
+	app.conversationCalls.at(-1).reject(new Error('offline'));
+	await done;
+	assert.equal(failed, 1);
+});

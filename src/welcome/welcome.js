@@ -75,6 +75,10 @@
 		const stored = await ext.storage.local.get(['ccSnapshot', 'ccSettings']);
 		const s = stored?.ccSettings || {};
 		applyLanguage(s.language || null);
+		// Auto follows the system: no attribute, as in the popup.
+		const root = document.documentElement;
+		if (s.theme === 'light' || s.theme === 'dark') root.dataset.theme = s.theme;
+		else if (root.dataset) delete root.dataset.theme;
 		// A plan that reports no limits has still connected.
 		setStep('open', !!stored?.ccSnapshot?.usage || stored?.ccSnapshot?.state === 'no-limits');
 		setStep('alerts', !!(s.alerts || s.resetAlerts || s.queueReminder || s.weeklyDigest));
@@ -99,6 +103,10 @@
 				write: { ccSettings: { ...shared.normalizeSettings(ccSettings), alerts: true } }
 			});
 			if (!res?.ok) throw new Error(res?.error);
+			const thresholds = shared.normalizeSettings(ccSettings).alertThresholds.map((n) => `${n}%`).join(' / ');
+			say('stepDone');
+			status.textContent += ` · ${shared.tf('alertsAt', document.documentElement.lang, { thresholds })}`;
+			status.focus?.(); // the button that had it is hidden once alerts are on
 		} catch { say('saveFailed'); }
 	}
 	// Pin state is only observable where action.getUserSettings

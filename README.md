@@ -124,7 +124,7 @@ Full policy: [PRIVACY.md](./PRIVACY.md).
   forecasts, breakdowns, and copy/export tools, including redacted
   diagnostics for bug reports and a one-file settings/history backup.
 - **Settings:** what to show, popup theme (auto/light/dark), language,
-  and alerts up front, with Forecast and Advanced collapsed below.
+  and alerts up front, with Details and forecast and Advanced collapsed below.
 - **Languages:** English, German, French, Spanish, Portuguese, and
   Japanese. Some longer estimate sentences in Details are still English
   only.
