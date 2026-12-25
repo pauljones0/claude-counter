@@ -49,6 +49,15 @@ git tag vX.Y.Z
 git push origin main vX.Y.Z
 ```
 
+Release a new version number, never `v0.5.0` or `v0.6.0`: those changelog
+sections are old milestones, and tagging one would publish the wrong notes.
+The next release is the section at the top marked `Unreleased`; the script
+fills in its date.
+
+After a release, run the script again with the next version and change that
+heading's date back to `Unreleased`. Builds from source then report a
+different version from the published one.
+
 ## Guidelines
 
 - Keep the privacy story intact: no new network requests, no tracking,
@@ -64,7 +73,8 @@ git push origin main vX.Y.Z
   as estimates, and update `store/*/description.txt` and README together.
 - Never mock up claude.ai in an image. Real captures follow
   `docs/SCREENSHOT_SHOTLIST.md`; `node scripts/screenshots.mjs` only
-  renders popup and welcome drafts with demo data into `dist/`.
+  renders popup and welcome drafts with demo data into `dist/` (add
+  `--readme` to refresh `screenshot.png`).
 - Match the existing style: tabs, `cc-` prefixed classes, comments that
   explain why.
 - Original code only — do not copy code from other extensions.

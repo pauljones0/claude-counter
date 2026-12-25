@@ -51,7 +51,10 @@ Ordinary bugs belong in
   `innerHTML`, `outerHTML`, `srcdoc`, `DOMParser`, `eval`, and the other
   HTML-parsing and code-running calls listed in `test/guards.test.mjs`.
 - No ads or sponsored content are shown. The source has an unused module
-  for one, off by default, with no setting or visible UI.
+  for one, switched off by a constant in the code (`SPONSORED.enabled` in
+  `src/shared/usage.js`), with no setting or visible UI. Saved settings can
+  include its two unused keys, `showSponsored` (default `true`) and
+  `sponsoredDismissed`; neither can switch it on.
 
 ## Threat model
 

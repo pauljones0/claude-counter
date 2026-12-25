@@ -23,8 +23,13 @@ Firefox pack, and `package.json`.
 - Privacy policy: https://github.com/pauljones0/claude-counter/blob/main/PRIVACY.md
 - Mature content: no
 
-Keep the copy natural. Google's spam FAQ advises fewer than five uses of
-any one keyword, and no lists of brands or competing products.
+Keep the copy natural. Google's
+[spam FAQ](https://developer.chrome.com/docs/webstore/program-policies/spam-faq)
+advises against repeating a word more than five times in the description
+unless its use is critical, and against long lists of brands. It names no
+exemption for product names or URLs. In `description.txt`, "Claude" as a word
+appears only in the first line and the product name; the other matches are the
+site address, the source link, and the support email. Keep it that way.
 
 ## Images
 
@@ -33,7 +38,8 @@ any one keyword, and no lists of brands or competing products.
   because they included a mock of claude.ai, repeated views, and tiles with
   no product UI. Capture five screenshots and two tiles by following
   [`docs/SCREENSHOT_SHOTLIST.md`](../../docs/SCREENSHOT_SHOTLIST.md), and
-  save them in `store/chrome/assets/`.
+  save them in `store/chrome/assets/`. Chrome requires only the icon and one
+  screenshot, but lists extensions without a small tile after those with one.
 
 ## Single purpose
 
@@ -57,10 +63,24 @@ claude.ai and the toolbar popup.
 
 - Nothing is sent to the developer or any third party. No sale, no ads, no
   analytics.
-- Handled on the device: chat and draft text (in memory only), usage
-  numbers, account and chat IDs, and project names. Do not describe this
-  as "accesses no user data". Read the form's current definitions before
-  answering, and match `PRIVACY.md`.
+- Google counts data handled only on the device, so do not answer "accesses
+  no user data".
+- Suggested answers by category. Check each against the form's current
+  names and definitions, and match `PRIVACY.md`:
+
+  | Category | Answer | Why |
+  |---|---|---|
+  | Website content | Yes | Open chat, draft, and usage numbers on claude.ai |
+  | Personal communications | Yes | Chat text is read, in memory only |
+  | Personally identifiable information | Yes | Account and chat IDs, project names |
+  | User activity | Yes | Reads claude.ai's own network responses; keeps usage history |
+  | Financial and payment information | Yes, to be safe | Credits and API spending if the account has them; optional plan price |
+  | Authentication information | No | Uses the existing login; reads only the `lastActiveOrg` cookie, an account ID |
+  | Health, location, web history | No | Not read |
+
+- Limited Use: Google requires a public statement on the homepage or one
+  click from it. It is in `PRIVACY.md` under "Limited Use", linked from the
+  README. Re-read it before certifying.
 - No ads or sponsored content are shown in the extension.
 
 ## Reviewer notes
@@ -69,13 +89,16 @@ any chat: the counter appears by the message box and the popup fills in. An
 account that reports no limits shows a "no limits" message by design.
 `src/vendor/o200k_base.js` is an unmodified, minified copy of a published
 npm file; its version, URL, and checksum are in `THIRD_PARTY_NOTICES.md`.
+No ads or sponsored content are shown. The source has an unused module for a
+sponsored line, switched off by a constant (`SPONSORED.enabled: false` in
+`src/shared/usage.js`). No setting or remote value can turn it on.
 
 ## Pre-submit checklist
 
 - [ ] Version bumped, changelog updated, `build.sh` run, SHA256SUMS checked
 - [ ] Unzipped package loaded in Chrome: popup, badge, bars on claude.ai,
       token count, floating fallback
-- [ ] All seven images captured and the shot list's final checks passed
+- [ ] Five screenshots and any tiles made, and the shot list's final checks passed
 - [ ] The privacy policy URL shows the same text as this release's
       `PRIVACY.md`, and the privacy answers match it
 - [ ] README's "Published versions are older" note updated or removed

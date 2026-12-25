@@ -78,6 +78,13 @@ numbers file you export, or data that Claude Code passes to them on your
 computer. They make no network requests. The numbers file leaves out
 account and chat IDs, project and organization names, and your settings.
 
+## Limited Use
+
+Claude Counter's use of the data it handles complies with the
+[Chrome Web Store User Data Policy](https://developer.chrome.com/docs/webstore/program-policies/limited-use),
+including the Limited Use requirements. The data is used only to show your
+usage, is never sold, and goes to no one but claude.ai itself.
+
 ## No ads or sponsored content
 
 Claude Counter does not show ads or sponsored content. If that ever changes,

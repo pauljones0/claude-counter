@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # bump-version.sh — Sync a new version across every place it lives:
 # the three manifests, package.json, package-lock.json, companion/lib.mjs, and the
-# CHANGELOG ([Unreleased] becomes [X.Y.Z] - <date>).
+# CHANGELOG ([Unreleased], or an open "[X.Y.Z] - Unreleased" section, becomes
+# [X.Y.Z] - <date>).
 #
 # Usage: scripts/bump-version.sh 0.5.0
 # Does not commit, tag, or publish anything.
@@ -50,7 +51,13 @@ notes.append(f"companion/lib.mjs: {version}")
 
 with open("CHANGELOG.md") as f:
     changelog = f.read()
-if f"## [{version}]" in changelog:
+open_heading = f"## [{version}] - Unreleased\n"
+if open_heading in changelog:
+    fresh = "" if "## [Unreleased]" in changelog else "## [Unreleased]\n\n"
+    pending["CHANGELOG.md"] = changelog.replace(
+        open_heading, f"{fresh}## [{version}] - {date.today().isoformat()}\n", 1)
+    notes.append(f"CHANGELOG.md: [{version}] dated today")
+elif f"## [{version}]" in changelog:
     notes.append("CHANGELOG.md: entry already present, left as-is")
 elif "## [Unreleased]" in changelog:
     changelog = changelog.replace(

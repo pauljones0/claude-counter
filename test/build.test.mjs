@@ -142,6 +142,14 @@ test('bump-version: syncs every version, changes nothing else, rejects bad input
 	});
 	assert.match(readFileSync(join(dir, 'CHANGELOG.md'), 'utf8'),
 		/## \[Unreleased\]\n\n## \[98\.76\.54\] - \d{4}-\d\d-\d\d\n\n- Something\./);
+
+	// A section already opened for this version gets its date, once.
+	writeFileSync(join(dir, 'CHANGELOG.md'), '# Changelog\n\n## [98.76.54] - Unreleased\n\n- Something.\n');
+	for (let run = 0; run < 2; run++) {
+		ok(sh(dir, 'bash scripts/bump-version.sh 98.76.54'));
+		assert.match(readFileSync(join(dir, 'CHANGELOG.md'), 'utf8'),
+			/^# Changelog\n\n## \[Unreleased\]\n\n## \[98\.76\.54\] - \d{4}-\d\d-\d\d\n\n- Something\.\n$/);
+	}
 });
 
 test('bump-version: a missing pattern changes nothing at all', (t) => {

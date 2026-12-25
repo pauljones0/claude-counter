@@ -2,10 +2,10 @@ See how much Claude you have left, without leaving the chat.
 
 Claude Counter is an independent browser extension for claude.ai. It is not affiliated with Anthropic.
 
-The toolbar popup leads with roughly how many messages you have left, then quiet session (5-hour) and weekly (7-day) bars showing percent left and when each limit resets. If a per-model cap runs out first, it gets its own bar. On claude.ai the same bars sit under the message box, with an approximate token count and a cache timer.
+The toolbar popup leads with roughly how many messages you have left, then quiet session (5-hour) and weekly (7-day) bars showing percent left and when each limit resets. If a per-model cap runs out first, it gets its own bar. In the chat, the same bars sit under the message box, with an approximate token count and a cache timer.
 
 WHAT YOU GET
-- Messages-left estimate from your own recent usage (labelled as an estimate)
+- Rough messages-left estimate from your own recent usage
 - Session and weekly bars with reset times
 - Per-model caps when they are reported for your account
 - Toolbar badge with the lowest percent left, and an Alt+Shift+C shortcut
@@ -16,13 +16,13 @@ WHAT YOU GET
 - English, German, French, Spanish, Portuguese, and Japanese (some longer estimate notes are English only)
 
 HOW THE NUMBERS WORK
-Usage bars use the percentages claude.ai reports for your account. If it reports no limits, there are no bars to show. Token counts use a packaged general-purpose tokenizer, not Anthropic's, so they are approximate. Messages-left, pace, and busy-hours notes are local estimates. They can be wrong when chats are long, attachments are large, or the model changes.
+Usage bars use the percentages the site reports for your account. If it reports no limits, there are no bars to show. Token counts use a packaged general-purpose tokenizer, not Anthropic's, so they are approximate. Messages-left, pace, and busy-hours notes are local estimates. They can be wrong when chats are long, attachments are large, or the model changes.
 
 PRIVACY
-- Runs only on https://claude.ai
-- Talks only to claude.ai, using the session you already have
+- Runs only on https://claude.ai and talks to no other site, using the session you already have
 - Reads your usage numbers, the open chat, and your draft on your device to count tokens; chat and draft text is never saved or sent elsewhere
-- No Claude Counter servers, no tracking, no ads network
+- No servers of our own and no tracking
+- No ads or sponsored content
 - Settings and history stay in the browser; history can include chat and account IDs and project names, and you can clear it or turn it off
 - Notifications are optional and requested only if you turn an alert on or import a backup that has alerts on
 - Open source: https://github.com/pauljones0/claude-counter
@@ -30,9 +30,5 @@ PRIVACY
 FOR TERMINAL USERS
 Optional companion scripts in the source repository show your limits in a statusline or an MCP client. They run locally and are not part of this extension.
 
-No ads or sponsored content.
-
 SUPPORT
 claudecounter@pauljones0.uk
-
-Independent tool, not affiliated with Anthropic.

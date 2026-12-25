@@ -5,7 +5,7 @@ Claude Counter es una extensión de navegador independiente para claude.ai. No e
 La ventana de la extensión muestra primero cuántos mensajes te quedan aproximadamente y, debajo, barras discretas de sesión (5 horas) y semana (7 días) con el porcentaje restante y la hora de reinicio. Si el límite de un modelo concreto se agota antes, tiene su propia barra. En claude.ai, las mismas barras aparecen bajo el cuadro de mensaje, con un recuento aproximado de tokens y un temporizador de caché.
 
 QUÉ INCLUYE
-- Estimación de mensajes restantes a partir de tu propio uso reciente (marcada como estimación)
+- Estimación de mensajes restantes a partir de tu propio uso reciente
 - Barras de sesión y semana con horas de reinicio
 - Límites por modelo cuando se indican para tu cuenta
 - Insignia con el porcentaje restante más bajo y atajo Alt+Shift+C
@@ -22,17 +22,14 @@ PRIVACIDAD
 - Funciona solo en https://claude.ai
 - Se comunica solo con claude.ai, con la sesión que ya tienes abierta
 - Lee tus datos de uso, el chat abierto y tu borrador en tu dispositivo para contar tokens; el texto del chat y del borrador nunca se guarda ni se envía a otro sitio
-- Sin servidores de Claude Counter, sin rastreo, sin redes de publicidad
+- Sin servidores de Claude Counter y sin rastreo
+- Sin anuncios ni contenido patrocinado
 - Los ajustes y el historial se quedan en el navegador; el historial puede incluir identificadores de chat y de cuenta y nombres de proyectos, y puedes borrarlo o desactivarlo
-- Las notificaciones son opcionales y solo se piden si activas una alerta
+- Las notificaciones son opcionales y solo se piden si activas una alerta o importas una copia de seguridad con alertas activadas
 - Código abierto: https://github.com/pauljones0/claude-counter
 
 PARA USUARIOS DE TERMINAL
 Unos scripts opcionales del repositorio de código muestran tus límites en una línea de estado o en un cliente MCP. Se ejecutan localmente y no forman parte de esta extensión.
 
-Sin anuncios ni contenido patrocinado.
-
 AYUDA
 claudecounter@pauljones0.uk
-
-Herramienta independiente, no afiliada a Anthropic.
