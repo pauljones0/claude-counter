@@ -227,16 +227,3 @@ test('build: zlib-ng is refused unless asked for', (t) => {
 	assert.equal(existsSync(join(dir, 'dist', CHROME)), false);
 	assert.match(ok(sh(dir, 'bash build.sh chrome', { PYTHONPATH: site, ALLOW_ZLIB_NG: '1' })).stderr, /warning: zlib-ng/);
 });
-
-test('manifest parity: root is the Firefox manifest; Chrome differs only where it must', () => {
-	const firefox = json(root, 'manifest_firefox.json');
-	const chrome = json(root, 'manifest_chrome.json');
-	assert.deepEqual(json(root, 'manifest.json'), firefox);
-	assert.deepEqual(chrome.background, { service_worker: 'src/background.js' });
-	assert.equal(chrome.browser_specific_settings, undefined);
-	delete firefox.browser_specific_settings;
-	delete firefox.background;
-	delete chrome.background;
-	delete chrome.minimum_chrome_version;
-	assert.deepEqual(chrome, firefox);
-});

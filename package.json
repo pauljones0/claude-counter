@@ -1,4 +1,8 @@
 {
+  "bugs": {
+    "url": "https://github.com/pauljones0/claude-counter/issues",
+    "email": "claudecounter@pauljones0.uk"
+  },
   "description": "See your Claude usage limits on claude.ai: session and weekly bars, reset times, messages left, token count, and cache timer.",
   "devDependencies": {
     "@eslint/js": "^9.0.0",
@@ -7,9 +11,26 @@
   "engines": {
     "node": ">=20"
   },
+  "homepage": "https://github.com/pauljones0/claude-counter",
+  "keywords": [
+    "claude",
+    "claude-ai",
+    "usage-limits",
+    "usage-tracker",
+    "token-counter",
+    "browser-extension",
+    "chrome-extension",
+    "firefox-addon",
+    "statusline",
+    "mcp-server"
+  ],
   "license": "MIT",
   "name": "claude-counter",
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pauljones0/claude-counter.git"
+  },
   "scripts": {
     "calibrate": "node scripts/calibrate.mjs",
     "coverage": "node --test --experimental-test-coverage --test-coverage-include=src/** --test-coverage-include=companion/** --test-coverage-exclude=src/vendor/** --test-coverage-lines=92 --test-coverage-branches=76 --test-coverage-functions=86 test/*.test.mjs",

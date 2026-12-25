@@ -92,7 +92,8 @@ account and chat IDs, project and organization names, and your settings.
 Claude Counter's use of the data it handles complies with the
 [Chrome Web Store User Data Policy](https://developer.chrome.com/docs/webstore/program-policies/limited-use),
 including the Limited Use requirements. The data is used only to show your
-usage, is never sold, and goes to no one but claude.ai itself.
+usage and to make the files you ask for, is never sold, and goes to no one
+but claude.ai itself.
 
 ## No ads or sponsored content
 

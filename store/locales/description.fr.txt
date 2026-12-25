@@ -1,6 +1,6 @@
 Voyez ce qu’il vous reste de Claude sans quitter la conversation.
 
-Claude Counter est une extension de navigateur indépendante pour claude.ai. Elle n’est pas affiliée à Anthropic.
+Claude Counter est une extension de navigateur indépendante qui affiche vos limites d’utilisation sur claude.ai. Elle n’est pas affiliée à Anthropic.
 
 La fenêtre de l’extension affiche d’abord le nombre approximatif de messages restants, puis des barres discrètes pour la session (5 heures) et la semaine (7 jours), avec le pourcentage restant et l’heure de réinitialisation. Si la limite propre à un modèle est atteinte en premier, elle a sa propre barre. Sur claude.ai, les mêmes barres apparaissent sous la zone de message, avec un nombre approximatif de tokens et un minuteur de cache.
 
@@ -11,6 +11,7 @@ FONCTIONNALITÉS
 - Badge avec le plus faible pourcentage restant, et raccourci Alt+Shift+C
 - Nombre approximatif de tokens et compte à rebours du cache dans la conversation
 - Estimation de la taille des longs brouillons avant l’envoi
+- Bouton de téléchargement qui enregistre la conversation ouverte dans un fichier Markdown, créé sur votre appareil quand vous cliquez
 - Alertes facultatives (désactivées tant que vous ne les activez pas)
 - Historique d’utilisation local (jusqu’à 90 jours), export et sauvegarde
 - Anglais, allemand, français, espagnol, portugais et japonais (certaines notes d’estimation plus longues sont en anglais uniquement)
@@ -21,7 +22,7 @@ Les barres utilisent les pourcentages que claude.ai indique pour votre compte. S
 CONFIDENTIALITÉ
 - Fonctionne uniquement sur https://claude.ai
 - Communique uniquement avec claude.ai, via votre session existante
-- Lit vos chiffres d’utilisation, la conversation ouverte et votre brouillon sur votre appareil pour compter les tokens ; le texte des conversations et des brouillons n’est jamais enregistré ni envoyé ailleurs
+- Lit vos chiffres d’utilisation, la conversation ouverte et votre brouillon sur votre appareil pour compter les tokens ; le texte des conversations et des brouillons n’est jamais envoyé ailleurs, et n’est enregistré que si vous téléchargez la conversation
 - Aucun serveur Claude Counter, aucun pistage
 - Aucune publicité ni contenu sponsorisé
 - Les réglages et l’historique restent dans le navigateur ; l’historique peut contenir des identifiants de conversation et de compte et des noms de projets, et vous pouvez l’effacer ou le désactiver

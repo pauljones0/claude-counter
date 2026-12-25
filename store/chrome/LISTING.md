@@ -13,7 +13,9 @@ Firefox pack, and `package.json`.
 
 ## Listing fields
 - Name: Claude Counter
-- Description: paste `description.txt` (plain text, no Markdown)
+- Description: paste `description.txt` (plain text, no Markdown). Other
+  languages: `store/locales/description.*.txt`; use `pt` for both pt_BR and
+  pt_PT.
 - Category: Productivity / Tools
 - Language: English. The package also localizes the name and summary in
   German, French, Spanish, Portuguese (pt_BR, pt_PT), and Japanese.
@@ -29,7 +31,9 @@ advises against repeating a word more than five times in the description
 unless its use is critical, and against long lists of brands. It names no
 exemption for product names or URLs. In `description.txt`, "Claude" as a word
 appears only in the first line and the product name; the other matches are the
-site address, the source link, and the support email. Keep it that way.
+site address, the source link, and the support email. Keep it that way;
+`test/distribution.test.mjs` fails above five uses of "Claude" or "usage",
+links included.
 
 ## Images
 
@@ -43,8 +47,10 @@ site address, the source link, and the support email. Keep it that way.
 
 ## Single purpose
 
-Show Claude usage limits, pace, and token/context estimates inside
-claude.ai and the toolbar popup.
+Help you keep track of your Claude usage and the chat you have open on
+claude.ai: limits, pace, and token/context estimates on the page and in the
+toolbar popup, with local copies of that data (usage history, or the open
+chat as Markdown) when you ask for them.
 
 ## Permission justifications
 
@@ -54,8 +60,8 @@ claude.ai and the toolbar popup.
   when an alert is turned on, or a backup with alerts on is imported.
 - **Host access, `https://claude.ai/*`:** draws the usage UI. Reads usage
   responses, the open chat, and the current draft to count tokens, and the
-  `lastActiveOrg` cookie to pick the right account. Requests go to
-  claude.ai only.
+  `lastActiveOrg` cookie to pick the right account. The download button
+  saves the open chat as a Markdown file. Requests go to claude.ai only.
 - **Remote code:** none. All scripts, including the tokenizer, ship in the
   package.
 
@@ -87,6 +93,10 @@ claude.ai and the toolbar popup.
 Needs a signed-in claude.ai account; no Claude Counter account exists. Open
 any chat: the counter appears by the message box and the popup fills in. An
 account that reports no limits shows a "no limits" message by design.
+The download icon by the token count is on by default (Settings can hide
+it). On click it asks claude.ai for the open chat again and saves it as a
+Markdown file through a local blob URL. It needs no `downloads` permission,
+and the file is not uploaded anywhere.
 `src/vendor/o200k_base.js` is an unmodified, minified copy of a published
 npm file; its version, URL, and checksum are in `THIRD_PARTY_NOTICES.md`.
 No ads or sponsored content are shown. The source has an unused module for a
