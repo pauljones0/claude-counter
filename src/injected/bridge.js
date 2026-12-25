@@ -93,14 +93,12 @@
 		return '';
 	}
 
-	/** The account and chat a request was made for; null when unknown. */
 	function chatFromUrl(url) {
 		const [, orgId, conversationId] = url
 			.match(/^https:\/\/claude\.ai\/api\/organizations\/([^/?#]+)(?:\/chat_conversations\/([^/?#]+))?/) || [];
 		return { orgId: isId(orgId) ? orgId : null, conversationId: isId(conversationId) ? conversationId : null };
 	}
 
-	/** Does this error body say a usage limit was hit? */
 	function isLimitError(json) {
 		const type = String(json?.error?.type ?? json?.type ?? '').toLowerCase();
 		return /rate_?limit|limit_?refused|usage_?limit|quota/.test(type) || !!json?.error?.resets_at;
@@ -138,15 +136,12 @@
 		return JSON.parse(text);
 	}
 
-	/** Own properties of `o` named in `keys`. */
 	const pick = (o, keys) => Object.fromEntries(keys.filter((k) => Object.hasOwn(o, k)).map((k) => [k, o[k]]));
 	const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 	const isMedia = (item) => item?.type === 'image' || item?.type === 'document';
 	const USAGE_KEYS = ['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'];
 	const MEDIA_KEYS = ['width', 'height', 'pages', 'page_count', 'size', 'file_size', 'file_name', 'mime'];
 
-	/** A content block without what is neither counted nor exported:
-	 * thinking, image and document data, citations, signatures. */
 	function trimBlock(item) {
 		if (!isObject(item) || item.type === 'thinking' || item.type === 'redacted_thinking') return null;
 		if (isMedia(item)) {
@@ -179,7 +174,6 @@
 			...pick(msg, ['uuid', 'parent_message_uuid', 'sender', 'created_at', 'model', 'type', 'is_compaction_summary']),
 			...usage(msg),
 			...(isObject(msg.message) && { message: usage(msg.message) }),
-			// The plain copy matters only when no text block has it.
 			...(content.some((c) => c.type === 'text' && c.text) ? {} : pick(msg, ['text'])),
 			content,
 			attachments: (Array.isArray(msg.attachments) ? msg.attachments : []).filter(isObject)
@@ -187,7 +181,6 @@
 		};
 	}
 
-	/** Messages from the open leaf to the root; all if there is no leaf. */
 	function openBranch(messages, leaf) {
 		const byId = new Map(messages.filter((m) => m.uuid).map((m) => [m.uuid, m]));
 		if (!leaf || !byId.has(leaf)) return messages;
@@ -196,9 +189,6 @@
 		return [...branch].reverse();
 	}
 
-	/** What the counter and the Markdown export read of a chat, and no
-	 * more: replies cross window.postMessage, which any script on the
-	 * page can listen to. Other branches and account data stay behind. */
 	function trimTree(data) {
 		if (!isObject(data)) return null;
 		const messages = (Array.isArray(data.chat_messages) ? data.chat_messages : []).filter(isObject);
@@ -218,7 +208,6 @@
 	let pageTree = null;
 	const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-	/** Returns settle(tree or null): did a waiting request take it? */
 	function trackPageTree(meta) {
 		const entry = { ...meta, tree: null, claimed: false };
 		let settle;
@@ -232,7 +221,6 @@
 		};
 	}
 
-	/** The tree the page itself is loading or just loaded, or null. */
 	async function takePageTree({ orgId, conversationId }) {
 		const find = () => (pageTree?.orgId === orgId && pageTree.conversationId === conversationId ? pageTree : null);
 		if (!find()) await wait(PAGE_TREE_START_MS);
