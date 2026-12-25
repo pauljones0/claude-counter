@@ -2,7 +2,7 @@ Veja quanto ainda resta do Claude sem sair da conversa.
 
 Claude Counter é uma extensão de navegador independente que mostra seus limites de uso no claude.ai. Não é afiliada à Anthropic.
 
-A janela da extensão mostra primeiro quantas mensagens restam, aproximadamente, e depois barras discretas de sessão (5 horas) e semana (7 dias), com a porcentagem restante e o horário de reinício. Se o limite de um modelo específico acabar antes, ele ganha a própria barra. No claude.ai, as mesmas barras ficam abaixo da caixa de mensagem, com uma contagem aproximada de tokens e um temporizador de cache.
+A janela da extensão mostra primeiro quantas mensagens restam, aproximadamente, e depois barras discretas de sessão (5 horas) e semana (7 dias), com a porcentagem restante e o horário de reinício. Se o limite de um modelo específico acabar antes, ele ganha a própria barra. Na conversa, as mesmas barras ficam abaixo da caixa de mensagem, com uma contagem aproximada de tokens e um temporizador de cache.
 
 O QUE INCLUI
 - Estimativa de mensagens restantes com base no seu próprio uso recente
@@ -17,13 +17,12 @@ O QUE INCLUI
 - Inglês, alemão, francês, espanhol, português e japonês (algumas notas de estimativa mais longas estão só em inglês)
 
 DE ONDE VÊM OS NÚMEROS
-As barras usam as porcentagens que o claude.ai informa para a sua conta. Se ele não informar limites, não há barras para mostrar. Os tokens são contados por um tokenizador de uso geral incluído na extensão, não pelo da Anthropic, e são marcados como aproximados. Mensagens restantes, ritmo e notas sobre horários de pico são estimativas locais. Elas podem errar quando as conversas são longas, os anexos são grandes ou o modelo muda.
+As barras usam as porcentagens que o site informa para a sua conta. Se ele não informar limites, não há barras para mostrar. Os tokens são contados por um tokenizador de uso geral incluído na extensão, não pelo da Anthropic, por isso são aproximados. Mensagens restantes, ritmo e notas sobre horários de pico são estimativas locais. Elas podem errar quando as conversas são longas, os anexos são grandes ou o modelo muda.
 
 PRIVACIDADE
-- Funciona apenas em https://claude.ai
-- Comunica-se apenas com o claude.ai, usando a sessão que você já tem
+- Funciona apenas em https://claude.ai e não se comunica com nenhum outro site; usa a sessão que você já tem
 - Lê seus números de uso, a conversa aberta e seu rascunho no seu dispositivo para contar tokens; o texto da conversa e do rascunho nunca é enviado para outro lugar e só é salvo se você baixar a conversa
-- Sem servidores do Claude Counter e sem rastreamento
+- Sem servidores próprios e sem rastreamento
 - Sem anúncios nem conteúdo patrocinado
 - As configurações e o histórico ficam no navegador; o histórico pode incluir identificadores de conversa e de conta e nomes de projetos, e você pode apagá-lo ou desativá-lo
 - As notificações são opcionais e só são solicitadas se você ativar um alerta ou importar um backup com alertas ativados

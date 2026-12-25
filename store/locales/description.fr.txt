@@ -2,7 +2,7 @@ Voyez ce qu’il vous reste de Claude sans quitter la conversation.
 
 Claude Counter est une extension de navigateur indépendante qui affiche vos limites d’utilisation sur claude.ai. Elle n’est pas affiliée à Anthropic.
 
-La fenêtre de l’extension affiche d’abord le nombre approximatif de messages restants, puis des barres discrètes pour la session (5 heures) et la semaine (7 jours), avec le pourcentage restant et l’heure de réinitialisation. Si la limite propre à un modèle est atteinte en premier, elle a sa propre barre. Sur claude.ai, les mêmes barres apparaissent sous la zone de message, avec un nombre approximatif de tokens et un minuteur de cache.
+La fenêtre de l’extension affiche d’abord le nombre approximatif de messages restants, puis des barres discrètes pour la session (5 heures) et la semaine (7 jours), avec le pourcentage restant et l’heure de réinitialisation. Si la limite propre à un modèle est atteinte en premier, elle a sa propre barre. Dans la conversation, les mêmes barres apparaissent sous la zone de message, avec un nombre approximatif de tokens et un minuteur de cache.
 
 FONCTIONNALITÉS
 - Estimation des messages restants d’après votre propre utilisation récente
@@ -17,13 +17,12 @@ FONCTIONNALITÉS
 - Anglais, allemand, français, espagnol, portugais et japonais (certaines notes d’estimation plus longues sont en anglais uniquement)
 
 D’OÙ VIENNENT LES CHIFFRES
-Les barres utilisent les pourcentages que claude.ai indique pour votre compte. S’il n’indique aucune limite, il n’y a pas de barre à afficher. Les tokens sont comptés par un tokenizer généraliste fourni avec l’extension, et non par celui d’Anthropic ; ils sont signalés comme approximatifs. Les messages restants, le rythme et les notes sur les heures chargées sont des estimations locales. Elles peuvent être fausses si les conversations sont longues, si les pièces jointes sont volumineuses ou si le modèle change.
+Les barres utilisent les pourcentages que le site indique pour votre compte. S’il n’indique aucune limite, il n’y a pas de barre à afficher. Les tokens sont comptés par un tokenizer généraliste fourni avec l’extension, et non par celui d’Anthropic ; leur nombre est donc approximatif. Les messages restants, le rythme et les notes sur les heures chargées sont des estimations locales. Elles peuvent être fausses si les conversations sont longues, si les pièces jointes sont volumineuses ou si le modèle change.
 
 CONFIDENTIALITÉ
-- Fonctionne uniquement sur https://claude.ai
-- Communique uniquement avec claude.ai, via votre session existante
+- Fonctionne uniquement sur https://claude.ai et ne communique avec aucun autre site ; utilise votre session existante
 - Lit vos chiffres d’utilisation, la conversation ouverte et votre brouillon sur votre appareil pour compter les tokens ; le texte des conversations et des brouillons n’est jamais envoyé ailleurs, et n’est enregistré que si vous téléchargez la conversation
-- Aucun serveur Claude Counter, aucun pistage
+- Aucun serveur à nous, aucun pistage
 - Aucune publicité ni contenu sponsorisé
 - Les réglages et l’historique restent dans le navigateur ; l’historique peut contenir des identifiants de conversation et de compte et des noms de projets, et vous pouvez l’effacer ou le désactiver
 - Les notifications sont facultatives et demandées seulement si vous activez une alerte ou importez une sauvegarde dont les alertes sont activées

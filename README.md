@@ -56,24 +56,22 @@ pick the file. It is removed when Firefox restarts.
 ## Privacy: local only
 
 - Everything is processed in your browser. There are no Claude Counter
-  servers, no tracking, and no data collection.
-- The extension talks only to `claude.ai`, using your existing session.
-  It reads your usage numbers, and the open chat and your draft so it can
-  count their tokens. Chat and draft text is never saved or sent
-  elsewhere.
-- It reads one claude.ai cookie, `lastActiveOrg`, to ask for the usage of
-  the right account.
-- Settings, the last usage snapshot, and up to 90 days of usage history
-  are stored locally (`storage` permission). History is on by default
-  and can include model names, chat and account IDs, and project names.
-  Clear it in Details, or turn it off in Settings → Advanced.
-- Notifications are an optional permission, requested only if you turn
-  on an alert or import a backup that has alerts on.
-- The code is open source. Our own code ships unminified; the one minified
-  file is the third-party tokenizer
-  ([source and checksum](./THIRD_PARTY_NOTICES.md)).
+  servers, no tracking, and no data collection. The extension talks only
+  to `claude.ai`, using your existing session.
+- Chat and draft text is read to count tokens. It is never sent
+  elsewhere, and is saved only if you download the chat.
+- Usage history (up to 90 days) is on by default and stays on your
+  device. It can include model names, chat and account IDs, and project
+  names. Clear it in Details, or turn it off in Settings → Advanced.
 
-Full policy: [PRIVACY.md](./PRIVACY.md).
+| Permission | Why |
+|---|---|
+| `storage` | Your settings, latest usage reading, and local history |
+| Access to `https://claude.ai/*` | Draw the counter and bars; read usage data, the open chat, and your draft; read the `lastActiveOrg` cookie to pick the right account |
+| `notifications` (optional) | Limit and reset alerts. Requested only if you turn on an alert, or import a backup that has alerts on |
+
+Everything that is saved, including spending and API key names if your
+account reports them: [PRIVACY.md](./PRIVACY.md).
 
 ## How the estimate works, and its limits
 
@@ -116,9 +114,9 @@ Full policy: [PRIVACY.md](./PRIVACY.md).
   timer, usage bars, a cost estimate for longer drafts before you send,
   and a download button that saves the current conversation branch as
   Markdown, generated locally.
-- **Alerts (all opt-in):** threshold alerts (80% / 95% by default),
-  a notification after any limit resets, a one-off reminder at the next
-  reset to continue, and an optional Monday summary. Clicking a
+- **Alerts (all opt-in):** threshold alerts (at 80% and 95% used by
+  default), a notification after any limit resets, a one-off reminder at
+  the next reset to continue, and an optional Monday summary. Clicking a
   notification opens claude.ai. Nothing is ever sent for you.
 - **Details:** usage history trend (local only, capped at 90 days),
   forecasts, breakdowns, and copy/export tools, including redacted
@@ -140,10 +138,15 @@ multi-provider support. Each would break the local-only contract above.
 
 - **Questions or private reports:** claudecounter@pauljones0.uk
 - **Bugs:** [open an issue](https://github.com/pauljones0/claude-counter/issues).
-  Popup → Details → Share & backup → **Copy diagnostics** gives you a
-  redacted report to paste. Issues are public, so leave out chat text and
-  account details.
+  In 0.7.0 and newer, popup → Details → Share & backup → **Copy
+  diagnostics** gives you a redacted report to paste. Issues are public,
+  so leave out chat text and account details.
 - **Security problems:** see [SECURITY.md](./SECURITY.md).
+
+Replies are best effort, with no guaranteed response time.
+
+The steps below are for 0.7.0 and newer. Versions 0.4.3 and older have no
+popup or settings; there, reload the claude.ai tab.
 
 | If you see | Try |
 |---|---|
@@ -152,24 +155,6 @@ multi-provider support. Each would break the local-only contract above.
 | No bars on claude.ai | Check Settings → **Usage bars on claude.ai**, then reload the tab |
 | No messages-left estimate | Keep using Claude for a while; it needs recent local history |
 | No limits reported | Your account sent none, so there is nothing to show |
-
-## How it works
-
-The extension reads Claude's own API traffic in your browser (read-only):
-
-1. **Fetch interception** wraps `window.fetch` in the page context to
-   read usage data from Claude's responses without breaking claude.ai.
-2. **Usage parsing** extracts session/weekly percentages and any
-   per-model limits the payload carries; absent data stays hidden,
-   never shown as zero.
-3. **Token counting** walks the conversation tree and tokenizes visible
-   content with a vendored o200k_base tokenizer, loaded lazily so it
-   does not slow page load.
-4. **DOM injection** attaches the counter UI near the composer, with a
-   floating fallback if claude.ai changes its layout.
-
-State ownership, trust boundary, and failure contract:
-[ARCHITECTURE.md](./ARCHITECTURE.md).
 
 ## Building from source
 
@@ -188,20 +173,14 @@ To run it, unzip the Chrome package from `dist/` and load it as in
 [Install](#install). In Firefox, load the repo's `manifest.json` as a
 temporary add-on.
 
-To send a change, see [CONTRIBUTING.md](./CONTRIBUTING.md). What changed in
-each version is in [CHANGELOG.md](./CHANGELOG.md).
+How it works inside: [ARCHITECTURE.md](./ARCHITECTURE.md). To send a
+change, see [CONTRIBUTING.md](./CONTRIBUTING.md). What changed in each
+version is in [CHANGELOG.md](./CHANGELOG.md). Our own code ships
+unminified; the one minified file is the third-party tokenizer
+([source and checksum](./THIRD_PARTY_NOTICES.md)).
 
-## Permissions
-
-| Permission | Why |
-|---|---|
-| `storage` | Your settings, last usage snapshot, and local history, for the popup/badge |
-| Content script on `https://claude.ai/*` | Draw the counter and bars; read usage data, the open chat, and your draft to count tokens; read the `lastActiveOrg` cookie to pick the right account |
-| `notifications` (optional) | Limit and reset alerts. Only requested if you turn on an alert, or import a backup that has alerts on |
-
-The userscript in [`userscript/`](./userscript/claude-counter.user.js)
-is a frozen legacy fork kept for reference; it does not receive fixes.
-Use the Firefox or Chrome packages above.
+The userscript in [`userscript/`](./userscript/claude-counter.user.js) is
+a frozen legacy fork. It does not receive fixes; use the extension.
 
 ## Credits
 

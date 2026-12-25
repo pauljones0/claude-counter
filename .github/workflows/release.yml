@@ -1,6 +1,6 @@
 name: Release
 
-# Tag-triggered release: pushing a version tag (e.g. v0.6.0) runs the
+# Tag-triggered release: pushing a version tag (vX.Y.Z) runs the
 # whole Test workflow, verifies the tag is on main and matches every
 # manifest, rebuilds the Chrome .zip and Firefox .xpi, requires them to be
 # byte-identical to the packages that workflow tested, and publishes a
@@ -85,7 +85,7 @@ jobs:
           print(f"tag, manifests, package.json all at {version}")
           PY
 
-      - name: Release notes from CHANGELOG.md (fails if empty or incomplete)
+      - name: Release notes from CHANGELOG.md (fails if empty, undated, or incomplete)
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
