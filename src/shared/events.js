@@ -258,56 +258,6 @@
 		};
 	}
 
-	/**
-	 * Rough messages-left from your own history: median positive
-	 * session jump between recorded points is a typical message's
-	 * cost. Needs >=3 jumps; returns null rather than guessing.
-	 */
-	function estimateMessagesLeft(rawHistory, usage) {
-		const useWeekly = base.windowPct(usage?.five_hour) === null;
-		const pct = useWeekly ? base.windowPct(usage?.seven_day) : base.windowPct(usage?.five_hour);
-		if (pct === null || pct >= 100) return pct >= 100 ? 0 : null;
-		const field = useWeekly ? 'weekly' : 'session';
-		const pts = base.normalizeHistory(rawHistory).filter((pt) => pt[field] !== null);
-		const jumps = [];
-		for (let i = 1; i < pts.length; i++) {
-			const jump = pts[i][field] - pts[i - 1][field];
-			// Ignore window resets (big drops) and multi-hour gaps.
-			if (jump > 0.05 && jump < 50 && pts[i].t - pts[i - 1].t < 6 * 3600 * 1000) jumps.push(jump);
-		}
-		if (jumps.length < 3) return null;
-		const median = base.medianOf(jumps);
-		return Math.max(0, Math.floor((100 - pct) / median));
-	}
-
-	/**
-	 * Messages-left as a range, not a point: high uses the median
-	 * message cost, low the 90th-percentile cost. A single "~8" claims
-	 * precision the jumps don't support. Null when history is too thin.
-	 */
-	function estimateMessagesRange(rawHistory, usage) {
-		const useWeekly = base.windowPct(usage?.five_hour) === null;
-		const pct = useWeekly ? base.windowPct(usage?.seven_day) : base.windowPct(usage?.five_hour);
-		if (pct === null) return null;
-		if (pct >= 100) return { low: 0, high: 0 };
-		const field = useWeekly ? 'weekly' : 'session';
-		const pts = base.normalizeHistory(rawHistory).filter((pt) => pt[field] !== null);
-		const jumps = [];
-		for (let i = 1; i < pts.length; i++) {
-			const jump = pts[i][field] - pts[i - 1][field];
-			if (jump > 0.05 && jump < 50 && pts[i].t - pts[i - 1].t < 6 * 3600 * 1000) jumps.push(jump);
-		}
-		if (jumps.length < 3) return null;
-		const sorted = [...jumps].sort((a, b) => a - b);
-		const median = base.medianOf(jumps);
-		const p90 = sorted[Math.min(sorted.length - 1, Math.floor(0.9 * sorted.length))];
-		const left = 100 - pct;
-		return {
-			low: Math.max(0, Math.floor(left / p90)),
-			high: Math.max(0, Math.floor(left / median))
-		};
-	}
-
 	/** Stored history, profile histories, and forecasts without points
 	 * older than cutoffMs. Only the keys that change are returned. */
 	function expiredHistoryPatch({ ccHistory, ccProfiles, ccForecastLog } = {}, cutoffMs = 0) {
@@ -669,7 +619,9 @@
 		for (let i = 1; i < pts.length; i++) {
 			const dtH = (pts[i].t - pts[i - 1].t) / 3600000;
 			const d = pts[i].session - pts[i - 1].session;
-			if (dtH <= 0.01 || dtH >= 6 || d <= 0 || d >= 50) continue;
+			if (dtH <= 0 || dtH >= 6 || d < 0 || d >= 50) continue;
+			hours += dtH; // idle time too: this is shown as points per hour
+			if (d === 0) continue;
 			const ctx = num(pts[i].contextTokens) || 0;
 			// Share of a jump attributable to re-reading existing context:
 			// grows with context size, discounted when cache was warm.
@@ -678,7 +630,7 @@
 			rereadShare = Math.min(0.9, rereadShare);
 			reread += d * rereadShare;
 			newWork += d * (1 - rereadShare);
-			hours += dtH; jumps++;
+			jumps++;
 		}
 		if (!jumps || hours <= 0) return null;
 		const family = base.modelFamily ? base.modelFamily(model) : 'default';
@@ -699,16 +651,20 @@
 	 * expensive-chat flag when this chat's median reply costs >1.8x
 	 * the median elsewhere (>=3 samples each). Labelled measured
 	 * local history; overlapping sends/other devices can inflate a
-	 * delta, so this is attribution, not billing.
+	 * delta, so this is attribution, not billing. Replies left uses the
+	 * same model and the last week only, like messagesLeftV2.
 	 */
-	function replyCostStats(observations, usage = null, conversationId = null) {
+	function replyCostStats(observations, usage = null, conversationId = null, model = null) {
 		const obs = base.normalizeObservations(observations).filter((o) => o.window === 'session');
 		if (obs.length < 3) return null;
 		const deltas = obs.map((o) => o.actualPct);
 		const med = base.medianOf(deltas);
 		const pct = num(usage?.five_hour?.utilization);
 		const remaining = pct === null ? null : Math.max(0, 100 - pct);
-		const left = remaining === null ? null : base.countLeft(remaining, deltas);
+		const since = Math.max(...obs.map((o) => o.t)) - 7 * 86400000;
+		const recent = obs.filter((o) => o.t >= since
+			&& (!model || !o.model || base.modelFamily(o.model) === base.modelFamily(model))).map((o) => o.actualPct);
+		const left = remaining === null || !base.hasCost(recent) ? null : base.countLeft(remaining, recent);
 		const repliesLeft = left && {
 			low: left.low, high: left.high, median: Math.floor(left.mid)
 		};
@@ -760,10 +716,14 @@
 		};
 	}
 	const SESSION_MIN_OBSERVED_H = 1 / 6;
+	// What a learned weekday/hour shape takes; else straight-line.
+	const SHAPE_MIN_DAYS = 21, SHAPE_MIN_ACTIVE_DAYS = 10, SHAPE_MIN_RISES = 20;
 	/**
-	 * Session: decayed burn rate within the current window, including
-	 * idle time since the last snapshot. Refuses (nulls) under two
-	 * intervals or 10 observed minutes. `range` is a nominal 80% band
+	 * Session: decayed burn rate within the current window, from its
+	 * known 0% start, including idle time since the last snapshot.
+	 * Refuses (nulls) under two intervals or 10 observed minutes.
+	 * etaRange is when the band's two ends reach 100%; `late` is null
+	 * when the low end does not get there before the reset. `range` is a nominal 80% band
 	 * from the observed burstiness; scripts/calibrate.mjs measures its
 	 * real coverage. Early in the window the point and ETA use a damped
 	 * rate and the high end the undamped one, so the band is lopsided.
@@ -778,6 +738,13 @@
 		const startMs = (resetMs ?? nowMs) - (resetMs ? windowH * 3600000 : 5 * 3600000);
 		const pts = base.historyPoints(history, 'session').filter((p) => p.t >= startMs && p.t <= nowMs)
 			.map((p) => ({ t: p.t, v: p.session }));
+		// Usage only rises within a window: a fall by more than half is
+		// the reset itself (clocks differ a little), so start after it.
+		for (let i = pts.length - 1; i > 0; i--) {
+			if (pts[i].v < pts[i - 1].v / 2) { pts.splice(0, i); break; }
+		}
+		// Burn before the first reading counts: the window opened at 0%.
+		if (resetMs && pts.length && pts[0].t > startMs) pts.unshift({ t: startMs, v: 0 });
 		if (pts.length && pts[pts.length - 1].t < nowMs) pts.push({ t: nowMs, v: pct });
 		const rate = decayedRate(pts, nowMs, 2);
 		if (!rate || rate.hours < SESSION_MIN_OBSERVED_H) return refuse;
@@ -795,40 +762,54 @@
 			: Math.max(0.15 * rate.perHour * remainingH, base.Z80 * Math.sqrt(
 				Math.max(rate.rateVar, unit / rate.hours ** 2) * remainingH ** 2
 				+ Math.max(rate.burstVar, unit / rate.hours) * remainingH));
+		const range = projected === null ? null : {
+			low: Math.max(pct, Math.min(999, projected - half)),
+			high: Math.min(999, pct + rate.perHour * remainingH + half)
+		};
+		const crossing = (finish) => (finish > 100 ? nowMs + ((100 - pct) / (finish - pct)) * remainingH * 3600000 : null);
 		return {
 			pct, slopePerHour: slope, projectedFinishPct: projected, etaToLimitMs: eta,
-			willHitLimit: !!(eta && resetMs && eta < resetMs),
-			range: projected === null ? null : {
-				low: Math.max(pct, Math.min(999, projected - half)),
-				high: Math.min(999, pct + rate.perHour * remainingH + half)
-			},
+			willHitLimit: !!(eta && resetMs && eta < resetMs), range,
+			etaRange: range && pct < 100 && range.high > 100 ? { early: crossing(range.high), late: crossing(range.low) } : null,
 			confidence: rate.segments >= 6 ? 'medium' : 'low',
 			label: projected === null ? '' : `${Math.round(pct)}% → ~${Math.round(projected)}% by reset`
 		};
 	}
-	/** Weekday/hour activity weights from positive weekly deltas. */
+	/**
+	 * Weekday/hour activity weights (mean 1) from positive weekly deltas,
+	 * per day of that weekday watched: 25 days hold four Mondays but
+	 * only three Fridays.
+	 */
 	function activityWeights(history) {
 		const pts = base.historyPoints(history, 'weekly');
 		const byWeekday = Array(7).fill(0), byHour = Array(24).fill(0);
-		let total = 0, spanDays = 0;
+		let total = 0, spanDays = 0, rises = 0;
+		const active = new Set();
 		if (pts.length >= 2) spanDays = (pts[pts.length - 1].t - pts[0].t) / 86400000;
 		for (let i = 1; i < pts.length; i++) {
 			const d = pts[i].weekly - pts[i - 1].weekly;
 			if (d <= 0 || d > 50) continue;
-			const date = new Date(pts[i].t);
+			const date = new Date((pts[i - 1].t + pts[i].t) / 2); // burned before it was read
 			byWeekday[date.getDay()] += d; total += d;
+			rises++; active.add(date.toDateString());
 			// Old history is thinned to daily points; a day's burn does
 			// not belong to the hour its last snapshot happened to land in.
 			if (pts[i].t - pts[i - 1].t <= 6 * 3600000) byHour[date.getHours()] += d;
 		}
 		if (!total) return null;
 		const norm = (arr) => { const avg = arr.reduce((a, b) => a + b, 0) / arr.length; return arr.map((v) => (avg ? v / avg : 1)); };
-		return { weekday: norm(byWeekday), hour: norm(byHour), spanDays, totalDelta: total };
+		const watched = Array(7).fill(0);
+		for (let t = pts[0].t; t < pts[pts.length - 1].t; t += 3600000) watched[new Date(t).getDay()]++;
+		return {
+			weekday: norm(byWeekday.map((v, i) => (watched[i] ? v / watched[i] : 0))), hour: norm(byHour),
+			spanDays, activeDays: active.size, rises, totalDelta: total
+		};
 	}
 	/**
 	 * Weekly: proportional pace + activity-shaped exhaustion (falls back
-	 * to straight-line under ~3 weeks of history), required rate,
-	 * resume-at advice, range.
+	 * to straight-line under 3 weeks of history, or too few active days
+	 * and readings to have a shape), required rate, resume-at advice,
+	 * range, and etaRange as in sessionForecast.
 	 */
 	function weeklyForecast(history, usage, nowMs = Date.now()) {
 		const pct = num(usage?.seven_day?.utilization);
@@ -844,7 +825,29 @@
 		const enough = pct > 0 && elapsedMs >= totalMs * base.MIN_PROJECTION_FRACTION;
 		const straightEta = enough && pct < 100 ? startMs + elapsedMs * (100 / pct) : pct >= 100 ? nowMs : null;
 		const weights = activityWeights(history);
-		const useActivity = !!(enough && weights && weights.spanDays >= 21);
+		// Weekday and hour are separate effects, so they multiply: a night
+		// hour stays near zero on a busy weekday. The floor keeps a
+		// never-used hour possible.
+		const weightAt = (t) => {
+			const d = new Date(t);
+			return Math.max(0.05, weights.weekday[d.getDay()] * weights.hour[d.getHours()]);
+		};
+		const walk = (from, to, visit) => {
+			for (let t = from; t < to; t += 3600000) {
+				const hours = Math.min(3600000, to - t) / 3600000;
+				visit(weightAt(t) * hours, t, hours);
+			}
+		};
+		let useActivity = !!(enough && weights && weights.spanDays >= SHAPE_MIN_DAYS
+			&& weights.activeDays >= SHAPE_MIN_ACTIVE_DAYS && weights.rises >= SHAPE_MIN_RISES);
+		let weighted = 0;
+		if (useActivity) {
+			walk(startMs, nowMs, (w) => { weighted += w; });
+			// All quiet hours so far: they say little about the busy ones.
+			let ahead = 0;
+			walk(nowMs, resetMs, (w) => { ahead += w; });
+			useActivity = weighted >= (weighted + ahead) * base.MIN_PROJECTION_FRACTION;
+		}
 		let etaMs = straightEta, projectedFinishPct = enough ? pct * (totalMs / elapsedMs) : null;
 		// Pausing from now until X skips the burn due before X; the excess
 		// over 100% is what must be skipped, on whichever shape is used.
@@ -853,26 +856,15 @@
 			resumeAtMs = nowMs + (projectedFinishPct - 100) * elapsedMs / pct;
 		}
 		if (enough) projectedFinishPct = Math.min(999, projectedFinishPct);
+		let burnAhead = null;
 		if (useActivity && pct < 100) {
 			// Burn follows the learned weekday/hour shape. The base rate is
 			// burn per *weighted* hour elapsed, so a busy week so far does
 			// not count its own busyness twice. Walks to the reset, noting
 			// where 100% is crossed.
-			const weightAt = (t) => {
-				const d = new Date(t);
-				return Math.max(0.05, (weights.weekday[d.getDay()] + weights.hour[d.getHours()]) / 2);
-			};
-			const walk = (from, to, visit) => {
-				for (let t = from; t < to; t += 3600000) {
-					const hours = Math.min(3600000, to - t) / 3600000;
-					visit(weightAt(t) * hours, t, hours);
-				}
-			};
-			let weighted = 0;
-			walk(startMs, nowMs, (w) => { weighted += w; });
 			const perWeightedHour = pct / weighted;
 			/** Burn from now to the reset; when it first adds up to `target`. */
-			const burnAhead = (target) => {
+			burnAhead = (target) => {
 				let sum = 0, at = null;
 				walk(nowMs, resetMs, (w, t, hours) => {
 					const next = sum + perWeightedHour * w;
@@ -892,8 +884,17 @@
 		// the days the rate was read from. 0.9 is fitted to the simulated
 		// weeks in scripts/calibrate.mjs, not to real accounts.
 		const band = 0.9 * Math.sqrt(86400000 / remainingMs + 86400000 / Math.max(1, elapsedMs));
+		// The same band on the burn rate, as times. Null past the reset.
+		const crossing = (factor) => {
+			if (!(factor > 0)) return null;
+			const need = (100 - pct) / factor;
+			const at = burnAhead ? burnAhead(need).at : nowMs + need * elapsedMs / pct;
+			return at !== null && at < resetMs ? at : null;
+		};
+		const early = enough && pct < 100 ? crossing(1 + band) : null;
 		return {
 			pct, expectedPct, deltaPct: pct - expectedPct, projectedFinishPct,
+			etaRange: early === null ? null : { early, late: crossing(1 - band) },
 			etaToLimitMs: etaMs, willHitLimit: !!(etaMs && etaMs < resetMs),
 			method: useActivity ? 'activity-shaped' : 'straight-line',
 			requiredPerDay, resumeAtMs,
@@ -1167,7 +1168,7 @@
 		};
 	}
 
-	const api = { sessionForecast, activityWeights, weeklyForecast, creditsBurn, drainAnomaly, detectResets, parseHistoryImport, provenanceRows, pdfPageCountFromText, dailyBudget, profileLabel, listProfiles, attributionBreakdown, periodComparison, workingPace, burnRateSplit, usageHeatmap, advisorTips, replyCostStats, apiEquivalentCost, wasteMath, planFit, expiredHistoryPatch, weekKey, shouldSendWeeklyDigest, weeklyDigest, snapshotExport, BACKUP_KIND, BACKUP_MAX_BYTES, buildBackup, parseBackup, summaryText, diagnosticsText, csvCell, paceVerdictShort, badgeText, badgeColor, crossedThresholds, historyToCsv, historyToJson, trendSummary, estimateMessagesLeft, estimateMessagesRange, detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
+	const api = { sessionForecast, activityWeights, weeklyForecast, creditsBurn, drainAnomaly, detectResets, parseHistoryImport, provenanceRows, pdfPageCountFromText, dailyBudget, profileLabel, listProfiles, attributionBreakdown, periodComparison, workingPace, burnRateSplit, usageHeatmap, advisorTips, replyCostStats, apiEquivalentCost, wasteMath, planFit, expiredHistoryPatch, weekKey, shouldSendWeeklyDigest, weeklyDigest, snapshotExport, BACKUP_KIND, BACKUP_MAX_BYTES, buildBackup, parseBackup, summaryText, diagnosticsText, csvCell, paceVerdictShort, badgeText, badgeColor, crossedThresholds, historyToCsv, historyToJson, trendSummary, detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
 	CC.events = api;
 	// Merge into shared so popup/content can use one namespace.
 	Object.assign(base, api);

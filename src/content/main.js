@@ -477,7 +477,12 @@
 			return;
 		}
 		// The message this reading pays for, as forecast when it was sent.
-		const sent = pendingForecast && now - pendingForecast.t < 10 * 60 * 1000 ? pendingForecast.forecast : null;
+		// A poll can land before the reply is billed: unless something rose,
+		// keep waiting for the stream's own reading.
+		const rose = (w, prev) => !!w && prev !== null && w.utilization > prev;
+		const paid = source === 'sse' || rose(reading.five_hour, pendingForecast?.prevSession ?? null)
+			|| rose(reading.seven_day, pendingForecast?.prevWeekly ?? null);
+		const sent = pendingForecast && paid && now - pendingForecast.t < 10 * 60 * 1000 ? pendingForecast.forecast : null;
 		// Forecast-error feedback: compare the pre-send prediction made
 		// at generation start with the actual usage jump.
 		if (sent) {
@@ -486,14 +491,15 @@
 				? reading.five_hour.utilization - pendingForecast.prevSession : null;
 			const actualWeekly = reading.seven_day && pendingForecast.prevWeekly !== null
 				? reading.seven_day.utilization - pendingForecast.prevWeekly : null;
-			if (actualSession > 0.01 && actualSession < 50) {
+			// No visible rise is recorded too (as 0): see learnedLimitSizes.
+			if (actualSession !== null && actualSession >= 0 && actualSession < 50) {
 				observationsState = shared.recordForecastObservation(observationsState, {
 					t: now, window: 'session', weightedTokens: f.weightedTokens,
 					predictedPct: f.session?.pct ?? null, actualPct: actualSession, model: lastContextMeta.model, conversationId: currentConversationId,
 					accountId: currentOrgId
 				});
 			}
-			if (actualWeekly > 0.01 && actualWeekly < 50) {
+			if (actualWeekly !== null && actualWeekly >= 0 && actualWeekly < 50) {
 				observationsState = shared.recordForecastObservation(observationsState, {
 					t: now, window: 'weekly', weightedTokens: f.weightedTokens,
 					predictedPct: f.weekly?.pct ?? null, actualPct: actualWeekly, model: lastContextMeta.model, conversationId: currentConversationId,

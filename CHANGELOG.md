@@ -73,6 +73,17 @@ earlier milestones listed below.
 - Drain alert compares with your active hours and survives a reset.
 - Cache and API-equivalent costs shown as ranges; advisor savings are
   labelled as rules of thumb; yearly waste waits until mid-week.
+- Whole-percent readings no longer inflate the cost per message: sends too
+  small to move the number are counted too, for messages left and the
+  learned limit size.
+- Messages left follows the weekly limit when that runs out first, and is
+  hidden when the week is nearly used up but its cost is unknown.
+- The session forecast counts usage from before the first reading, and
+  says "may hit limit" unless even its low end does.
+- The weekly activity shape keeps idle hours idle, and needs 10 active days.
+- The draft forecast weighs the chat at the model's own cache rates.
+- Server token counts include the cached part. Claude 3 Haiku has its own
+  price. Burn per hour includes idle time.
 - `npm test` runs `scripts/calibrate.mjs` (also `npm run calibrate`).
 
 ### Fixed (security and privacy)

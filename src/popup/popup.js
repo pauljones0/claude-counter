@@ -280,7 +280,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		const fBits = [];
 		const likely = ({ range }) => (range
 			? ` · ${tr('forecastRange', { low: Math.round(range.low), high: Math.round(range.high) })}` : '');
-		if (sf?.label) fBits.push(`${tr('forecastSession', { now: Math.round(sf.pct), projected: Math.round(sf.projectedFinishPct) })}${likely(sf)}${sf.willHitLimit ? ` · ${tr('forecastHitsLimit')}` : ''}${sf.confidence === 'low' ? ` · ${tr('forecastRough')}` : ''}`);
+		if (sf?.label) fBits.push(`${tr('forecastSession', { now: Math.round(sf.pct), projected: Math.round(sf.projectedFinishPct) })}${likely(sf)}${sf.willHitLimit ? ` · ${tr(sf.range?.low >= 100 ? 'forecastHitsLimit' : 'forecastMayHitLimit')}` : ''}${sf.confidence === 'low' ? ` · ${tr('forecastRough')}` : ''}`);
 		if (wf && wf.projectedFinishPct !== null && wf.projectedFinishPct !== undefined) {
 			fBits.push(tr('forecastWeekly', {
 				n: Math.round(wf.projectedFinishPct),
@@ -398,7 +398,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		const budgetEl = $('daily-budget');
 		budgetEl.hidden = !budget;
 		if (budget) budgetEl.textContent = text.budget(budget);
-		const replyCost = shared.replyCostStats ? shared.replyCostStats(orgObservations(), usage, context?.conversationId || null) : null;
+		const replyCost = shared.replyCostStats ? shared.replyCostStats(orgObservations(), usage, context?.conversationId || null, context?.model) : null;
 		const replyEl = $('reply-cost');
 		replyEl.hidden = !replyCost;
 		if (replyCost) replyEl.textContent = text.replyCost(replyCost);

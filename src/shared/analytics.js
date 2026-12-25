@@ -144,9 +144,11 @@
 	/** Find server-reported input_tokens defensively in a message/conversation. */
 	function measuredInputTokens(obj) {
 		if (!obj || typeof obj !== 'object') return null;
-		const direct = num(obj.input_tokens) ?? num(obj.usage?.input_tokens) ?? num(obj.token_usage?.input_tokens);
-		if (direct > 0) return direct;
-		return null;
+		const usage = [obj, obj.usage, obj.token_usage].find((u) => num(u?.input_tokens) !== null);
+		if (!usage) return null;
+		const total = [usage.input_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens]
+			.reduce((sum, v) => sum + Math.max(0, num(v) ?? 0), 0);
+		return total > 0 ? total : null;
 	}
 
 	// ---------- 3. Context composition / turns-to-full / compaction ----------
@@ -211,7 +213,8 @@
 			// The only current model priced by prompt length.
 			{ from: 5.05, input: 0.1, output: 0.5, cacheRead: 0.1, long: { over: 100000, input: 0.5, output: 2.5 } },
 			{ from: 4, input: 1, output: 5, cacheRead: 0.1 },
-			{ from: 0, input: 0.8, output: 4, cacheRead: 0.1 }
+			{ from: 3.05, input: 0.8, output: 4, cacheRead: 0.1 },
+			{ from: 0, input: 0.25, output: 1.25, cacheRead: 0.12 }
 		],
 		fable: [
 			{ from: 5.02, input: 8, output: 40, cacheRead: 0.025 },
@@ -269,6 +272,9 @@
 	 * newest point: older history is thinned to hourly, which merges
 	 * messages. When enough points are stamped as one send from this
 	 * browser, only those count: other rises may hold several messages.
+	 * A stamped send that moved nothing counts as 0. claude.ai may report
+	 * whole percents, and keeping only the sends that ticked over would
+	 * overstate the mean cost.
 	 */
 	function costJumps(history, key, model = null) {
 		const pts = historyPoints(history, key);
@@ -276,15 +282,19 @@
 		const jumps = [];
 		for (let i = 1; i < pts.length; i++) {
 			const jump = pts[i][key] - pts[i - 1][key];
-			if (jump > (key === 'weekly' ? 0.01 : 0.05) && jump < 50 && pts[i].t >= since && pts[i].t - pts[i - 1].t < 6 * 3600000
+			const sent = pts[i].weightedTokens > 0;
+			if ((sent ? jump >= 0 : jump > (key === 'weekly' ? 0.01 : 0.05)) && jump < 50 && pts[i].t >= since && pts[i].t - pts[i - 1].t < 6 * 3600000
 				&& (!model || !pts[i].model || modelFamily(pts[i].model) === modelFamily(model))) {
-				jumps.push({ jump, model: pts[i].model || null, contextTokens: pts[i].contextTokens || null, cacheWarm: pts[i].cacheWarm, sent: pts[i].weightedTokens > 0 });
+				jumps.push({ jump, model: pts[i].model || null, contextTokens: pts[i].contextTokens || null, cacheWarm: pts[i].cacheWarm, sent });
 			}
 		}
 		const sent = jumps.filter((j) => j.sent);
 		return sent.length >= 5 ? sent : jumps;
 	}
 	function sessionJumps(history, model = null) { return costJumps(history, 'session', model); }
+	const MIN_VISIBLE_RISES = 3;
+	/** Enough sends that visibly moved the reading to have a mean cost. */
+	function hasCost(costs) { return costs.filter((c) => c > 0).length >= MIN_VISIBLE_RISES; }
 	/**
 	 * How many more messages fit in `remaining`, from 3+ past costs. The
 	 * point divides by the mean: costs are right-skewed, so the median
@@ -331,11 +341,14 @@
 		// No-5h plans: weekly jumps, not session jumps at weekly scale.
 		let window = session === null ? 'weekly' : 'session';
 		const jumps = costJumps(history, window, model);
-		if (jumps.length < 3) return null;
 		const values = jumps.map((j) => j.jump);
+		// Sends that moved nothing count, but two visible rises are not a cost.
+		if (jumps.length < 3 || !hasCost(values)) return null;
 		let costs = values, remaining = 100 - (session ?? weekly);
 		let left = countLeft(remaining, costs);
 		const ratio = session !== null && weekly !== null ? weeklyPerSession(history) : null;
+		// A nearly spent week whose cost per message is unknown: no promise.
+		if (!ratio && session !== null && weekly !== null && weekly >= 90 && weekly > session) return null;
 		if (ratio) {
 			const weeklyCosts = values.map((v) => v * ratio);
 			const weeklyLeft = countLeft(100 - weekly, weeklyCosts);
@@ -356,7 +369,7 @@
 		}
 		const chat = factor === 1 ? left : countLeft(remaining, costs.map((c) => c * factor));
 		return {
-			window, fresh: Math.floor(left.mid), thisChat: Math.floor(chat.mid),
+			window, fresh: Math.floor(left.mid + 1e-9), thisChat: Math.floor(chat.mid + 1e-9),
 			range: { low: left.low, high: left.high }, chatRange: { low: chat.low, high: chat.high },
 			medianJump: median(values), samples: jumps.length
 		};
@@ -399,7 +412,7 @@
 		shouldClearOnAccountChange, CALIBRATION, modelFamily, calibrateTokens, measuredInputTokens,
 		contextComposition, turnsToFull, detectCompaction, inferContextTier,
 		PRICING, PRICING_VERSION, pricingFor, cacheEconomics,
-		sessionJumps, countLeft, messagesLeftV2, mergeHistory, formatMoney
+		sessionJumps, hasCost, countLeft, messagesLeftV2, mergeHistory, formatMoney
 	});
 	CC.shared = base;
 	if (typeof module !== 'undefined' && module.exports) module.exports = base;
