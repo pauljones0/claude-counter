@@ -301,7 +301,7 @@ test('fuzz: storage messages and backup files are refused or come out clean', ()
  * fake network, message channel and storage area. */
 async function startPipeline() {
 	const faults = { killWorker: null, quota: 0 };
-	const idle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => globalThis.setImmediate(r)); };
+	const idle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => { globalThis.setImmediate(r); }); };
 	const clock = makeClock(Date.now(), idle);
 	const store = {};
 	const changeListeners = [], workerListeners = [], errors = [];

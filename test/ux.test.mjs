@@ -12,7 +12,7 @@ const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const SHARED = ['core', 'usage', 'i18n', 'i18n-extension', 'analytics', 'advanced', 'reliability', 'storage', 'transfer', 'events'];
 const now = Date.now();
 const clone = (v) => JSON.parse(JSON.stringify(v));
-const flush = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); };
+const flush = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => { setTimeout(r, 0); }); };
 
 class El {
 	constructor(tag = 'div') {

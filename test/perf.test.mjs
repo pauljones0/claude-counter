@@ -436,7 +436,7 @@ test('bridge: opening a chat shares the page\'s own tree download', async () => 
 	let n = 0;
 	const ask = (id, extra = { reuse: true }) => listener({ source, origin: 'https://claude.ai',
 		data: { cc: 'ClaudeCounter', type: 'cc:request', requestId: `r${++n}`, kind: 'conversation', payload: { orgId: 'o', conversationId: id, ...extra } } });
-	const drain = async (ms = 0) => { for (let i = 0; i < 5; i++) { await new Promise((r) => setTimeout(r, 1)); await settle(); } await clock.advance(ms); };
+	const drain = async (ms = 0) => { for (let i = 0; i < 5; i++) { await new Promise((r) => { setTimeout(r, 1); }); await settle(); } await clock.advance(ms); };
 
 	// Asked first, as on navigation; the page starts and finishes later.
 	let land;

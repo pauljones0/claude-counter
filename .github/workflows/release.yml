@@ -59,7 +59,7 @@ jobs:
             exit 1
           }
 
-      - name: Verify tag matches manifests and package.json
+      - name: Verify tag matches every version field
         id: version
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
@@ -68,22 +68,7 @@ jobs:
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          python3 - "$VERSION" <<'PY'
-          import json, sys
-          version = sys.argv[1]
-          files = ["manifest.json", "manifest_chrome.json",
-                   "manifest_firefox.json", "package.json"]
-          bad = {f: json.load(open(f))["version"] for f in files
-                 if json.load(open(f))["version"] != version}
-          lock = json.load(open("package-lock.json"))
-          for v in (lock["version"], lock["packages"][""]["version"]):
-              if v != version:
-                  bad["package-lock.json"] = v
-          if bad:
-              sys.exit(f"tag v{version} disagrees with: {bad} "
-                       "(run scripts/bump-version.sh and re-tag)")
-          print(f"tag, manifests, package.json all at {version}")
-          PY
+          node scripts/check-versions.mjs "$VERSION"
 
       - name: Release notes from CHANGELOG.md (fails if empty, undated, or incomplete)
         env:

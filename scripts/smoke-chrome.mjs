@@ -35,7 +35,7 @@ async function until(fn) {
 	while (Date.now() < end) {
 		const value = await fn();
 		if (value) return value;
-		await new Promise((r) => setTimeout(r, 50));
+		await new Promise((r) => { setTimeout(r, 50); });
 	}
 	return null;
 }

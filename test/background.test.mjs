@@ -7,7 +7,7 @@ import vm from 'node:vm';
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
 const plain = (v) => JSON.parse(JSON.stringify(v)); // strip vm-realm prototypes
 const SHARED = ['core', 'usage', 'i18n', 'i18n-extension', 'analytics', 'advanced', 'reliability', 'storage', 'transfer', 'events'];
-const settle = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); };
+const settle = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => { setTimeout(r, 0); }); };
 
 function loadShared(extra = {}) {
 	const context = vm.createContext({ console, setTimeout, clearTimeout, URL, ...extra });

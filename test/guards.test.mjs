@@ -116,6 +116,7 @@ test('CI guard: only the publish job can write, and it runs no repository code',
 	assert.doesNotMatch(publish, /--clobber/, 'published files are never replaced');
 	const python = (yml) => yml.match(/"(3\.\d+\.\d+)"/)[1];
 	assert.equal(python(before), python(read('.github/workflows/test.yml')), 'CI builds with the release Python');
+	assert.equal(python(before), python(read('build.sh')), 'build.sh names the release Python');
 });
 
 test('CI guard: what is released is what was tested, with locked tools', () => {

@@ -43,7 +43,7 @@ async function until(fn) {
 	while (Date.now() < end) {
 		const value = await fn();
 		if (value) return value;
-		await new Promise((r) => setTimeout(r, 50));
+		await new Promise((r) => { setTimeout(r, 50); });
 	}
 	return null;
 }
@@ -88,7 +88,7 @@ async function connectMarionette(port) {
 	const failAll = (err) => { for (const p of pending.values()) p.reject(err); pending.clear(); };
 	socket.on('error', failAll);
 	socket.on('close', () => failAll(new Error('Firefox closed the connection')));
-	const hello = new Promise((res, reject) => pending.set(0, { resolve: res, reject }));
+	const hello = new Promise((res, reject) => { pending.set(0, { resolve: res, reject }); });
 	socket.on('data', (chunk) => {
 		buffer = Buffer.concat([buffer, chunk]);
 		for (;;) {
@@ -188,11 +188,17 @@ try {
 		`popup ran and shows version ${version}`);
 	check(await inPage('!document.querySelector(\'[id*="sponsored"], [data-setting="showSponsored"]\')'),
 		'popup renders no sponsored module');
+	await inPage(`void browser.storage.local.set({ ccSnapshot: { state: 'ok', source: 'usage', orgId: 'smoke', updatedAt: Date.now(),
+		usage: { five_hour: { utilization: 75, resets_at: new Date(Date.now() + 36e5).toISOString(), window_hours: 5 }, seven_day: null } } })`);
+	check(await until(() => inPage(`document.getElementById('session-pct').textContent === '25% left'
+		&& Math.abs(document.getElementById('session-fill').offsetWidth / document.getElementById('session-bar').clientWidth - 0.25) < 0.02`)),
+	'popup draws the session bar at 25% of its width');
 	await click('#settings-details > summary');
 	await click('[data-setting="showTokens"]');
 	// Settings are saved by the background script, so this proves it runs.
 	check(await until(() => inPage('browser.storage.local.get("ccSettings").then((s) => s.ccSettings?.showTokens === false)')),
 		'clicking a setting saves it through the background script');
+	check(await inPage('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), 'popup does not scroll sideways');
 
 	await open(`${base}/src/welcome/welcome.html`);
 	check(await inPage('[...document.images].every((img) => img.naturalWidth > 0)'), 'welcome images load');
