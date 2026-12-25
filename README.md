@@ -15,7 +15,7 @@ the message box, plus an approximate token count and a cache timer.
 
 Independent tool, not affiliated with Anthropic.
 
-![Claude Counter popup with demo data: about 5 messages left, session 27% left, weekly 59% left](./screenshot.png)
+<img src="./screenshot.png" width="340" alt="Claude Counter popup with demo data: about 5 messages left, session 27% left, weekly 59% left">
 
 *The popup, shown with demo data.*
 
@@ -37,8 +37,8 @@ Independent tool, not affiliated with Anthropic.
 Needs Firefox 142 or newer.
 
 **Chrome / Edge / Chromium:** install from a store listing when one is
-published. Until then, install manually. Edge uses the same Chrome
-package:
+published. Until then, install manually. Needs version 105 or newer. Edge
+uses the same Chrome package:
 
 1. Download the latest `claude-counter-*-chrome.zip` from
    [GitHub Releases](https://github.com/pauljones0/claude-counter/releases/latest)
@@ -61,6 +61,8 @@ pick the file. It is removed when Firefox restarts.
   It reads your usage numbers, and the open chat and your draft so it can
   count their tokens. Chat and draft text is never saved or sent
   elsewhere.
+- It reads one claude.ai cookie, `lastActiveOrg`, to ask for the usage of
+  the right account.
 - Settings, the last usage snapshot, and up to 90 days of usage history
   are stored locally (`storage` permission). History is on by default
   and can include model names, chat and account IDs, and project names.
@@ -98,7 +100,7 @@ Full policy: [PRIVACY.md](./PRIVACY.md).
   and is not published.
 - Anthropic does not publish exact limit sizes or a busy-hours rule.
   Anything here that models those (pace warnings, busy-hours, cost
-  equivalents) is a local heuristic and is labelled as an estimate.
+  equivalents) is a local estimate, not a figure from Anthropic.
 - Numbers can be stale if claude.ai has not been opened recently; the
   popup labels stale data with its age instead of presenting it as fresh.
 
@@ -112,7 +114,7 @@ Full policy: [PRIVACY.md](./PRIVACY.md).
   the weekly limit is the tight one; a model cap shows its initial).
 - **In claude.ai:** approximate token count with a context bar, cache
   timer, usage bars, a cost estimate for longer drafts before you send,
-  and an "Export MD" button that downloads the current conversation branch as
+  and a "↓ MD" button that downloads the current conversation branch as
   Markdown, generated locally.
 - **Alerts (all opt-in):** threshold alerts (80% / 95% by default),
   a notification after any limit resets, a one-off reminder at the next
@@ -172,7 +174,11 @@ State ownership, trust boundary, and failure contract:
 
 ## Building from source
 
+Needs Node 20 or newer and Python 3 (`build.sh` uses it to write the
+packages).
+
 ```bash
+npm ci --ignore-scripts # ESLint, only needed for lint
 npm test          # node --test
 npm run lint      # eslint
 ./build.sh        # package for both stores into dist/
@@ -183,12 +189,15 @@ To run it, unzip the Chrome package from `dist/` and load it as in
 [Install](#install). In Firefox, load the repo's `manifest.json` as a
 temporary add-on.
 
+To send a change, see [CONTRIBUTING.md](./CONTRIBUTING.md). What changed in
+each version is in [CHANGELOG.md](./CHANGELOG.md).
+
 ## Permissions
 
 | Permission | Why |
 |---|---|
 | `storage` | Your settings, last usage snapshot, and local history, for the popup/badge |
-| Content script on `https://claude.ai/*` | Draw the counter and bars; read usage data, the open chat, and your draft to count tokens |
+| Content script on `https://claude.ai/*` | Draw the counter and bars; read usage data, the open chat, and your draft to count tokens; read the `lastActiveOrg` cookie to pick the right account |
 | `notifications` (optional) | Limit and reset alerts. Only requested if you turn on an alert, or import a backup that has alerts on |
 
 The userscript in [`userscript/`](./userscript/claude-counter.user.js)

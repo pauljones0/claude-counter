@@ -33,9 +33,11 @@ test('docs: the summary fits Chrome and package.json repeats it', () => {
 	assert.equal(JSON.parse(read('package.json')).description, message);
 });
 
-test('docs: README states the Firefox minimum from the manifest', () => {
+test('docs: README states the browser minimums from the manifests', () => {
 	const { gecko } = JSON.parse(read('manifest_firefox.json')).browser_specific_settings;
 	assert.match(flat('README.md'), new RegExp(`Firefox ${parseInt(gecko.strict_min_version, 10)} or newer`));
+	const { minimum_chrome_version: chrome } = JSON.parse(read('manifest_chrome.json'));
+	assert.match(flat('README.md'), new RegExp(`version ${chrome} or newer`));
 });
 
 test('docs: vendored tokenizer matches its published checksum', () => {
@@ -56,11 +58,40 @@ test('docs: bug template asks for diagnostics and warns that issues are public',
 });
 
 test('docs: relative links in README and LISTING resolve', () => {
-	for (const file of ['README.md', 'SECURITY.md', 'store/chrome/LISTING.md', 'store/edge/LISTING.md', 'store/firefox/LISTING.md']) {
+	for (const file of ['README.md', 'SECURITY.md', 'CONTRIBUTING.md', 'store/chrome/LISTING.md', 'store/edge/LISTING.md', 'store/firefox/LISTING.md']) {
 		for (const [, href] of read(file).matchAll(/\]\((?!https?:|#|mailto:)([^)#]+)\)/g)) {
 			assert.ok(existsSync(new URL(href, new URL(file, root))), `${file}: ${href}`);
 		}
 	}
+});
+
+test('docs: listings say the affiliation and no-ads lines once, and do not overstate labels', () => {
+	for (const file of LISTINGS) {
+		const text = read(file);
+		assert.equal(text.match(/affiliated/g).length, 1, file);
+		assert.equal(text.match(/\bads\b/g).length, 1, file);
+		assert.doesNotMatch(text, /labelled as an estimate/, file);
+	}
+});
+
+test('docs: README names the export button as the page shows it', () => {
+	const [, label] = read('src/content/ui.js').match(/exportButton\.textContent = '([^']+)'/);
+	assert.ok(read('README.md').includes(`"${label}" button`));
+});
+
+test('docs: the lastActiveOrg cookie is disclosed wherever access is described', () => {
+	for (const file of ['README.md', 'PRIVACY.md', 'store/chrome/LISTING.md']) assert.match(read(file), /lastActiveOrg/, file);
+});
+
+test('docs: never-released changelog milestones say so', () => {
+	const headings = read('CHANGELOG.md').match(/^## .+$/gm);
+	for (const v of ['0.6.0', '0.5.0']) assert.match(headings.find((h) => h.includes(`[${v}]`)), /Never released/);
+	assert.ok(headings.includes('## [0.4.3] - 2026-03-28'), 'date of the v0.4.3 tag');
+});
+
+test('docs: shot list sections are in capture order', () => {
+	const order = [...read('docs/SCREENSHOT_SHOTLIST.md').matchAll(/^### Shot (\d)/gm)].map((m) => Number(m[1]));
+	assert.deepEqual(order, [1, 2, 3, 4, 5]);
 });
 
 test('docs: screenshot script cannot fake claude.ai or write store images', () => {

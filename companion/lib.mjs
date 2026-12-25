@@ -176,7 +176,7 @@ export function handleMcpMessage(message, snapshot) {
 			return reply({
 				protocolVersion: params?.protocolVersion || '2024-11-05',
 				capabilities: { tools: {} },
-				serverInfo: { name: 'claude-counter', version: '0.6.0' }
+				serverInfo: { name: 'claude-counter', version: '0.7.0' }
 			});
 		case 'notifications/initialized':
 			return null;

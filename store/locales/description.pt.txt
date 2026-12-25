@@ -5,7 +5,7 @@ Claude Counter é uma extensão de navegador independente para o claude.ai. Não
 A janela da extensão mostra primeiro quantas mensagens restam, aproximadamente, e depois barras discretas de sessão (5 horas) e semana (7 dias), com a porcentagem restante e o horário de reinício. Se o limite de um modelo específico acabar antes, ele ganha a própria barra. No claude.ai, as mesmas barras ficam abaixo da caixa de mensagem, com uma contagem aproximada de tokens e um temporizador de cache.
 
 O QUE INCLUI
-- Estimativa de mensagens restantes com base no seu próprio uso recente (marcada como estimativa)
+- Estimativa de mensagens restantes com base no seu próprio uso recente
 - Barras de sessão e semana com horários de reinício
 - Limites por modelo quando são informados para a sua conta
 - Selo com a menor porcentagem restante e atalho Alt+Shift+C
@@ -22,17 +22,14 @@ PRIVACIDADE
 - Funciona apenas em https://claude.ai
 - Comunica-se apenas com o claude.ai, usando a sessão que você já tem
 - Lê seus números de uso, a conversa aberta e seu rascunho no seu dispositivo para contar tokens; o texto da conversa e do rascunho nunca é salvo nem enviado para outro lugar
-- Sem servidores do Claude Counter, sem rastreamento, sem rede de anúncios
+- Sem servidores do Claude Counter e sem rastreamento
+- Sem anúncios nem conteúdo patrocinado
 - As configurações e o histórico ficam no navegador; o histórico pode incluir identificadores de conversa e de conta e nomes de projetos, e você pode apagá-lo ou desativá-lo
-- As notificações são opcionais e só são solicitadas se você ativar um alerta
+- As notificações são opcionais e só são solicitadas se você ativar um alerta ou importar um backup com alertas ativados
 - Código aberto: https://github.com/pauljones0/claude-counter
 
 PARA QUEM USA O TERMINAL
 Scripts opcionais no repositório do código mostram seus limites em uma linha de status ou em um cliente MCP. Eles rodam localmente e não fazem parte desta extensão.
 
-Sem anúncios nem conteúdo patrocinado.
-
 SUPORTE
 claudecounter@pauljones0.uk
-
-Ferramenta independente, não afiliada à Anthropic.

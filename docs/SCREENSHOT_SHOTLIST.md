@@ -1,7 +1,8 @@
 # Screenshot and promo shot list
 
 How to capture the real images for the README and the store listings.
-Work top to bottom: shots 1, 2, and 5 depend on being taken together.
+Work top to bottom. The shot numbers are the capture order: take 1, 2, and 3
+in one go, then 4 and 5.
 
 **Never mock, redraw, or edit claude.ai or the extension's numbers.** If a
 state cannot be reached honestly, skip the shot.
@@ -12,10 +13,10 @@ The old store images were deleted. These are the faults not to repeat:
 
 | Fault in the old images | Fixed by |
 |---|---|
-| Store shots 1 and 4 showed the same popup (3 and 5 also repeated) | Five different views, below |
-| Shot 4 said "Settings stay local" with Settings closed | Shot 4: Settings open |
-| The in-page image was a mock (store shot 2; formerly README too) | Shot 1: real claude.ai |
-| Reset clocks differed between in-page and popup images | Shots 1, 2, and 5: one session, clocks compared |
+| Old shots 1 and 4 showed the same popup (3 and 5 also repeated) | Five different views, below |
+| Old shot 4 said "Settings stay local" with Settings closed | Shot 5: Settings open |
+| The in-page image was a mock (old shot 2; formerly README too) | Shot 1: real claude.ai |
+| Reset clocks differed between in-page and popup images | Shots 1, 2, and 3: one session, clocks compared |
 | Promo tiles showed only icon and name | Part C: tiles built from shots 1 and 2 |
 
 ## Setup
@@ -34,7 +35,7 @@ The old store images were deleted. These are the faults not to repeat:
 4. Start a scratch chat with harmless text, such as "Explain how tides
    work". Do not put it in a project.
 5. Leave the extension settings at their defaults unless a shot says
-   otherwise.
+   otherwise. Every shot names its theme; do not rely on Auto.
 
 ### Capture method
 
@@ -66,7 +67,8 @@ capture cannot include the popup either.
    magick full.png -crop 2560x1600+X+Y +repage dist/captures/shot-1@2x.png
    ```
 
-   On a 1x screen, crop 1280x800 instead and skip the resize below.
+   On a 1x screen, crop 1280x800 instead, name it `shot-1.png`, and skip
+   the resize below. Part C says what 1x files can be used for.
 5. Make the store copy: exactly 1280x800, no transparency.
 
    ```bash
@@ -117,35 +119,37 @@ each 2x original.
   change.) If they differ, retake both.
 - **Caption:** About how many messages you have left, and when limits reset.
 
-### Shot 3: popup, Details open
+### Shot 3: dark theme, page and popup together
 
 - **File:** `screenshot-3-1280x800.png`
-- **State:** Details open, scrolled so the History chart is in view.
+- **State:** straight after shot 2, no message sent in between. Set claude.ai
+  to dark and the popup theme to Dark (Settings → Show → Theme; it does not
+  follow claude.ai), then close Settings. Popup open over the chat without
+  covering the bars.
+- **Must show:** the in-page bars and the popup in one frame, both dark.
+- **Reject if:** the two disagree on a percentage or reset time, or either
+  differs from shots 1 and 2. If so, retake all three.
+- **Caption:** Light and dark, on the page and in the popup.
+
+### Shot 4: popup, Details open
+
+- **File:** `screenshot-4-1280x800.png`
+- **State:** set claude.ai and the popup theme back to Light first. Details
+  open, Settings closed, scrolled so the History chart is in view.
 - **Must show:** the History heading, a chart with both lines (session
   solid, weekly dashed), and the CSV and JSON export buttons.
 - **Reject if:** Breakdown or Accounts shows a project name or an ID.
 - **Caption:** Up to 90 days of usage history, kept in your browser.
 
-### Shot 4: popup, Settings open
+### Shot 5: popup, Settings open
 
-- **File:** `screenshot-4-1280x800.png`
-- **State:** Settings open, Details closed, scrolled so the Settings
-  heading is near the top. Alerts off (the default).
+- **File:** `screenshot-5-1280x800.png`
+- **State:** both themes still Light. Settings open, Details closed, scrolled
+  so the Settings heading is near the top. Alerts off (the default).
 - **Must show:** the Show group, with Theme and Language, and as much of the
   Alerts group as fits. Leave Forecast and Advanced closed.
 - **Reject if:** Settings is closed, or the view could pass for shot 2.
 - **Caption:** Choose what to show. Settings stay in your browser.
-
-### Shot 5: dark theme, page and popup together
-
-- **File:** `screenshot-5-1280x800.png`
-- **State:** straight after shot 2: claude.ai set to dark, popup theme set
-  to Dark (Settings → Show → Theme; it does not follow claude.ai). Close
-  Settings again.
-  Popup open over the chat without covering the bars.
-- **Must show:** the in-page bars and the popup in one frame, both dark.
-- **Reject if:** the two disagree on a percentage or reset time.
-- **Caption:** Light and dark, on the page and in the popup.
 
 ## Part B: README image
 
@@ -158,8 +162,8 @@ each 2x original.
 
 ## Part C: promo tiles
 
-Build these only from the 2x originals of accepted shots 1 and 2, and never
-scale a crop above its captured size. Layout, cropping,
+Build these only from the originals of accepted shots 1 and 2, 2x if you have
+them, and never scale a crop above its captured size. Layout, cropping,
 and even scaling are fine; retyped numbers and redrawn bars are not. No
 Anthropic logo and no "official" wording.
 
@@ -169,6 +173,13 @@ Anthropic logo and no "official" wording.
 | **Left** | Icon, "Claude Counter" (about 40% of the width) | Icon, "Claude Counter", "See how much Claude you have left." (about 35%) |
 | **Right** | Shot 2 crop: messages-left line and session bar only | Shot 1 crop of the message box and bars, with the shot 2 popup in front |
 | **Check** | Percentage is readable at half size | Popup hides neither bar; clocks match |
+
+**Only 1x originals?**
+
+- Small tile: works. The popup is 340 pixels wide and its space is about 260,
+  so it still scales down.
+- Marquee: place the crops at 100% with more empty space around them. If the
+  numbers are hard to read, skip it. Chrome does not require either tile.
 
 ## Part D: on-page check (QA only)
 
@@ -189,9 +200,10 @@ through your limit to force one.
 ## Final checks
 
 - [ ] Five store shots, five different views
-- [ ] Shots 1, 2, and 5 agree on percentages and reset clock times
-- [ ] Shot 4 shows Settings open
-- [ ] Both promo tiles show real product UI
+- [ ] Shots 1, 2, and 3 agree on percentages and reset clock times
+- [ ] Shots 1, 2, 4, and 5 are light; shot 3 is dark
+- [ ] Shot 5 shows Settings open
+- [ ] Every promo tile made shows real product UI
 - [ ] No private names, emails, IDs, or chat titles at full zoom
 - [ ] No sponsored line anywhere
 - [ ] `file store/chrome/assets/*.png` reports the size in each file name

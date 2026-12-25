@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or private report
+    url: https://github.com/pauljones0/claude-counter#support
+    about: Email claudecounter@pauljones0.uk. Issues are public, so use email for anything private.
+  - name: Security problem
+    url: https://github.com/pauljones0/claude-counter/blob/main/SECURITY.md
+    about: Do not open an issue. Email claudecounter@pauljones0.uk; this page says what to include.

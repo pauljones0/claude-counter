@@ -56,6 +56,9 @@ use the promo tiles.
   same as https://unpkg.com/gpt-tokenizer@2.8.1/dist/o200k_base.js
 - Testing needs a signed-in claude.ai account; there is no Claude Counter
   account. Open any chat: the counter appears by the message box.
+- No ads or sponsored content are shown. The source has an unused module for a
+  sponsored line, switched off by a constant (`SPONSORED.enabled: false` in
+  `src/shared/usage.js`). No setting or remote value can turn it on.
 
 ## Pre-submit checklist
 - [ ] Version bump + changelog, build.sh, SHA256SUMS verified

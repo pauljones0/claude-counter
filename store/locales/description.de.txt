@@ -5,7 +5,7 @@ Claude Counter ist eine unabhängige Browser-Erweiterung für claude.ai. Sie ste
 Das Popup in der Symbolleiste zeigt zuerst, wie viele Nachrichten dir ungefähr bleiben, darunter schlichte Balken für die Sitzung (5 Stunden) und die Woche (7 Tage) mit dem verbleibenden Anteil in Prozent und der Reset-Zeit. Ist ein Limit für ein einzelnes Modell früher erreicht, bekommt es einen eigenen Balken. Auf claude.ai stehen dieselben Balken unter dem Nachrichtenfeld, dazu eine ungefähre Tokenzahl und ein Cache-Timer.
 
 FUNKTIONEN
-- Schätzung der verbleibenden Nachrichten aus deiner eigenen letzten Nutzung (als Schätzung gekennzeichnet)
+- Schätzung der verbleibenden Nachrichten aus deiner eigenen letzten Nutzung
 - Sitzungs- und Wochenbalken mit Reset-Zeiten
 - Limits einzelner Modelle, wenn sie für dein Konto gemeldet werden
 - Symbol in der Symbolleiste mit dem niedrigsten verbleibenden Prozentwert und Tastenkürzel Alt+Shift+C
@@ -22,17 +22,14 @@ DATENSCHUTZ
 - Läuft nur auf https://claude.ai
 - Kommuniziert nur mit claude.ai, über deine bestehende Anmeldung
 - Liest deine Nutzungswerte, den offenen Chat und deinen Entwurf auf deinem Gerät, um Tokens zu zählen; Chat- und Entwurfstext wird nie gespeichert oder anderswohin gesendet
-- Keine Claude-Counter-Server, kein Tracking, kein Werbenetzwerk
+- Keine Claude-Counter-Server und kein Tracking
+- Keine Werbung und keine gesponserten Inhalte
 - Einstellungen und Verlauf bleiben im Browser; der Verlauf kann Chat- und Konto-IDs sowie Projektnamen enthalten, und du kannst ihn löschen oder abschalten
-- Benachrichtigungen sind optional und werden nur angefragt, wenn du einen Hinweis einschaltest
+- Benachrichtigungen sind optional und werden nur angefragt, wenn du einen Hinweis einschaltest oder eine Sicherung mit aktivierten Hinweisen importierst
 - Open Source: https://github.com/pauljones0/claude-counter
 
 FÜR DAS TERMINAL
 Optionale Begleitskripte im Quellcode-Repository zeigen deine Limits in einer Statuszeile oder einem MCP-Client. Sie laufen lokal und sind nicht Teil dieser Erweiterung.
 
-Keine Werbung und keine gesponserten Inhalte.
-
 SUPPORT
 claudecounter@pauljones0.uk
-
-Unabhängiges Tool, nicht mit Anthropic verbunden.

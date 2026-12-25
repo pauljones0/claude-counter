@@ -4,12 +4,14 @@ All notable changes to Claude Counter are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
-Published so far: 0.4.2 on Firefox Add-ons and 0.4.3 on GitHub. The 0.5.0
-and 0.6.0 sections are development milestones that were never released. The
-entries under 0.4.3 were also written after the 0.4.3 package was tagged
-(2026-03-28), so that package does not contain them.
+Published so far: 0.4.2 on Firefox Add-ons and 0.4.3 on GitHub. The
+milestones between 0.4.3 and 0.7.0 were never released on their own; 0.7.0
+includes them.
 
-## [Unreleased]
+## [0.7.0] - Unreleased
+
+The first release since 0.4.3. It also includes the 0.6.0, 0.5.0, and
+earlier milestones listed below.
 
 ### Added
 - The popup opens with about how many messages you have left, then session
@@ -25,6 +27,12 @@ entries under 0.4.3 were also written after the 0.4.3 package was tagged
   when coming back would cost noticeably more.
 - Copy summary, copy redacted diagnostics, and one-file backup and restore.
 - Daily weekly-limit budget and measured cost per reply in Details.
+- Claude Code statusline: `companion/statusline.mjs -` reads the live
+  limits that Claude Code passes to it.
+- History exports include model, context size, cache state, and effort.
+- German, French, Spanish, Portuguese, and Japanese text in settings,
+  notifications, the welcome page, and on claude.ai. Some longer estimate
+  sentences are still English only.
 
 ### Fixed (forecast accuracy)
 - Messages left divides by your mean message cost, not the median (which
@@ -51,13 +59,8 @@ entries under 0.4.3 were also written after the 0.4.3 package was tagged
 - Releases carry a build provenance attestation, must be tagged on `main`,
   and never replace files that are already published.
 - `bump-version.sh` also syncs `package-lock.json` (was stuck at 0.5.0).
+- `scripts/screenshots.mjs` works with current Chrome and renders at 2x.
 - `npm test` works on Node 20, the declared minimum; CI covers 20, 22, 24.
-- Claude Code statusline: `companion/statusline.mjs -` reads the live
-  limits that Claude Code passes to it.
-- History exports include model, context size, cache state, and effort.
-- German, French, Spanish, Portuguese, and Japanese text in settings,
-  notifications, the welcome page, and on claude.ai. Some longer estimate
-  sentences are still English only.
 
 ### Changed
 - Percentages show what is left, not what is used. Settings can switch
@@ -114,100 +117,57 @@ entries under 0.4.3 were also written after the 0.4.3 package was tagged
 - Tag-triggered GitHub releases with checksums, reproducible packages, and
   `build.sh edge`. Tests run on Node 20, 22, and 24.
 
-## [0.6.0] - 2026-12-24
+## [0.6.0] - Never released (milestone, 2026-12-24)
 
 ### Added
-- Event inbox in popup: possible free-reset grants (large drop before reset), resets, limit-hit, reset-time extensions, new per-model buckets, 429/outage distinguished from your limit. All heuristic, labelled as such; previous snapshot kept for comparison.
-- Localization: de/fr/es/pt/ja popup strings + `_locales` manifest/store descriptions (`__MSG_`), language picker (auto = browser), Intl percent formatting, TRANSLATING.md glossary. Test enforces key parity.
-- Attribution summary: top contributors with share/concentration, labelled inferred.
-- Accessibility: progressbar `aria-valuetext`, forced-colors and prefers-contrast support, heatmap text summary, document lang follows locale.
-- Performance budget: `scripts/profile.mjs` (page payload + helper timing, fails over budget); smoke fixtures in `test/fixtures/`.
-- Chrome Web Store prep: `store/chrome/LISTING.md` (single purpose, permission justifications, privacy checklist) + 5 screenshots 1280x800 and promo tiles 440x280/1400x560 in `store/chrome/assets/` (demo data). Not submitted.
+- Details lists recent events: limit resets, limits reached, a changed reset
+  time, new per-model limits, and possible free resets. These are guesses
+  from your usage readings.
+- Popup in German, French, Spanish, Portuguese, and Japanese, with a language
+  picker.
+- A summary of what used the most of your limit.
+- Better screen reader text and high-contrast support.
 
-## [0.5.0] - 2026-12-23
+## [0.5.0] - Never released (milestone, 2026-12-23)
 
 ### Added
-- Pacific peak-hours model: weekday 05:00–11:00 America/Los_Angeles
-  (via `Intl`, DST-aware) with warn-before-peak and defer advice,
-  labelled heuristic everywhere; hidden for no-5h/Ultra plans.
-  Settings override: peak model (Pacific/local/off), window hours,
-  multiplier.
-- Working-hours pace: time ahead/behind measured in working time
-  only (weekends and off-hours excluded, configurable), with a
-  catch-up multiplier for finishing exactly at cap.
-- Queue-at-reset reminder: optional local notification when the
-  binding limit resets. It never auto-sends a message.
-- Floating fallback pill in a closed Shadow DOM when no composer or
-  header anchor matches the selector cascade; retries anchoring
-  every 30 seconds.
-- Release automation: `scripts/bump-version.sh`, SHA256SUMS from
-  `build.sh`, package-content verification against manifest
-  references, CI version-consistency and security-guard tests,
-  ESLint flat config (sole devDependency, `--ignore-scripts`).
-- DOM-shim integration tests for the popup (limits shape, free/null,
-  malformed payloads) plus a popup id inventory test.
+- Busy-hours estimate (weekdays 5 to 11 am Pacific by default), with settings
+  to change it or turn it off.
+- Pace measured against your working hours, with weekends left out by default.
+- Optional reminder when a limit resets. It never sends a message for you.
+- A small floating counter when claude.ai's layout leaves no usual spot.
 
 ### Changed
-- The ~2MB o200k_base tokenizer is no longer a content script. It is
-  a web-accessible resource loaded on demand (conversation present,
-  composer focus, or idle) via dynamic `import()` in the isolated
-  world — no eval, no new permission. Until it loads (or if import
-  is blocked), counts use a chars/token estimate.
-- Event-driven timers: the fixed 1-second tick is replaced by
-  visibility-aware scheduling aligned to the next second only while
-  a per-second countdown is live (next minute otherwise, paused
-  while hidden). Draft forecast is input-driven, debounced 300ms
-  with a hash skip, instead of an 800ms poll.
-- One throttled, scoped MutationObserver for all DOM watching
-  (anchor searches at most once per second, own-UI mutations
-  ignored, scoped to the main/composer container when found).
-- History compaction: only material changes are stored, points older
-  than 7 days downsample to hourly and older than 30 days to daily,
-  with a ~200KB byte cap pruning oldest first.
-- Selector cascade widened: semantic/data-attr → ARIA → class →
-  structural, then the floating pill.
-- `ui.js` split: floating pill lives in `ui-floating.js`, DOM
-  watching in `dom-watch.js`, tokenizer loading in
-  `tokenizer-loader.js`. `advanced.js` was not split further: its
-  sections share helpers and load-order risk outweighed the gain.
+- claude.ai loads faster: the tokenizer loads only when needed, and counts
+  use a rougher estimate until then.
+- Less background work: timers pause while the tab is hidden.
+- Older history is thinned to hourly, then daily, points to save space.
 
 ### Fixed
-- Stale/error contract: snapshots carry `fetchedAt`/`source`/`orgId`;
-  a failed, empty, or implausible all-zero refresh never overwrites
-  a good reading (genuine post-reset zeros still accepted). Bridge
-  fetches time out after 10s via `AbortController`; 429/5xx retries
-  use jittered exponential backoff honouring `Retry-After`.
-- Free-plan defensive parsing: compressed stream limit frames,
-  limit-refused error bodies (state shown with reset time, last good
-  reading kept), and a stored-reading floor until reset for
-  free/no-5h plans. Absent data stays hidden, never zero.
-- postMessage boundary validation (marker, type/kind allowlists,
-  payload shape, id patterns, origin check) with JSDoc typedefs on
-  both bridge sides.
-- Popup no longer crashes on malformed bucket entries in a stored
-  snapshot.
+- A failed or empty refresh no longer replaces a good reading.
+- Accounts without a session limit, including free plans, no longer show
+  missing limits as zero.
+- The popup no longer crashes on malformed saved data.
 
-### Not included (deliberate)
-- Webhook, cross-device sync, and multi-provider support are not
-  implemented: Claude Counter is local-only by design (no external
-  servers, no data leaves the browser), and each of those would
-  break that contract. The local snapshot export + companions cover
-  the integration use case without a network path.
-
-## [0.4.3] - 2026-12-23
+## Before 0.5.0 - Never released (milestone, 2026-12-23)
 
 ### Added
-- Modern `limits[]` array parsing (every listed limit shown,
-  per-model weekly included), no-5h plan handling with weekly as
-  headline.
-- Pre-send forecast in the composer with attachment weighing,
-  learned limit-size calibration, and forecast-error tracking.
-- Multi-account profiles, attribution, period comparison, weekly
-  digest, provenance tags, streaming double-count guard.
-- Local MCP/statusline companions reading an exported snapshot.
-- Buckets, token calibration tiers, context composition, cache
-  economics, forecasting, waste math, advisor, usage heatmap.
-- Pace forecast, local history with CSV/JSON export/import,
-  conversation Markdown export, welcome guide.
-- Toolbar badge, popup settings, stale state, sponsored slot
-  (disabled, hardcoded), tests and CI.
+- Toolbar badge and popup, with settings and a stale-data label.
+- Every limit Claude reports, including weekly limits per model.
+- Usage history on your device, with CSV and JSON export and import.
+- Pace forecast, and a cost estimate before you send.
+- Separate records for each Claude account, period comparison, and a usage
+  heatmap.
+- Export a conversation as Markdown.
+- Welcome guide.
+- Local MCP server and statusline scripts that read an exported snapshot.
+
+## [0.4.3] - 2026-03-28
+
+### Added
+- Reset countdowns show seconds in the last minute.
+- Chrome and Firefox packages on GitHub Releases.
+
+### Changed
+- New gauge icon.
+- The Firefox add-on has its own ID, separate from the original extension.
