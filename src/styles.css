@@ -213,6 +213,14 @@
 @media (prefers-reduced-motion: reduce) {
 	.cc-tooltip { transition: none; }
 }
+/* The row otherwise borrows claude.ai's quiet text colour. */
+@media (prefers-contrast: more) {
+	.cc-header[data-cc-theme], .cc-usageRow[data-cc-theme] { color: var(--cc-ink); }
+	.cc-usageRow { border-top-color: currentColor; }
+	.cc-bar { outline: 1px solid var(--cc-ink); }
+	.cc-bar__fill, .cc-iconButton:not(.cc-refreshing) { opacity: 1; }
+	.cc-tooltip[data-cc-theme] { border-color: var(--cc-ink); }
+}
 @media (forced-colors: active) {
 	.cc-bar { outline: 1px solid CanvasText; }
 	.cc-bar__fill, .cc-bar__fill.binding, .cc-bar__fill.low {

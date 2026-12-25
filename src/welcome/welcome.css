@@ -83,7 +83,6 @@ h1 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 40px;
 .mock-hero { display: grid; gap: 4px; }
 .mock-messages { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 30px; font-weight: 500; line-height: 1.18; font-variant-numeric: tabular-nums; }
 .mock-sub { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
-.mock-count { color: inherit; }
 
 .mock-verdict-line { margin: 0; font-size: 14px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
 .mock-disclosure {

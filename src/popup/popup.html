@@ -25,7 +25,7 @@
 	     the bars whenever a snapshot exists. -->
 	<section id="usage" data-i18n-aria="usageAria" aria-label="Claude usage">
 		<div id="hero" hidden>
-			<p id="messages-left"><span id="messages-count"></span> <span id="messages-label"></span></p>
+			<p id="messages-left"></p>
 			<p id="hero-sub" data-i18n="usualLength">At your usual length.</p>
 			<p id="verdict" hidden><span id="verdict-text"></span></p>
 		</div>
@@ -170,7 +170,7 @@
 					<span id="preview-cache"></span>
 					<svg id="preview-export" class="preview-icon" viewBox="0 0 16 16"><path d="M8 2.5v8M4.8 7.3 8 10.5l3.2-3.2M3 13.5h10"/></svg>
 				</div>
-				<div class="preview-composer"><span class="preview-placeholder">Reply to Claude…</span><span class="preview-send"></span></div>
+				<div class="preview-composer"><span class="preview-placeholder" data-i18n="previewReply">Reply to Claude…</span><span class="preview-send"></span></div>
 				<div id="preview-row" class="preview-row">
 					<span id="preview-session-group" class="preview-group"><span id="preview-session"></span><span id="preview-session-bar" class="preview-bar"><span id="preview-session-fill" class="preview-fill"></span></span></span>
 					<span id="preview-weekly-group" class="preview-group"><span id="preview-weekly"></span><span id="preview-weekly-bar" class="preview-bar"><span id="preview-weekly-fill" class="preview-fill"></span></span></span>
@@ -215,7 +215,7 @@
 		</label>
 		<p id="thresholds-status" class="small warn-text field-error" hidden></p>
 		<label><input type="checkbox" data-setting="resetAlerts"> <span><span data-i18n="notifyAfterReset">Notify after any limit resets</span><span class="setting-note" data-i18n="notifyAfterResetNote">Session, weekly, or a model cap, once the reset is seen.</span></span></label>
-		<label><input type="checkbox" data-setting="queueReminder"> <span><span data-i18n="remindAtReset">Remind me at the next reset to continue</span><span class="setting-note" data-i18n="remindAtResetNote">One reminder, for the limit holding you back, then this turns off. Keep a claude.ai tab open or it may come late. Never sends a message for you.</span></span></label>
+		<label><input type="checkbox" data-setting="queueReminder"> <span><span data-i18n="remindAtReset">Remind me once at the next reset</span><span class="setting-note" data-i18n="remindAtResetNote">One reminder, for the limit holding you back, then this turns off. Keep a claude.ai tab open or it may come late. Never sends a message for you.</span></span></label>
 		<details class="settings-nested" id="forecast-details">
 		<summary><span class="summary-title" data-i18n="forecastGroup">Details and forecast</span></summary>
 		<h2 class="settings-group" data-i18n="details">Details</h2>
@@ -260,7 +260,7 @@
 		<label><input type="checkbox" data-setting="workWeekends"> <span data-i18n="countWeekends">Count weekends as working time</span></label>
 		<div class="block-label" role="group" aria-labelledby="planPrice-title"><span id="planPrice-title" data-i18n="planPrice">Plan price per month</span>
 			<span class="price-row">
-			<label class="num-label"><span data-i18n="price">Price</span><input id="plan-price" type="number" min="0" step="0.01" data-i18n-placeholder="pricePlaceholder" placeholder="e.g. 100"></label>
+			<label class="num-label"><span data-i18n="price">Price</span><input id="plan-price" aria-describedby="price-status" type="number" min="0" step="0.01" data-i18n-placeholder="pricePlaceholder" placeholder="e.g. 100"></label>
 			<label class="num-label"><span data-i18n="currency">Currency</span><select id="plan-currency">
 				<option value="USD">USD</option>
 				<option value="CAD">CAD</option>
@@ -269,6 +269,7 @@
 			</select></label>
 			</span>
 		</div>
+		<p id="price-status" class="small warn-text field-error" hidden></p>
 		</details>
 		<details class="settings-nested" id="advanced-details">
 		<summary><span class="summary-title" data-i18n="advancedGroup">Advanced</span></summary>

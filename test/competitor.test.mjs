@@ -302,7 +302,7 @@ test('popup: ~8 common settings visible, Forecast/Advanced nested collapsed', ()
 	assert.match(forecast, /Assumed reply effort for cost estimates/);
 	// Duplicate reset controls say different things.
 	assert.match(visible, /Notify after any limit resets/);
-	assert.match(visible, /Remind me at the next reset to continue/);
+	assert.match(visible, /Remind me once at the next reset/);
 	assert.match(visible, /Never sends a message for you/);
 	// Numeric inputs are visibly labelled; currency is a select.
 	for (const label of ['Start hour', 'End hour', 'Extra cost ×', 'Price', 'Currency']) {
@@ -343,8 +343,11 @@ test('welcome: checklist steps are storage-aware, alerts opt-in noted', () => {
 	for (const step of ['pin', 'open', 'alerts']) {
 		assert.ok(html.includes(`data-step="${step}"`), step);
 	}
-	assert.match(html, /Alerts are opt-in in Settings\./);
 	assert.match(html, /Optional alerts/);
+	assert.match(html, /Off by default\. Notifies at 80% and 95% used\. Change in Settings\./);
+	// Opt-in: nothing is on until this button is pressed.
+	assert.match(html, /<button id="enable-alerts"[^>]*>Turn on alerts</);
+	assert.equal(s.DEFAULT_SETTINGS.alerts, false);
 	assert.match(js, /ccSnapshot/);
 	assert.match(js, /ccSettings/);
 	assert.doesNotMatch(js, /storage\.local\.set/); // read-only

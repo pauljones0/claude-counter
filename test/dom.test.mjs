@@ -146,10 +146,10 @@ test('popup renders limits-shape usage (both windows + buckets + peak/working ro
 		assert.equal(doc.byId.get(id), undefined, `${id} must not exist`);
 	}
 	assert.doesNotMatch(popupHtml, /On track|Runs out first|Keep going|even pace|low-label/);
-	// Hero leads: count + label, one verdict with its reset.
+	// Hero leads: one whole sentence, one verdict with its reset.
 	assert.equal(doc.byId.get('hero').hidden, false);
-	assert.equal(doc.byId.get('messages-count').textContent, 'About 5–8'); // 26.6 left / mean cost 3.8, varied costs
-	assert.equal(doc.byId.get('messages-label').textContent, 'messages left this session.');
+	assert.equal(doc.byId.get('messages-left').textContent,
+		'About 5–8 messages left this session.'); // 26.6 left / mean cost 3.8, varied costs
 	assert.equal(doc.byId.get('messages-left').hidden, false);
 	// Warning-only verdict: on pace here, so no verdict line.
 	assert.equal(doc.byId.get('verdict').hidden, true);
@@ -266,7 +266,7 @@ test('popup default view is minimal: extras collapsed behind Details/Settings', 
 	const head = popupHtml.slice(0, detailsAt);
 	assert.ok(head.indexOf('id="messages-left"') < head.indexOf('id="session-pct"'),
 		'hero must lead the default view');
-	for (const id of ['hero', 'messages-count', 'messages-label', 'verdict',
+	for (const id of ['hero', 'verdict',
 		'verdict-text', 'reset-alert', 'session-pct', 'weekly-pct', 'refresh',
 		'freshness', 'session-reset', 'weekly-reset', 'messages-left']) {
 		assert.ok(head.includes(`id="${id}"`), `${id} should be in default view`);
@@ -340,8 +340,7 @@ test('welcome: single column, steps + CTA near top, Example mock, badge visual',
 	assert.doesNotMatch(welcome, /On track|Runs out first|Keep going|One number, one bar/);
 	// Same canonical scenario and exact words as the popup default:
 	// messages hero, one verdict, quiet bars, disclosure previews.
-	for (const label of ['mock-count">About 5<',
-		'messages left this session.',
+	for (const label of ['mock-messages">About 5 messages left this session.<',
 		'Resets in 1h 04m (2:33 AM)',
 		'>Session (5h)<', '>Weekly (7d)<',
 		'27% <span class="mock-unit">left</span>',
@@ -443,11 +442,12 @@ test('bars land instantly; tightest accent; reset alert arms; freshness ages', a
 	assert.doesNotMatch(popupCss, /transition:[^;}]*\bwidth\b/);
 	assert.doesNotMatch(contentCss, /transition:[^;}]*\bwidth\b/);
 	// One severity rule in CSS: charcoal default, accent tightest,
-	// red low; hero count neutral (no rust About).
+	// red low; hero sentence neutral, no colour of its own.
 	assert.match(popupCss, /\.fill \{[^}]*background: var\(--fg\); opacity: \.72;/);
 	assert.match(popupCss, /\.fill\.binding \{ background: var\(--accent-text\);/);
 	assert.match(popupCss, /\.fill\.low \{ background: var\(--status-risk\);/);
-	assert.match(popupCss, /#messages-count \{ color: inherit; \}/);
+	assert.match(popupCss, /#messages-left \{/);
+	assert.doesNotMatch(popupCss, /#messages-left[^{]*\{[^}]*[\s;]color:/);
 	assert.doesNotMatch(popupCss, /#weekly-fill|#binding-fill|#verdict\.burning/);
 	// Button wiring: notifications permission + queueReminder.
 	assert.match(popupJs, /\$\('reset-alert'\)\.addEventListener\('click'/);

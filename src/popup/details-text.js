@@ -79,7 +79,7 @@
 			},
 			draft(forecast) {
 				const windows = [forecast.session, forecast.weekly, forecast.bucket].filter(Boolean);
-				const nameOf = (w) => (w.label ? `${w.label} ${windowName(w.window)}` : windowName(w.window));
+				const nameOf = (w) => (w.label ? t(w.window === 'session' ? 'capSession' : 'capWeekly', { label: w.label }) : windowName(w.window));
 				// firstToRunOut is the English name: "weekly", "Opus session".
 				const first = windows.find((w) => (w.label ? `${w.label} ${w.window}` : w.window) === forecast.firstToRunOut);
 				if (!windows.length) return t('draftWeighted', { n: whole(forecast.weightedTokens) });
