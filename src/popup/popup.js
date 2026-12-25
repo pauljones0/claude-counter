@@ -516,8 +516,11 @@ let settings = shared.normalizeSettings(demo?.settings);
 			['cap', cap && capName(cap),
 				cap && { ...cap, utilization: cap.pct }, cap?.key]
 		];
+		const holdsLonger = (b, a) => (b.utilization >= 100 && a.utilization >= 100
+			? shared.parseResetMs(b.resets_at) > shared.parseResetMs(a.resets_at) : b.utilization > a.utilization);
 		const tightest = windows.filter(([, , w]) => known(w))
-			.reduce((a, b) => (!a || b[2].utilization > a[2].utilization ? b : a), null);
+			.reduce((a, b) => (!a || holdsLonger(b[2], a[2]) ? b : a), null)
+			|| windows.find(([, , w]) => w?.ended);
 		const bindingKey = shared.bindingUsage(usage)?.key;
 		const compact = !!settings.compactRow;
 		for (const row of windows) {
@@ -544,7 +547,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		row.hidden = !settings.showUsageBars;
 		row.className = `preview-row${compact ? ' compact' : ''}`;
 		$('preview-refresh').toggleAttribute('hidden', compact);
-		const tightPct = tightest ? tightest[2].utilization : 0;
+		const tightPct = tightest?.[2].utilization || 0;
 		const pace = $('preview-pace');
 		// A limit already reached is said by its label, as on the page.
 		pace.hidden = !settings.showPace || compact || tightPct >= 100;
@@ -642,6 +645,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		const staleInfo = shared.snapshotStaleInfo ? shared.snapshotStaleInfo(snapshot) : null;
 		let text = '';
 		let stale = false;
+		let signedOut = false;
 		// A refusal without any reading has no numbers to date.
 		if (staleInfo && !(isRefused() && !snapshot.usage)) {
 			const age = shared.formatAge(snapshot.updatedAt, Date.now(), locale);
@@ -650,11 +654,13 @@ let settings = shared.normalizeSettings(demo?.settings);
 				: tr('updated', { age });
 			stale = staleInfo.stale;
 			// "Open claude.ai" is wrong advice when it is open but
-			// failing. One blip on fresh numbers is not worth a line.
-			const problem = snapshot.usage && fetchStatus?.at > snapshot.updatedAt && (stale || refreshAsked) ? fetchProblem() : '';
+			// failing. One blip on fresh numbers is not worth a line;
+			// being signed out is: they will not update until sign-in.
+			signedOut = !!snapshot.usage && fetchStatus?.state === 'signed-out' && fetchStatus.at > snapshot.updatedAt;
+			const problem = signedOut || (snapshot.usage && fetchStatus?.at > snapshot.updatedAt && (stale || refreshAsked)) ? fetchProblem() : '';
 			if (problem) text = `${tr('updated', { age })} · ${problem}`;
 		}
-		setFreshness(text, { stale, link: !!staleInfo?.stale });
+		setFreshness(text, { stale: stale || signedOut, link: stale || signedOut });
 	}
 	/** "Open claude.ai to refresh" is an instruction, so it is a link. */
 	function setFreshness(text, { stale = false, link = false } = {}) {
@@ -825,13 +831,17 @@ let settings = shared.normalizeSettings(demo?.settings);
 			console.warn('Claude Counter: settings not saved', err);
 			const stored = await ext.storage.local.get(['ccSettings']).catch(() => null);
 			if (stored) settings = shared.normalizeSettings(stored.ccSettings);
-			// After the whole row, never inside a side-by-side pair.
-			const row = ['.block-label', '.price-row', 'label'].map((sel) => control?.closest?.(sel)).find(Boolean);
-			(row || control)?.after?.($('save-status'));
-			setStatus('save-status', tr('saveFailed'));
-			announce(tr('saveFailed'));
+			sayNotSaved(control);
 			return false;
 		}
+	}
+	/** The failure, beside the control that was used. */
+	function sayNotSaved(control) {
+		// After the whole row, never inside a side-by-side pair.
+		const row = ['.block-label', '.price-row', 'label'].map((sel) => control?.closest?.(sel)).find(Boolean);
+		(row || control)?.after?.($('save-status'));
+		setStatus('save-status', tr('saveFailed'));
+		announce(tr('saveFailed'));
 	}
 
 	function download(filename, text, type) {
@@ -890,10 +900,10 @@ let settings = shared.normalizeSettings(demo?.settings);
 		try {
 			if (!demo) await storeWrite({ ccSettings: next });
 		} catch {
-			setStatus('details-status', tr('saveFailed'));
-			announce(tr('saveFailed'));
+			sayNotSaved(control);
 			return;
 		}
+		setStatus('save-status', '');
 		settings = next;
 		offerUndo(before, control);
 		render();

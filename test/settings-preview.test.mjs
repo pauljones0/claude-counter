@@ -213,6 +213,17 @@ test('settings preview: a row collapsed on claude.ai is collapsed here too', () 
 	const el = render({ compactRow: true });
 	assert.equal(el.get('preview-session-group').hidden, false);
 	for (const id of ['session-bar', 'weekly-group', 'pace', 'refresh']) assert.equal(el.get(`preview-${id}`).hidden, true, id);
+	// Same choice of limit as the page: last to reset, or an ended one.
+	const compact = (five_hour, seven_day) => runPopup({ settings: { compactRow: true },
+		snapshot: { ...snapshot, usage: { five_hour, seven_day } } }).byId;
+	const at = (utilization, hours) => ({ utilization, resets_at: new Date(now + hours * 3600000).toISOString() });
+	const full = compact(at(100, 1), at(100, 48));
+	assert.equal(full.get('preview-session-group').hidden, true);
+	assert.match(full.get('preview-weekly').textContent, /^Weekly · Limit reached/);
+	const ended = compact(at(40, -2), at(20, -1));
+	assert.equal(ended.get('preview-session-group').hidden, false);
+	assert.match(ended.get('preview-session').textContent, /Reset due/);
+	assert.equal(ended.get('preview-weekly-group').hidden, true);
 });
 
 test('settings preview: its colours are the ones the page uses', () => {

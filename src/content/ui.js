@@ -159,7 +159,11 @@
 			tooltip.style.top = `${top}px`;
 			tooltip.style.transform = 'translateX(-50%)';
 		};
-		onKey = (e) => { if (e.key === 'Escape') hide(); };
+		// Typing elsewhere closes it too: it can cover the draft.
+		onKey = (e) => {
+			const typing = e.key?.length === 1 && !e.ctrlKey && !e.metaKey && e.target !== element;
+			if (e.key === 'Escape' || typing) hide();
+		};
 		// Time to cross the gap between the trigger and its tooltip.
 		const hideSoon = (e) => {
 			if (e.pointerType !== 'mouse') return;
@@ -168,7 +172,9 @@
 			hideTimer = setTimeout(hide, 200);
 		};
 
+		let clicked = false; // the last press was a mouse button
 		element.addEventListener('pointerdown', (e) => {
+			clicked = e.pointerType === 'mouse';
 			if (e.pointerType === 'touch' || e.pointerType === 'pen') {
 				pressTimer = setTimeout(() => {
 					show();
@@ -184,7 +190,8 @@
 		});
 
 		element.addEventListener('pointerenter', (e) => {
-			if (e.pointerType !== 'mouse') return;
+			// A held button is a text selection passing by.
+			if (e.pointerType !== 'mouse' || e.buttons) return;
 			clearTimeout(showTimer);
 			showTimer = setTimeout(show, TOOLTIP_DELAY_MS);
 		});
@@ -193,7 +200,11 @@
 		tooltip.addEventListener('pointerenter', () => clearTimeout(hideTimer));
 		tooltip.addEventListener('pointerleave', hideSoon);
 
-		element.addEventListener('focus', show);
+		// Focus left by a click comes back with every return to the tab;
+		// only keyboard focus (or a tap) asks for the tooltip.
+		element.addEventListener('focus', () => {
+			if (!clicked || element.matches?.(':focus-visible')) show();
+		});
 		element.addEventListener('blur', hide);
 		element.addEventListener('keydown', onKey);
 		if (!element.hasAttribute('tabindex') && element.tabIndex < 0) {
@@ -287,6 +298,19 @@
 		_rowCap(usage = this.lastUsage) {
 			const cap = CC.shared?.bindingBucket?.(usage, { lone: true });
 			return cap && (cap.pct >= CAP_BAR_MIN_PCT || this._isLoneCap(usage)) ? cap : null;
+		}
+
+		/** The main window that holds the user back: the fuller one, or
+		 * with both used up the one that resets last. */
+		_tightestWindow(usage) {
+			const [session, weekly] = [usage?.five_hour, usage?.seven_day];
+			const known = (w) => typeof w?.utilization === 'number';
+			if (!known(weekly)) return known(session) ? 'five_hour' : null;
+			if (!known(session)) return 'seven_day';
+			const resetMs = (w) => CC.shared?.parseResetMs(w.resets_at) || 0;
+			const weeklyHolds = session.utilization >= 100 && weekly.utilization >= 100
+				? resetMs(weekly) > resetMs(session) : weekly.utilization > session.utilization;
+			return weeklyHolds ? 'seven_day' : 'five_hour';
 		}
 
 		/** Some accounts report model caps and no session/weekly window. */
@@ -450,16 +474,12 @@
 		_floatingText() {
 			const refused = this._refusedText();
 			if (refused) return refused;
-			const limits = [];
-			const locale = this._locale();
-			for (const [key, label] of [['five_hour', 'inpageSession'], ['seven_day', 'inpageWeekly']]) {
-				const pct = this.lastUsage?.[key]?.utilization;
-				if (typeof pct !== 'number' || !CC.shared?.tf) continue;
-				limits.push({ pct, text: `${CC.shared.t(label, locale)} ${this._pct(pct)}` });
-			}
-			const cap = this._rowCap();
-			if (cap) limits.push({ pct: cap.pct, text: `${cap.label} ${this._pct(cap.pct)}` });
-			return limits.length ? limits.reduce((a, b) => (b.pct > a.pct ? b : a)).text : '';
+			const cap = this._rowCap(); // tighter than both windows, or null
+			const key = this._tightestWindow(this.lastUsage);
+			if (!cap && !key) return '';
+			const name = cap ? cap.label : this._t(key === 'five_hour' ? 'inpageSession' : 'inpageWeekly');
+			const pct = cap ? cap.pct : this.lastUsage[key].utilization;
+			return pct >= 100 ? `${name} · ${this._t('limitReached')}` : `${name} ${this._pct(pct)}`;
 		}
 
 		_initUsageLine() {
@@ -1035,12 +1055,7 @@
 			const leadLeft = !this.settings || this.settings.usageDisplay !== 'used';
 			const locale = this._locale();
 			const plainPct = (raw) => this._pct(raw);
-			const sessionPct = session && typeof session.utilization === 'number' ? session.utilization : null;
-			const weeklyPct = weekly && typeof weekly.utilization === 'number' ? weekly.utilization : null;
-			let tightestKey = null;
-			if (sessionPct !== null) tightestKey = 'five_hour';
-			if (weeklyPct !== null && (sessionPct === null || weeklyPct > sessionPct)) tightestKey = 'seven_day';
-			if (modelBind) tightestKey = 'bucket';
+			const tightestKey = modelBind ? 'bucket' : this._tightestWindow(usage);
 			const applyWindow = (group, span, bar, fill, tip, label, win, isBinding, isTightest) => {
 				const rawPct = win.utilization;
 				const reset = CC.shared?.resetLabel ? CC.shared.resetLabel(win, Date.now(), locale) : '';
@@ -1092,15 +1107,17 @@
 			this.weeklyGroup?.classList.toggle('cc-hidden', !hasWeekly && !weekly?.ended);
 			this.sessionBar.classList.toggle('cc-hidden', !hasSession);
 			/** "Session · Reset due", without a bar, until a new reading. */
-			const showEnded = (group, span, tip, label, win) => {
+			const showEnded = (group, span, tip, label, win, lead) => {
 				const text = `${label} · ${CC.shared.resetLabel(win, Date.now(), locale)}`;
 				setText(span, text);
 				setText(tip, text);
-				span.classList.remove('cc-binding', 'cc-lowText', 'cc-hidden');
-				group.classList.remove('cc-tightest');
+				// toggle(), not remove(): see _renderStale().
+				for (const c of ['cc-binding', 'cc-lowText']) span.classList.toggle(c, false);
+				// With no live limit, a collapsed row shows this instead.
+				group.classList.toggle('cc-tightest', lead);
 			};
 
-			this.weeklyUsageSpan.classList.toggle('cc-hidden', !hasWeekly);
+			this.weeklyUsageSpan.classList.toggle('cc-hidden', !hasWeekly && !weekly?.ended);
 			this.weeklyBar.classList.toggle('cc-hidden', !hasWeekly);
 			if (hasWeekly) {
 				applyWindow(this.weeklyGroup, this.weeklyUsageSpan, this.weeklyBar, this.weeklyBarFill, this.weeklyTooltip,
@@ -1108,8 +1125,8 @@
 			} else {
 				setClass(this.weeklyBarFill, 'cc-bar__fill');
 			}
-			if (session?.ended) showEnded(this.sessionGroup, this.sessionUsageSpan, this.sessionTooltip, this._t('inpageSession'), session);
-			if (weekly?.ended) showEnded(this.weeklyGroup, this.weeklyUsageSpan, this.weeklyTooltip, this._t('inpageWeekly'), weekly);
+			if (session?.ended) showEnded(this.sessionGroup, this.sessionUsageSpan, this.sessionTooltip, this._t('inpageSession'), session, !tightestKey);
+			if (weekly?.ended) showEnded(this.weeklyGroup, this.weeklyUsageSpan, this.weeklyTooltip, this._t('inpageWeekly'), weekly, !tightestKey && !session?.ended);
 
 			this.bucketGroup?.classList.toggle('cc-hidden', !modelBind);
 			if (modelBind) {

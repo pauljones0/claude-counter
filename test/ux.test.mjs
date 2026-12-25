@@ -409,6 +409,7 @@ test('floating pill respects the bars toggle and % used, and is never empty', ()
 function openRow({ pathname } = {}) {
 	const attached = [];
 	const timers = [];
+	const keyListeners = new Set();
 	let at = now;
 	class Clock extends Date { static now() { return at; } }
 	class Node extends El {
@@ -419,9 +420,11 @@ function openRow({ pathname } = {}) {
 	const context = vm.createContext({
 		navigator: { language: 'en-US' }, Date: Clock, Math, Intl, ...(pathname && { location: { pathname } }),
 		setTimeout: (fn) => timers.push(fn), clearTimeout() {},
-		document: { body, documentElement: new Node('html'), addEventListener() {}, querySelector: () => null,
+		document: { body, documentElement: new Node('html'), querySelector: () => null,
+			addEventListener: (_, fn) => keyListeners.add(fn), removeEventListener: (_, fn) => keyListeners.delete(fn),
 			contains: (el) => attached.includes(el), createElement: (tag) => new Node(tag), createElementNS: (_, tag) => new Node(tag) }
 	});
+	context.window = context;
 	for (const f of ['core', 'usage', 'i18n']) runSource(`src/shared/${f}.js`, context);
 	runSource('src/content/constants.js', context);
 	runSource('src/content/ui.js', context);
@@ -430,7 +433,7 @@ function openRow({ pathname } = {}) {
 	CC.floating = { createFloatingPill: () => ({ show: (t) => pill.push(t), hide: () => pill.push(null), setDark() {}, isVisible: () => false }) };
 	const ui = new CC.ui.CounterUI();
 	ui.initialize();
-	return { ui, pill, timers, advance: (ms) => { at += ms; } };
+	return { ui, pill, timers, advance: (ms) => { at += ms; }, keydown: (e) => { for (const fn of [...keyListeners]) fn(e); } };
 }
 const isShown = (el) => !el.classList.contains('cc-hidden') && !el.classList.contains('cc-outranked');
 
@@ -700,4 +703,87 @@ test('clear history is offered while anything it removes is stored', async () =>
 		const { $ } = await openPopup({ stored });
 		assert.equal($('clear-history').disabled, disabled, JSON.stringify(stored));
 	}
+});
+
+test('settings reset that cannot be saved says so beside its button', async () => {
+	const { $, store } = await openPopup({
+		stored: { ccSettings: { theme: 'dark' } }, sendMessage: async () => ({ ok: false, error: 'disk' })
+	});
+	$('settings-undo').hidden = true; // as in popup.html; the shim reads ids only
+	await $('reset-settings').fire('click');
+	await $('reset-settings').fire('click');
+	assert.equal($('reset-settings').followedBy, $('save-status'));
+	assert.equal($('save-status').hidden, false);
+	assert.match($('save-status').textContent, /^Could not save/);
+	assert.equal($('settings-undo').hidden, true);
+	assert.equal(store.ccSettings.theme, 'dark');
+});
+
+test('popup: signed out is said at once, with a link, even over recent numbers', async () => {
+	const at = now - 60000;
+	const open = (state) => openPopup({ stored: { ccSnapshot: usageSnap(40, 20, at), ccFetchStatus: { state, at: now } } });
+	const out = (await open('signed-out')).$('freshness');
+	assert.match(out.textContent, /Not signed in to claude\.ai/);
+	assert.equal(out.children[0].href, 'https://claude.ai');
+	// One failed fetch over recent numbers stays quiet.
+	const blip = (await open('error')).$('freshness');
+	assert.match(blip.textContent, /^Updated/);
+	assert.equal(blip.children.length, 0);
+});
+
+test('in-page: with both limits used up, the one that resets last leads', () => {
+	const { ui, pill } = openRow();
+	ui.setUsage(usageSnap(100, 100).usage, now);
+	assert.ok(ui.weeklyGroup.classList.contains('cc-tightest'));
+	assert.ok(!ui.sessionGroup.classList.contains('cc-tightest'));
+	ui._showFloating();
+	assert.equal(pill.at(-1), 'Weekly · Limit reached');
+	const usage = usageSnap(100, 100).usage;
+	usage.seven_day.resets_at = new Date(now + 60000).toISOString();
+	ui.setUsage(usage, now);
+	assert.ok(ui.sessionGroup.classList.contains('cc-tightest'));
+});
+
+test('in-page: a collapsed row is never blank once every window has reset', () => {
+	const { ui, advance } = openRow();
+	ui.applySettings({ compactRow: true });
+	ui.setUsage(usageSnap(40, 20).usage, now);
+	advance(2 * 3600000); // session over, weekly still live
+	ui.tick();
+	assert.ok(!ui.sessionGroup.classList.contains('cc-tightest'));
+	assert.ok(ui.weeklyGroup.classList.contains('cc-tightest'));
+	advance(2 * 86400000);
+	ui.tick();
+	assert.ok(ui.sessionGroup.classList.contains('cc-tightest'));
+	assert.ok(!ui.weeklyGroup.classList.contains('cc-tightest'));
+	assert.match(ui.sessionUsageSpan.textContent, /Reset due/);
+	assert.ok(isShown(ui.sessionGroup));
+});
+
+test('in-page tooltips: not for clicks, drags or a return to the tab; typing closes them', () => {
+	const { ui, timers, keydown } = openRow();
+	const { sessionGroup: group, sessionTooltip: tip } = ui;
+	const box = { left: 0, top: 0, bottom: 0, width: 0, height: 0 };
+	group.getBoundingClientRect = tip.getBoundingClientRect = () => box;
+	let focusVisible = false;
+	group.matches = () => focusVisible;
+	const on = (type, e = {}) => { for (const fn of group.listeners[type]) fn(e); };
+	const visible = () => tip.style.visibility === 'visible';
+	timers.length = 0;
+	on('pointerenter', { pointerType: 'mouse', buttons: 1 });
+	assert.equal(timers.length, 0);
+	on('pointerdown', { pointerType: 'mouse' });
+	on('focus');
+	assert.ok(!visible());
+	focusVisible = true;
+	on('focus');
+	assert.ok(visible());
+	keydown({ key: ' ', target: group });
+	keydown({ key: 'Control', target: {} });
+	assert.ok(visible());
+	keydown({ key: 'a', target: {} });
+	assert.ok(!visible());
+	on('pointerenter', { pointerType: 'mouse', buttons: 0 });
+	timers.pop()();
+	assert.ok(visible());
 });
