@@ -976,12 +976,14 @@
 	});
 
 	let navAbort = null;
+	let stopBranchWatch = () => {};
 	async function handleUrlChange() {
 		const prevConversationId = currentConversationId;
 		currentConversationId = getConversationId();
 		if (currentConversationId !== prevConversationId) {
 			conversationSeq++;
 			clearTimeout(conversationRetryTimer);
+			stopBranchWatch(); // it would pin the old chat's DOM
 			treeSeenFor = null;
 			recountDue = false;
 			lastConversationRef = null;
@@ -1021,7 +1023,6 @@
 	observeUrlChanges(handleUrlChange);
 
 	// Refresh on branch navigation - watch for the branch indicator to change
-	let unobserveBranch = null;
 	document.addEventListener('click', (e) => {
 		if (!currentConversationId) return;
 		const btn = e.target.closest('button[aria-label="Previous"], button[aria-label="Next"]');
@@ -1035,20 +1036,21 @@
 
 		const originalText = indicator.textContent;
 
-		if (unobserveBranch) unobserveBranch();
+		stopBranchWatch();
 		// Shared observer, scoped to the indicator itself.
-		unobserveBranch = CC.domWatch.observe(indicator,
+		const unobserve = CC.domWatch.observe(indicator,
 			{ childList: true, characterData: true, subtree: true }, () => {
 				if (indicator.textContent !== originalText) {
-					unobserveBranch();
-					unobserveBranch = null;
+					stopBranchWatch();
 					refreshConversation();
 				}
 			});
-		const mine = unobserveBranch;
-		setTimeout(() => {
-			if (unobserveBranch === mine) { unobserveBranch(); unobserveBranch = null; }
-		}, 60000);
+		const giveUp = setTimeout(() => stopBranchWatch(), 60000);
+		stopBranchWatch = () => {
+			clearTimeout(giveUp);
+			unobserve();
+			stopBranchWatch = () => {};
+		};
 	});
 
 	function readDraft() {

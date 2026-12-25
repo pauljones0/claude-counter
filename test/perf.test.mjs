@@ -51,7 +51,7 @@ test('appendHistory throttled skip returns same array (no storage write signal)'
 
 // ---------- content-script DOM + tokenizer behaviour ----------
 
-function domWatchHarness() {
+function domWatchHarness(extra = {}) {
 	const observers = [];
 	class FakeObserver {
 		constructor(cb) { this.cb = cb; this.live = false; observers.push(this); }
@@ -65,7 +65,8 @@ function domWatchHarness() {
 		MutationObserver: FakeObserver,
 		document: { body: { nodeType: 1 } },
 		setTimeout: (fn) => { timers.set(nextTimer, fn); return nextTimer++; },
-		clearTimeout: (id) => timers.delete(id)
+		clearTimeout: (id) => timers.delete(id),
+		...extra
 	});
 	const CC = load(context, 'dom-watch.js');
 	CC.queryFirst = () => found;
@@ -477,4 +478,101 @@ test('bridge: opening a chat shares the page\'s own tree download', async () => 
 	await clock.advance(500);
 	await late;
 	assert.equal(fetched.length, 6);
+});
+
+test('ui: an idle tick writes nothing for any account shape or note', () => {
+	const now = Date.now();
+	const reset = new Date(now + 3600000).toISOString();
+	const win = (utilization) => ({ utilization, resets_at: reset });
+	const cap = [{ key: 'opus', label: 'Opus', pct: 85, resets_at: reset, window: 'weekly', window_hours: 168 }];
+	const cases = {
+		both: [{ five_hour: win(40), seven_day: win(20) }, now],
+		'session only': [{ five_hour: win(40) }, now],
+		'weekly only': [{ seven_day: win(20) }, now],
+		'cap only': [{ buckets: cap }, now],
+		old: [{ five_hour: win(40), seven_day: win(20) }, now - 86400000],
+		none: [null, now]
+	};
+	const { ui, stats } = uiHarness();
+	const idle = (name) => {
+		ui.tick();
+		for (const k of Object.keys(stats)) stats[k] = 0;
+		ui.tick();
+		assert.deepEqual(stats, { textWrites: 0, styleWrites: 0, attrWrites: 0, rebuilds: 0 }, name);
+	};
+	for (const [name, args] of Object.entries(cases)) { ui.setUsage(...args); idle(name); }
+	ui.setUsage(...cases.both);
+	ui.setRefused({ at: now + 1, resetsAtMs: now + 3600000 });
+	idle('refused');
+	ui.setReloadNeeded();
+	idle('reload needed');
+	assert.equal(ui.staleSpan.classList.contains('cc-hidden'), false);
+});
+
+test('ui: a tooltip goes away with its trigger, key listener included', () => {
+	const { ui, document } = uiHarness();
+	const keys = new Set();
+	document.addEventListener = (_type, fn) => keys.add(fn);
+	document.removeEventListener = (_type, fn) => keys.delete(fn);
+	const { sessionGroup: trigger, sessionTooltip: tip } = ui;
+	const [show] = trigger.listeners.focus;
+	show();
+	assert.equal(tip.style.visibility, 'visible');
+	ui._checkAttached();
+	assert.equal(tip.style.visibility, 'visible', 'left alone while its trigger is there');
+	trigger.isConnected = false;
+	ui._checkAttached();
+	assert.equal(tip.style.visibility, 'hidden');
+	assert.equal(keys.size, 0);
+	show(); // the hover delay ended after the removal
+	assert.equal(tip.style.visibility, 'hidden');
+	assert.equal(keys.size, 0);
+});
+
+test('a clock set back stalls neither anchor searches nor yielding', async () => {
+	const clock = makeClock();
+	const { CC, observers, timers } = domWatchHarness({ Date: clock.FakeDate });
+	let hits = 0;
+	CC.domWatch.observe(node(), {}, () => { hits++; }, { anchorSearch: true });
+	observers[0].cb([record(node())]);
+	clock.shift(-3600000);
+	observers[0].cb([record(node())]);
+	assert.equal(hits, 2, 'searched at once, not in an hour');
+	assert.equal(timers.size, 0);
+
+	let now = 1e12, yields = 0;
+	class FakeDate extends Date { static now() { return now; } }
+	const page = load(makeContext({ Date: FakeDate, scheduler: { yield: async () => { yields++; } } }), 'constants.js', 'tokens.js');
+	let counted = 0;
+	page.tokenizer = { isLoaded: () => true, countTokens: (t) => { now += counted++ ? 5 : -3600000; return t.length; } };
+	await page.tokens.computeConversationMetrics(chat(...Array.from({ length: 30 }, (_, i) => `text ${i}`)));
+	assert.ok(yields >= 8, `yields ${yields}`);
+});
+
+test('claude.ai pages stay within the page payload budget', () => {
+	for (const name of ['manifest_chrome.json', 'manifest_firefox.json']) {
+		const manifest = JSON.parse(readFileSync(new URL(`../${name}`, import.meta.url), 'utf8'));
+		const files = manifest.content_scripts.flatMap((cs) => [...(cs.js || []), ...(cs.css || [])]);
+		const report = shared.perfBudget(files.map((f) => ({ name: f, bytes: readFileSync(new URL(`../${f}`, import.meta.url)).length })));
+		assert.ok(report.ok, `${name}: ${report.text}`);
+	}
+});
+
+test('tokenizer: long unbroken runs are cut into pieces, other text is counted whole', () => {
+	const real = require('../src/vendor/o200k_base.js');
+	const pieces = [];
+	const CC = load(makeContext({ GPTTokenizer_o200k_base: { countTokens: (t) => { pieces.push(t); return real.countTokens(t); } } }), 'tokenizer-loader.js');
+	const count = (t) => { pieces.length = 0; return CC.tokenizer.countTokens(t); };
+	const prose = 'Plain words, 日本語の文章。 '.repeat(500);
+	assert.equal(count(prose), real.countTokens(prose));
+	assert.equal(pieces.length, 1);
+	for (const run of ['漢字仮名'.repeat(500), 'a'.repeat(2000), '-'.repeat(2000), ' '.repeat(2000), '😀'.repeat(1000)]) {
+		const text = `intro ${run} outro`;
+		const got = count(text);
+		const whole = real.countTokens(text);
+		assert.equal(pieces.join(''), text, 'nothing lost or counted twice');
+		assert.ok(pieces.every((p) => p.length <= 6 + 512), 'no piece is long');
+		assert.ok(pieces.every((p) => p.isWellFormed?.() ?? true), 'no emoji is split');
+		assert.ok(Math.abs(got - whole) <= 2 * pieces.length, `${got} vs ${whole}`);
+	}
 });

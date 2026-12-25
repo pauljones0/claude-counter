@@ -12,7 +12,7 @@ async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMe
 	const clock = makeClock();
 	const listeners = {};
 	const usageCalls = [], conversationCalls = [], rpc = [], metrics = [], handlers = {};
-	const sets = [], changeListeners = [];
+	const sets = [], changeListeners = [], watches = [];
 	const document = {
 		cookie: `lastActiveOrg=${org}`, hidden: false,
 		addEventListener: (type, fn) => { (listeners[`doc:${type}`] ??= []).push(fn); },
@@ -39,7 +39,9 @@ async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMe
 	Object.assign(context.ClaudeCounter, {
 		DOM: { USAGE_ANCHORS: [], HEADER_ANCHORS: [] },
 		ui: { CounterUI: function CounterUI() { return ui; } },
-		domWatch: { waitForAny: () => new Promise(() => {}), observe: () => () => {} },
+		domWatch: { waitForAny: () => new Promise(() => {}), observe: (target, _options, callback) => {
+			const w = { target, callback, live: true }; watches.push(w); return () => { w.live = false; };
+		} },
 		injectBridgeOnce: async () => true,
 		tokenizer,
 		tokens: { computeConversationMetrics: compute || (async (data) => {
@@ -55,9 +57,9 @@ async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMe
 	runSource('src/content/main.js', context);
 	await settle();
 	return {
-		clock, document, ui, shown, usageCalls, conversationCalls, rpc, metrics, handlers, sets,
+		clock, document, ui, shown, usageCalls, conversationCalls, rpc, metrics, handlers, sets, watches,
 		changed: (changes) => changeListeners.forEach((fn) => fn(changes, 'local')),
-		fire: (type) => { for (const fn of listeners[type] || []) fn({}); },
+		fire: (type, event = {}) => { for (const fn of listeners[type] || []) fn(event); },
 		navigate: async (to) => {
 			location.pathname = to;
 			for (const fn of listeners['cc:urlchange']) fn();
@@ -874,4 +876,32 @@ test('export: no data at all is reported on the page', async () => {
 	app.conversationCalls.at(-1).reject(new Error('offline'));
 	await done;
 	assert.equal(failed, 1);
+});
+
+test('branch switch: the watcher goes on change, navigation or timeout, and recounts only on change', async () => {
+	const app = await startMain();
+	const click = () => {
+		const indicator = { textContent: '1 / 2' };
+		const button = { closest: (sel) => (sel === '.inline-flex' ? { querySelectorAll: () => [indicator] } : button) };
+		app.fire('doc:click', { target: button });
+		return { indicator, watch: app.watches.at(-1) };
+	};
+	const live = () => app.watches.filter((w) => w.live).length;
+	const calls = app.conversationCalls.length;
+	const first = click();
+	const second = click();
+	assert.equal(first.watch.live, false, 'one watcher at a time');
+	second.indicator.textContent = '2 / 2';
+	second.watch.callback();
+	await settle();
+	assert.equal(live(), 0);
+	assert.equal(app.conversationCalls.length, calls + 1);
+	click();
+	await app.clock.advance(59000);
+	assert.equal(live(), 1);
+	await app.clock.advance(1000);
+	assert.equal(live(), 0);
+	click();
+	await app.navigate('/chat/c2');
+	assert.equal(live(), 0, 'the old chat is not kept in memory');
 });

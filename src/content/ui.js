@@ -99,11 +99,20 @@
 		const width = `${Math.round(Math.max(0, Math.min(100, pct)) * 10) / 10}%`;
 		if (el.style.width !== width) el.style.width = width;
 	}
+	function setClass(el, className) {
+		if (el.className !== className) el.className = className;
+	}
 	function setTitle(el, title) {
 		if (el.title !== title) el.title = title;
 	}
 
 	let tooltipSeq = 0;
+	let openTooltip = null; // {element, hide} of the one last shown
+	/** A trigger removed under the pointer gets no leave event: without
+	 * this its tooltip stays on the page and its key listener attached. */
+	function closeOrphanTooltip() {
+		if (openTooltip?.element.isConnected === false) openTooltip.hide();
+	}
 	function setupTooltip(element, tooltip) {
 		if (!element || !tooltip) return;
 		if (element.hasAttribute('data-tooltip-setup')) return;
@@ -119,13 +128,24 @@
 		element.setAttribute('aria-describedby', tooltip.id);
 
 		let onKey;
+		const hide = () => {
+			tooltip.style.opacity = '0';
+			tooltip.style.visibility = 'hidden';
+			clearTimeout(hideTimer);
+			clearTimeout(showTimer);
+			document.removeEventListener?.('keydown', onKey, true);
+			if (openTooltip?.element === element) openTooltip = null;
+		};
 		const show = () => {
 			clearTimeout(hideTimer);
+			if (element.isConnected === false) return; // removed during the delay
+			openTooltip = { element, hide };
 			document.addEventListener?.('keydown', onKey, true);
+			// Read both before writing, so showing it forces one layout at most.
 			const rect = element.getBoundingClientRect();
+			const tipRect = tooltip.getBoundingClientRect();
 			tooltip.style.visibility = 'visible';
 			tooltip.style.opacity = '1';
-			const tipRect = tooltip.getBoundingClientRect();
 
 			let left = rect.left + rect.width / 2;
 			if (left + tipRect.width / 2 > window.innerWidth) left = window.innerWidth - tipRect.width / 2 - 10;
@@ -138,14 +158,6 @@
 			tooltip.style.left = `${left}px`;
 			tooltip.style.top = `${top}px`;
 			tooltip.style.transform = 'translateX(-50%)';
-		};
-
-		const hide = () => {
-			tooltip.style.opacity = '0';
-			tooltip.style.visibility = 'hidden';
-			clearTimeout(hideTimer);
-			clearTimeout(showTimer);
-			document.removeEventListener?.('keydown', onKey, true);
 		};
 		onKey = (e) => { if (e.key === 'Escape') hide(); };
 		// Time to cross the gap between the trigger and its tooltip.
@@ -389,6 +401,7 @@
 		}
 
 		_checkAttached() {
+			closeOrphanTooltip();
 			const usageMissing = this.usageLine && (this.lastUsage || this._refusedText())
 				&& !document.contains(this.usageLine);
 			const headerMissing = this.hasConversation && !document.contains(this.headerContainer);
@@ -733,7 +746,7 @@
 			const warn = verdict?.key === 'burning';
 			const bits = warn ? [`${verdict.shape} ${this._paceLabel(chosen)}`] : [];
 			// Working-hours / peak heuristics live in popup Details.
-			this.paceSpan.textContent = bits.join(' · ');
+			setText(this.paceSpan, bits.join(' · '));
 			this.paceSpan.classList.toggle('cc-hidden', !bits.length);
 			const severity = chosen && CC.shared.severityFor ? CC.shared.severityFor(chosen.pct, chosen) : null;
 			for (const state of ['watch', 'risk']) {
@@ -771,14 +784,16 @@
 
 		_renderStale() {
 			if (!this.staleSpan || !CC.shared) return;
+			// toggle(), not remove(): remove() rewrites the attribute even
+			// when the class is not there, and this runs on every tick.
 			if (this.reloadNeeded) {
-				this.staleSpan.classList.remove('cc-hidden');
+				this.staleSpan.classList.toggle('cc-hidden', false);
 				setText(this.staleSpan, this._t('reloadTab'));
 				return;
 			}
 			const urgent = this._refusedText() || (this.refreshFailed ? this._refreshFailedText() : '');
 			if (urgent) {
-				this.staleSpan.classList.remove('cc-hidden');
+				this.staleSpan.classList.toggle('cc-hidden', false);
 				setText(this.staleSpan, urgent);
 				return;
 			}
@@ -973,6 +988,7 @@
 				showExport && this.exportButton, showNote && this.exportNote].filter(Boolean);
 			this.headerDisplay.replaceChildren(...items);
 			this.headerContainer.replaceChildren(...(items.length ? [this.headerDisplay] : []));
+			closeOrphanTooltip();
 		}
 
 		setUsage(usage, updatedAtMs) {
@@ -1025,7 +1041,7 @@
 				// Same colour rule as the popup: tightest bar accent,
 				// any bar under 10% left red, the rest charcoal.
 				const fillClass = `cc-bar__fill${isTightest ? ' binding' : ''}${low ? ' low' : ''}`;
-				if (fill.className !== fillClass) fill.className = fillClass;
+				setClass(fill, fillClass);
 				if (tip) {
 					setText(tip, `${label} · ${plainPct(rawPct)}`
 						+ `${isBinding ? ` · ${this._t('runsOutFirst')}` : ''}`
@@ -1037,9 +1053,9 @@
 				applyWindow(this.sessionGroup, this.sessionUsageSpan, this.sessionBar, this.sessionBarFill, this.sessionTooltip,
 					CC.shared?.t ? CC.shared.t('inpageSession', locale) : 'Session', session, binding?.key === 'five_hour', tightestKey === 'five_hour');
 			} else {
-				this.sessionUsageSpan.textContent = '';
-				this.sessionBarFill.style.width = '0%';
-				this.sessionBarFill.className = 'cc-bar__fill';
+				setText(this.sessionUsageSpan, '');
+				setWidth(this.sessionBarFill, 0);
+				setClass(this.sessionBarFill, 'cc-bar__fill');
 			}
 
 			const hasSession = session && typeof session.utilization === 'number';
@@ -1047,15 +1063,13 @@
 			this.sessionGroup?.classList.toggle('cc-hidden', !hasSession);
 			this.weeklyGroup?.classList.toggle('cc-hidden', !hasWeekly);
 
+			this.weeklyUsageSpan.classList.toggle('cc-hidden', !hasWeekly);
+			this.weeklyBar.classList.toggle('cc-hidden', !hasWeekly);
 			if (hasWeekly) {
-				this.weeklyUsageSpan.classList.remove('cc-hidden');
-				this.weeklyBar.classList.remove('cc-hidden');
 				applyWindow(this.weeklyGroup, this.weeklyUsageSpan, this.weeklyBar, this.weeklyBarFill, this.weeklyTooltip,
 					CC.shared?.t ? CC.shared.t('inpageWeekly', locale) : 'Weekly', weekly, binding?.key === 'seven_day', tightestKey === 'seven_day');
 			} else {
-				this.weeklyUsageSpan.classList.add('cc-hidden');
-				this.weeklyBar.classList.add('cc-hidden');
-				this.weeklyBarFill.className = 'cc-bar__fill';
+				setClass(this.weeklyBarFill, 'cc-bar__fill');
 			}
 
 			this.bucketGroup?.classList.toggle('cc-hidden', !modelBind);

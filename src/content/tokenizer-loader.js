@@ -39,7 +39,7 @@
 	function ensureLoaded(reason = 'demand') {
 		if (isLoaded()) return Promise.resolve(true);
 		if (loadPromise) return loadPromise;
-		if (Date.now() - lastFailureMs < 60000) return Promise.resolve(false);
+		if (Math.abs(Date.now() - lastFailureMs) < 60000) return Promise.resolve(false);
 		const runtime = getRuntime();
 		if (!runtime?.getURL) return Promise.resolve(false); // userscript: @require copy or fallback
 		const url = runtime.getURL('src/vendor/o200k_base.js');
@@ -78,6 +78,23 @@
 		return idlePromise;
 	}
 
+	// The tokenizer's time grows with the square of an unbroken run of
+	// letters, symbols or spaces: 20,000 CJK letters took over a second.
+	// Matching a bounded number of code points cuts such runs into pieces,
+	// for at most a token or so of error per cut; other text stays whole.
+	const LONG_RUN = /\p{L}{256}|[^\s\p{L}\p{N}]{256}|\s{256}/gu;
+	function countReal(text) {
+		const { countTokens: count } = globalThis.GPTTokenizer_o200k_base;
+		let total = 0;
+		let at = 0;
+		for (const run of text.matchAll(LONG_RUN)) {
+			const end = run.index + run[0].length;
+			total += count(text.slice(at, end));
+			at = end;
+		}
+		return total + (at < text.length ? count(at ? text.slice(at) : text) : 0);
+	}
+
 	/**
 	 * Count tokens: real tokenizer when loaded, else a chars/3.5
 	 * estimate (same ratio the pre-send forecast uses) so the UI
@@ -87,7 +104,7 @@
 		if (!text) return 0;
 		if (isLoaded()) {
 			try {
-				return globalThis.GPTTokenizer_o200k_base.countTokens(text);
+				return countReal(text);
 			} catch { /* fall through to estimate */ }
 		}
 		return Math.ceil(text.length / 3.5);
