@@ -2,7 +2,7 @@ Sieh, wie viel Claude dir noch bleibt, ohne den Chat zu verlassen.
 
 Claude Counter ist eine unabhängige Browser-Erweiterung, die deine Nutzungslimits auf claude.ai anzeigt. Sie steht in keiner Verbindung zu Anthropic.
 
-Das Popup in der Symbolleiste zeigt zuerst, wie viele Nachrichten dir ungefähr bleiben, darunter schlichte Balken für die Sitzung (5 Stunden) und die Woche (7 Tage) mit dem verbleibenden Anteil in Prozent und der Reset-Zeit. Ist ein Limit für ein einzelnes Modell früher erreicht, bekommt es einen eigenen Balken. Auf claude.ai stehen dieselben Balken unter dem Nachrichtenfeld, dazu eine ungefähre Tokenzahl und ein Cache-Timer.
+Das Popup in der Symbolleiste zeigt zuerst, wie viele Nachrichten dir ungefähr bleiben, darunter schlichte Balken für die Sitzung (5 Stunden) und die Woche (7 Tage) mit dem verbleibenden Anteil in Prozent und der Reset-Zeit. Ist ein Limit für ein einzelnes Modell früher erreicht, bekommt es einen eigenen Balken. Im Chat stehen dieselben Balken unter dem Nachrichtenfeld, dazu eine ungefähre Tokenzahl und ein Cache-Timer.
 
 FUNKTIONEN
 - Schätzung der verbleibenden Nachrichten aus deiner eigenen letzten Nutzung
@@ -17,13 +17,12 @@ FUNKTIONEN
 - Englisch, Deutsch, Französisch, Spanisch, Portugiesisch und Japanisch (einige längere Hinweise zu Schätzungen gibt es nur auf Englisch)
 
 SO ENTSTEHEN DIE ZAHLEN
-Die Nutzungsbalken verwenden die Prozentwerte, die claude.ai für dein Konto meldet. Meldet es keine Limits, gibt es keine Balken. Tokens zählt ein mitgelieferter allgemeiner Tokenizer, nicht der von Anthropic; die Werte sind als ungefähr gekennzeichnet. Verbleibende Nachrichten, Tempo und Hinweise zu Stoßzeiten sind lokale Schätzungen. Sie können falsch sein, wenn Chats lang oder Anhänge groß sind oder das Modell wechselt.
+Die Nutzungsbalken verwenden die Prozentwerte, die die Website für dein Konto meldet. Meldet sie keine Limits, gibt es keine Balken. Tokens zählt ein mitgelieferter allgemeiner Tokenizer, nicht der von Anthropic; die Werte sind daher ungefähr. Verbleibende Nachrichten, Tempo und Hinweise zu Stoßzeiten sind lokale Schätzungen. Sie können falsch sein, wenn Chats lang oder Anhänge groß sind oder das Modell wechselt.
 
 DATENSCHUTZ
-- Läuft nur auf https://claude.ai
-- Kommuniziert nur mit claude.ai, über deine bestehende Anmeldung
+- Läuft nur auf https://claude.ai und kommuniziert mit keiner anderen Website; nutzt deine bestehende Anmeldung
 - Liest deine Nutzungswerte, den offenen Chat und deinen Entwurf auf deinem Gerät, um Tokens zu zählen; Chat- und Entwurfstext wird nie anderswohin gesendet und nur gespeichert, wenn du den Chat herunterlädst
-- Keine Claude-Counter-Server und kein Tracking
+- Keine eigenen Server und kein Tracking
 - Keine Werbung und keine gesponserten Inhalte
 - Einstellungen und Verlauf bleiben im Browser; der Verlauf kann Chat- und Konto-IDs sowie Projektnamen enthalten, und du kannst ihn löschen oder abschalten
 - Benachrichtigungen sind optional und werden nur angefragt, wenn du einen Hinweis einschaltest oder eine Sicherung mit aktivierten Hinweisen importierst

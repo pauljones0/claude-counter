@@ -191,6 +191,29 @@ test('bump-version: refuses to leave or invent release notes', (t) => {
 	assert.equal(readFileSync(path, 'utf8'), text);
 });
 
+test('bump-version --next: opens one section, which the next release then dates', (t) => {
+	const dir = sandbox(t);
+	const path = join(dir, 'CHANGELOG.md');
+	const old = '## [1.2.2] - 2025-01-01\n\n- Old.\n';
+	const next = () => sh(dir, 'bash scripts/bump-version.sh --next 98.76.54');
+	writeFileSync(path, `# Changelog\n\n## [Unreleased]\n\n${old}`);
+	ok(next());
+	assert.equal(readFileSync(path, 'utf8'), `# Changelog\n\n## [98.76.54] - Unreleased\n\n${old}`);
+	assert.equal(json(dir, 'package.json').version, '98.76.54');
+
+	for (const [text, why] of [
+		[`# Changelog\n\n## [Unreleased]\n\n## [98.0.0] - Unreleased\n\n- Open.\n`, /still open/],
+		[`# Changelog\n\n## [Unreleased]\n\n## [98.76.54] - 2026-01-01\n\n- Done.\n`, /already exists/],
+		[`# Changelog\n\n${old}`, /no \[Unreleased\] section/]
+	]) {
+		writeFileSync(path, text);
+		const result = next();
+		assert.notEqual(result.status, 0);
+		assert.match(result.stderr, why);
+		assert.equal(readFileSync(path, 'utf8'), text);
+	}
+});
+
 test('release notes: the version section plus how to verify, or a failure', (t) => {
 	const dir = sandbox(t);
 	const notes = (text, v = '1.2.3') => {
@@ -206,6 +229,7 @@ test('release notes: the version section plus how to verify, or a failure', (t) 
 	for (const [text, why] of [
 		[`# Changelog\n\n${old}`, /no ## \[1\.2\.3\] section/],
 		[`# Changelog\n\n## [1.2.3] - 2026-01-01\n\n### Fixed\n\n${old}`, /is empty/],
+		[`# Changelog\n\n## [1.2.3] - Unreleased\n\n- A fix.\n\n${old}`, /no release date/],
 		[`# Changelog\n\n## [Unreleased]\n\n- Missed.\n\n## [1.2.3] - 2026-01-01\n\n- A fix.\n`, /still lists changes/]
 	]) {
 		const result = notes(text);

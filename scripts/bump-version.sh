@@ -5,23 +5,31 @@
 #
 # The userscript is left alone: it is a frozen 0.4.x fork.
 #
-# Usage: scripts/bump-version.sh 0.5.0
+# Usage: scripts/bump-version.sh X.Y.Z          to release that version
+#        scripts/bump-version.sh --next X.Y.Z   after a release, to start the
+#                                               next: its section stays "Unreleased"
 # Does not commit, tag, or publish anything.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
+NEXT=""
+if [ "${1:-}" = "--next" ]; then
+  NEXT=1
+  shift
+fi
 VERSION="${1:-}"
 if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "Usage: $0 <MAJOR.MINOR.PATCH>" >&2
+  echo "Usage: $0 [--next] <MAJOR.MINOR.PATCH>" >&2
   exit 1
 fi
 
-python3 - "$VERSION" <<'PY'
+python3 - "$VERSION" "$NEXT" <<'PY'
 import json, re, sys
 from datetime import date
 
 version = sys.argv[1]
+opening = bool(sys.argv[2])
 # Work everything out first and write last: a missing pattern must not
 # leave the tree half bumped.
 pending = {}
@@ -57,7 +65,19 @@ m = re.search(r"^## \[Unreleased\][^\n]*\n(.*?)(?=^## \[|\Z)", changelog, re.M |
 unreleased = bool(m) and any(line.strip() and not line.startswith("#")
                              for line in m.group(1).splitlines())
 open_heading = f"## [{version}] - Unreleased\n"
-if open_heading in changelog:
+if opening:
+    still_open = re.search(r"^## \[\d[^\]]*\] - Unreleased$", changelog, re.M)
+    if still_open:
+        sys.exit(f"CHANGELOG.md: '{still_open.group()}' is still open; release it first")
+    if f"## [{version}]" in changelog:
+        sys.exit(f"CHANGELOG.md: [{version}] already exists; pick a new version")
+    # Rename [Unreleased] rather than add below it, so one open section is left.
+    changelog, n = re.subn(r"^## \[Unreleased\][^\n]*\n", lambda _: open_heading, changelog, count=1, flags=re.M)
+    if not n:
+        sys.exit("CHANGELOG.md: no [Unreleased] section to rename")
+    pending["CHANGELOG.md"] = changelog
+    notes.append(f"CHANGELOG.md: [Unreleased] -> [{version}] - Unreleased")
+elif open_heading in changelog:
     fresh = "" if "## [Unreleased]" in changelog else "## [Unreleased]\n\n"
     pending["CHANGELOG.md"] = changelog.replace(open_heading, f"{fresh}## [{version}] - {date.today().isoformat()}\n", 1)
     notes.append(f"CHANGELOG.md: [{version}] dated today")

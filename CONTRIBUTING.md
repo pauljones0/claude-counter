@@ -47,7 +47,8 @@ publish to the Chrome Web Store or Firefox AMO — store submission is
 manual, using the release artifacts.
 
 The notes come from the version's CHANGELOG section; the release fails if
-it is empty or if `[Unreleased]` still has entries.
+it is empty, if its heading has no date, or if `[Unreleased]` still has
+entries.
 
 ```bash
 scripts/bump-version.sh X.Y.Z
@@ -61,9 +62,10 @@ sections are old milestones, and tagging one would publish the wrong notes.
 The next release is the section at the top marked `Unreleased`; the script
 fills in its date.
 
-After a release, run the script again with the next version and change that
-heading's date back to `Unreleased`. Builds from source then report a
-different version from the published one.
+After a release, run `scripts/bump-version.sh --next X.Y.Z` with the next
+version and commit it. It turns the empty `[Unreleased]` section into
+`[X.Y.Z] - Unreleased`, where new entries go, and builds from source then
+report a different version from the published one.
 
 ## Guidelines
 
@@ -77,7 +79,7 @@ different version from the published one.
   `src/content/ui.js`; storage merge semantics belong in
   `src/shared/storage.js`, never inline at a call site.
 - Docs and store copy describe what the code does today. Label estimates
-  as estimates, and update `store/*/description.txt` and README together.
+  as estimates, and update `store/*/description.txt`, `store/locales/`, and README together.
 - Never mock up claude.ai in an image. Real captures follow
   `docs/SCREENSHOT_SHOTLIST.md`; `node scripts/screenshots.mjs` only
   renders popup and welcome drafts with demo data into `dist/` (add

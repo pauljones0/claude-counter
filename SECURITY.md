@@ -5,6 +5,7 @@
 Found a vulnerability? Email **claudecounter@pauljones0.uk** rather than
 opening a public issue. Include the extension version, browser, and steps
 to reproduce. Leave out chat text, cookies, and account details.
+Replies are best effort, with no guaranteed response time.
 
 Fixes go into the latest version only, so please check that you are on it.
 Ordinary bugs belong in

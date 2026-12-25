@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 
 const root = new URL('../', import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, root), 'utf8');
@@ -25,6 +25,25 @@ test('docs: Chrome and Firefox descriptions make the same claims', () => {
 		.filter((l) => l && !l.startsWith('- a background page'));
 	assert.deepEqual(claims(LISTINGS[0]), claims(LISTINGS[1]));
 	assert.doesNotMatch(read(LISTINGS[1]), /^#/m, 'AMO Markdown has no headings');
+});
+
+test('docs: translated descriptions keep the English facts and repetition limits', () => {
+	const english = read(LISTINGS[0]);
+	const count = (text, re) => (text.match(re) || []).length;
+	const bullets = (text) => text.split(/\n\n/).map((block) => count(block, /^- /gm));
+	// Wording that says the interface labels token counts, which English does not claim.
+	const overstated = /gekennzeichnet|se marcan como|signalés comme|são marcados como|明記/;
+	for (const name of readdirSync(new URL('store/locales/', root))) {
+		const file = `store/locales/${name}`;
+		const text = read(file);
+		assert.deepEqual(bullets(text), bullets(english), `${file}: bullets per section`);
+		assert.ok(text.trimEnd().endsWith('\nclaudecounter@pauljones0.uk'), `${file}: support email`);
+		for (const fact of ['https://claude.ai', 'https://github.com/pauljones0/claude-counter', 'Anthropic', 'Alt+Shift+C', '90', 'MCP']) {
+			assert.ok(text.includes(fact), `${file}: ${fact}`);
+		}
+		assert.ok(count(text, /claude/gi) <= count(english, /claude/gi), `${file}: "Claude" repeated more than in English`);
+		assert.doesNotMatch(text, overstated, file);
+	}
 });
 
 test('docs: the summary fits Chrome and package.json repeats it', () => {
@@ -86,6 +105,18 @@ test('docs: never-released changelog milestones say so', () => {
 	const headings = read('CHANGELOG.md').match(/^## .+$/gm);
 	for (const v of ['0.6.0', '0.5.0']) assert.match(headings.find((h) => h.includes(`[${v}]`)), /Never released/);
 	assert.ok(headings.includes('## [0.4.3] - 2026-03-28'), 'date of the v0.4.3 tag');
+});
+
+test('docs: each changelog version uses a heading once', () => {
+	for (const section of read('CHANGELOG.md').split(/^## /m).slice(1)) {
+		const names = section.match(/^### .+$/gm) || [];
+		assert.deepEqual(names, [...new Set(names)], section.split('\n')[0]);
+	}
+});
+
+test('docs: README says thresholds are percent used and which versions have a popup', () => {
+	assert.match(flat('README.md'), /80% and 95% used/);
+	assert.match(flat('README.md'), /0\.4\.3 and older have no popup/);
 });
 
 test('docs: shot list sections are in capture order', () => {
