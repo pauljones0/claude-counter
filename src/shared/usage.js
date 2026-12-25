@@ -22,7 +22,7 @@
 		showExport: true,
 		recordHistory: true,
 		welcomeDismissed: false,
-		showSponsored: false, // no UI: both this and SPONSORED.enabled must be changed in code
+		showSponsored: true,
 		sponsoredDismissed: false,
 		showAdvisor: true,
 		showHeatmap: true,
@@ -241,8 +241,8 @@
 	}
 
 	/**
-	 * Sponsored line shows only when a sponsor is configured, showSponsored
-	 * is on, it was not dismissed, and a limit is used up right now:
+	 * Sponsored line shows only when a sponsor is configured, the user has
+	 * not turned it off or dismissed it, and a limit is used up right now:
 	 * its reset must be known and still ahead, so an old reading never counts.
 	 */
 	function shouldShowSponsored(usage, settings, sponsored = SPONSORED, nowMs = Date.now()) {

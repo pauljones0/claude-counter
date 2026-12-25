@@ -17,7 +17,6 @@ function loadShared(extra = {}) {
 }
 const s = loadShared().ClaudeCounter.shared;
 
-const POPUP = { id: 'ext', url: 'chrome-extension://ext/src/popup/popup.html' };
 function startWorker(stored = {}, { failSet = () => null, tabs } = {}) {
 	const badgeColors = [];
 	const sets = [];
@@ -58,7 +57,7 @@ function startWorker(stored = {}, { failSet = () => null, tabs } = {}) {
 
 test('worker: migration lands before the first write and never downgrades', async () => {
 	const fresh = startWorker();
-	const res = await fresh.send({ type: 'cc:storage-write', write: { ccSettings: { theme: 'dark' } } }, POPUP);
+	const res = await fresh.send({ type: 'cc:storage-write', write: { ccSettings: { theme: 'dark' } } });
 	assert.equal(res.ok, true);
 	assert.deepEqual(fresh.sets[0], { ccSchemaVersion: s.SCHEMA_VERSION });
 	assert.equal(fresh.stored.ccSettings.theme, 'dark');
@@ -92,14 +91,14 @@ test('worker: quota failure trims profiles on the chain; other failures reach th
 	const quota = startWorker({ ccSchemaVersion: s.SCHEMA_VERSION, ccPrunedAt: Date.now(), ccProfiles: profiles }, {
 		failSet: (v) => (v.ccProfiles?.a.history.length === 200 ? null : new Error('QUOTA_BYTES quota exceeded'))
 	});
-	const res = await quota.send({ type: 'cc:storage-write', write: { ccSettings: { theme: 'dark' } } }, POPUP);
+	const res = await quota.send({ type: 'cc:storage-write', write: { ccSettings: { theme: 'dark' } } });
 	assert.equal(res.ok, true);
 	assert.equal(quota.stored.ccSettings.theme, 'dark');
 	assert.equal(quota.stored.ccProfiles.a.history.length, 200);
 
 	let failures = 1;
 	const flaky = startWorker({ ccSchemaVersion: s.SCHEMA_VERSION }, { failSet: () => (failures-- > 0 ? new Error('disk') : null) });
-	const message = { type: 'cc:storage-write', write: { ccRefreshRequest: 1 } };
+	const message = { type: 'cc:storage-write', write: { ccSettings: {} } };
 	assert.deepEqual(await flaky.send(message), { ok: false, error: 'disk' });
 	assert.equal((await flaky.send(message)).ok, true); // chain survives
 });

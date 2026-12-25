@@ -141,9 +141,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 			: tr('sessionDelta', { delta: text.signed(delta) });
 		$('export-csv').disabled = trend.points === 0;
 		$('export-json').disabled = trend.points === 0;
-		// Everything Clear removes counts, not only this account's points.
-		$('clear-history').disabled = !(trend.points || observations.length || context || draft
-			|| Object.values(profiles || {}).some((p) => p?.history?.length || p?.context));
+		$('clear-history').disabled = trend.points === 0;
 
 		// The open chat's size counts only while it was read recently.
 		const openChat = context && Date.now() - (context.updatedAt || 0) < 2 * 3600000 ? context : null;
@@ -794,6 +792,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		renderExtras(usage);
 		renderSettings();
 		renderSettingsPreview();
+		renderSponsoredSlot(usage);
 
 		for (const input of document.querySelectorAll('[data-setting]')) {
 			const key = input.dataset.setting;
@@ -956,6 +955,36 @@ let settings = shared.normalizeSettings(demo?.settings);
 		await saveSettings($('reset-alert'));
 		render();
 	});
+
+	/** Internal off-by-default slot: builds nothing in the DOM while disabled. */
+	function renderSponsoredSlot(usage) {
+		if (!shared.SPONSORED?.enabled) return;
+		const show = shared.shouldShowSponsored(usage, settings);
+		let box = document.getElementById('sponsored');
+		if (!show) { if (box) box.hidden = true; return; }
+		if (!box) {
+			box = document.createElement('section');
+			box.id = 'sponsored';
+			const lbl = document.createElement('p');
+			lbl.className = 'sponsored-label';
+			lbl.textContent = shared.t('sponsoredLabel', locale);
+			const body = document.createElement('p');
+			body.id = 'sponsored-body';
+			const btn = document.createElement('button');
+			btn.type = 'button';
+			btn.textContent = shared.t('sponsoredHide', locale);
+			btn.addEventListener('click', async () => {
+				settings = { ...settings, sponsoredDismissed: true };
+				await saveSettings();
+				render();
+			});
+			box.appendChild(lbl); box.appendChild(body); box.appendChild(btn);
+			document.querySelector('main')?.appendChild(box);
+		}
+		box.hidden = false;
+		const body = document.getElementById('sponsored-body');
+		if (body) body.textContent = shared.sponsoredText();
+	}
 
 	// Refresh affordance: ask any open claude.ai tab (via a storage flag
 	// the content script watches — no new permission) to re-fetch usage.

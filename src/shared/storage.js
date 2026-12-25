@@ -226,7 +226,7 @@
 			opts: {
 				replace: message.replace === true,
 				userImport: message.userImport === true,
-				fromPage: message.fromPage === true,
+				allowSponsoredReset: message.allowSponsoredReset === true,
 				orgId: isId(orgId) ? orgId : null
 			}
 		};
@@ -249,44 +249,28 @@
 		return history.filter((pt) => pt && typeof pt.t === 'number' && pt.t > clearedAtMs);
 	}
 
-	/** A chat context (it names the chat) from before the tombstone. A
-	 * tombstone ahead of the clock counts as now: contexts made since
-	 * the clock was set back are kept. */
-	const isClearedContext = (context, clearedAtMs) => !!context && clearedAtMs > 0
-		&& !(context.updatedAt >= Math.min(clearedAtMs, Date.now()));
-
-	/** The same tombstone, applied to every profile's history and context. */
+	/** The same tombstone, applied to every profile's own history. */
 	function clearProfiles(profiles, clearedAtMs) {
 		if (!clearedAtMs || !profiles || typeof profiles !== 'object') return profiles;
 		return Object.fromEntries(Object.entries(profiles).map(([id, profile]) => [id,
-			profile && typeof profile === 'object' ? {
-				...profile,
-				...(Array.isArray(profile.history) && { history: applyClearTombstone(profile.history, clearedAtMs) }),
-				...(isClearedContext(profile.context, clearedAtMs) && { context: null })
-			} : profile]));
+			profile && Array.isArray(profile.history)
+				? { ...profile, history: applyClearTombstone(profile.history, clearedAtMs) }
+				: profile]));
 	}
 
-	/** Stored history, forecasts, chat contexts and account records
-	 * without what is older than cutoffMs. A record goes entirely once
-	 * its account has not been read since then and no point is left.
-	 * Only the keys that change are returned. */
-	function expiredHistoryPatch({ ccHistory, ccProfiles, ccForecastLog, ccContext } = {}, cutoffMs = 0) {
+	/** Stored history, profile histories, and forecasts without points
+	 * older than cutoffMs. Only the keys that change are returned. */
+	function expiredHistoryPatch({ ccHistory, ccProfiles, ccForecastLog } = {}, cutoffMs = 0) {
 		const old = (pt) => !(pt?.t >= cutoffMs);
 		const expired = (list) => Array.isArray(list) && list.some(old);
 		const keep = (list) => list.filter((pt) => !old(pt));
 		const patch = {};
 		if (expired(ccHistory)) patch.ccHistory = keep(ccHistory);
 		if (expired(ccForecastLog)) patch.ccForecastLog = keep(ccForecastLog);
-		const oldContext = (context) => !!context && !(context.updatedAt >= cutoffMs);
-		if (oldContext(ccContext)) patch.ccContext = null;
 		const profiles = Object.entries(ccProfiles || {});
-		const unused = (p) => p?.updatedAt < cutoffMs && !(Array.isArray(p.history) && p.history.some((pt) => !old(pt)));
-		if (profiles.some(([, p]) => unused(p) || expired(p?.history) || oldContext(p?.context))) {
-			patch.ccProfiles = Object.fromEntries(profiles.filter(([, p]) => p && !unused(p)).map(([id, p]) => [id, {
-				...p,
-				...(expired(p.history) && { history: keep(p.history) }),
-				...(oldContext(p.context) && { context: null })
-			}]));
+		if (profiles.some(([, p]) => expired(p?.history))) {
+			patch.ccProfiles = Object.fromEntries(profiles.map(([id, p]) =>
+				[id, expired(p?.history) ? { ...p, history: keep(p.history) } : p]));
 		}
 		return patch;
 	}
@@ -295,9 +279,7 @@
 	 * Merge a proposed write over freshly re-read stored state.
 	 * @param {Object} stored - current storage.local values for write keys (+ tombstone)
 	 * @param {Object} write - proposed key/value pairs
-	 * @param {{orgId?: string|null, replace?: boolean, fromPage?: boolean}} [opts]
-	 *   fromPage: sent by a claude.ai tab, which may change only
-	 *   PAGE_SETTINGS; the rest of ccSettings stays as stored.
+	 * @param {{orgId?: string|null, replace?: boolean}} [opts]
 	 *   replace=true is for org-switch/clear: values win wholesale,
 	 *   no union-merge. The clear tombstone and the privacy rules
 	 *   (enforcePrivacy) still apply.
@@ -323,10 +305,11 @@
 	/** User choices that hold for every write, replace included, and
 	 * whatever a tab with older settings still has in memory.
 	 * userImport: the user picked a history file in the popup. */
-	function enforcePrivacy(stored, merged, { userImport = false }) {
+	function enforcePrivacy(stored, merged, { allowSponsoredReset = false, userImport = false }) {
 		Object.assign(merged, dropOrgNames(merged));
-		// Dismissal is final: no write, import or reset undoes it.
-		if (merged.ccSettings && stored.ccSettings?.sponsoredDismissed) {
+		// Dismissal is sticky against stale-tab settings writes; the
+		// popup reset opts in explicitly via allowSponsoredReset.
+		if (merged.ccSettings && stored.ccSettings?.sponsoredDismissed && !allowSponsoredReset) {
 			merged.ccSettings = { ...merged.ccSettings, sponsoredDismissed: true };
 		}
 		const settings = merged.ccSettings || stored.ccSettings;
@@ -349,17 +332,9 @@
 		return merged;
 	}
 
-	/** The settings with a control on claude.ai itself. */
-	const PAGE_SETTINGS = Object.freeze(['compactRow', 'sponsoredDismissed']);
-
-	function mergeValues(stored, write, { orgId = null, replace = false, fromPage = false }) {
+	function mergeValues(stored, write, { orgId = null, replace = false }) {
 		const merged = { ...write };
 		delete merged.ccSchemaVersion;
-		if (fromPage && write.ccSettings) {
-			const own = PAGE_SETTINGS.filter((k) => write.ccSettings[k] !== undefined);
-			if (own.length) merged.ccSettings = { ...stored.ccSettings, ...Object.fromEntries(own.map((k) => [k, write.ccSettings[k]])) };
-			else delete merged.ccSettings;
-		}
 
 		// Tombstone is monotonic but future-clamped: one bad future
 		// value must not poison history recording indefinitely.
@@ -368,17 +343,11 @@
 			typeof stored.ccHistoryClearedAt === 'number' ? stored.ccHistoryClearedAt : 0,
 			typeof write.ccHistoryClearedAt === 'number' ? write.ccHistoryClearedAt : 0
 		)) || null;
-		if (isClearedContext(write.ccContext, clearedAt)) {
-			// An org switch still has to replace the other org's context.
-			if (replace) merged.ccContext = null;
-			else delete merged.ccContext;
-		}
 		if (replace) {
 			// A stale tab switching orgs must not bring back points
 			// the user cleared while it was asleep.
 			if (write.ccHistoryClearedAt) merged.ccHistoryClearedAt = clearedAt;
 			if (write.ccHistory) merged.ccHistory = applyClearTombstone(write.ccHistory, clearedAt);
-			if (write.ccForecastLog) merged.ccForecastLog = applyClearTombstone(write.ccForecastLog, clearedAt);
 			if (write.ccProfiles) merged.ccProfiles = clearProfiles(write.ccProfiles, clearedAt);
 			// Clear history: the sender's copy of the profiles may be
 			// old, so the stored ones are what gets emptied.
