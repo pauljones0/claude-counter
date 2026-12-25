@@ -1,0 +1,20 @@
+# Keeps the SHA-pinned actions and the two lockfiles current. The pinned
+# smoke-test browsers live in scripts/fetch-browser.sh, updated by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directories:
+      - /
+      - /tools/addons-linter
+    schedule:
+      interval: weekly
+    groups:
+      dev-tools:
+        patterns: ["*"]

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import './helpers/fixed-clock.mjs';
 
 const require = createRequire(import.meta.url);
 require('../src/shared/core.js');

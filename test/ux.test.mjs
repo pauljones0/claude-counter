@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import './helpers/fixed-clock.mjs';
+import { runSource } from './helpers/vm-app.mjs';
 
 // First-run, empty/stale states, alerts permission, clear and import
 // feedback: the popup/welcome scripts run against a small DOM shim
@@ -55,8 +57,10 @@ async function openPopup({ stored = {}, permissions, sendMessage } = {}) {
 			onChanged: { addListener() {} }
 		}
 	};
+	const warnings = [];
 	const context = vm.createContext({
-		console, setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); t.unref(); return t; }, clearTimeout,
+		console: { ...console, warn: (...args) => warnings.push(args.map(String).join(' ')) },
+		setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); t.unref(); return t; }, clearTimeout,
 		setInterval: () => 0, URL, Blob, Intl, Date, Math, JSON, chrome,
 		navigator: { language: 'en-US' },
 		document: {
@@ -65,11 +69,11 @@ async function openPopup({ stored = {}, permissions, sendMessage } = {}) {
 			querySelectorAll: (sel) => (sel === '[data-setting]' ? inputs : [])
 		}
 	});
-	for (const f of SHARED) vm.runInContext(read(`src/shared/${f}.js`), context);
-	vm.runInContext(read('src/popup/details-text.js'), context);
-	vm.runInContext(read('src/popup/popup.js'), context);
+	for (const f of SHARED) runSource(`src/shared/${f}.js`, context);
+	runSource('src/popup/details-text.js', context);
+	runSource('src/popup/popup.js', context);
 	await flush();
-	return { $: (id) => byId.get(id), setting: (k) => inputs.find((i) => i.dataset.setting === k), store };
+	return { $: (id) => byId.get(id), setting: (k) => inputs.find((i) => i.dataset.setting === k), store, warnings };
 }
 const file = (data) => ({ target: { files: [{ size: 100, text: async () => (typeof data === 'string' ? data : JSON.stringify(data)) }] } });
 const usageSnap = (session, weekly, updatedAt = now) => ({
@@ -148,7 +152,7 @@ test('clear history needs a second click; leaving the button cancels', async () 
 });
 
 test('a write the background refuses is never forced or reported as done', async () => {
-	const { $, store } = await openPopup({
+	const { $, store, warnings } = await openPopup({
 		stored: { ccHistory: [{ t: now - 1000, session: 5, weekly: 5 }], ccSettings: { effortLevel: 'low' } },
 		sendMessage: async () => ({ ok: false, error: 'disk' })
 	});
@@ -161,6 +165,7 @@ test('a write the background refuses is never forced or reported as done', async
 	$('effort-level').value = 'high';
 	await $('effort-level').fire('change');
 	assert.equal($('effort-level').value, 'low'); // shows what is in force
+	assert.deepEqual(warnings, ['Claude Counter: settings not saved Error: Storage write refused: disk']);
 	assert.deepEqual(store, before);
 });
 
@@ -230,8 +235,8 @@ test('welcome: ticks live, counts no-limits plans, shows the real shortcut', asy
 			storage: { local: { get: async () => store }, onChanged: { addListener: (fn) => { onChanged = fn; } } }
 		}
 	});
-	for (const f of ['core', 'usage', 'i18n', 'i18n-extension']) vm.runInContext(read(`src/shared/${f}.js`), context);
-	vm.runInContext(read('src/welcome/welcome.js'), context);
+	for (const f of ['core', 'usage', 'i18n', 'i18n-extension']) runSource(`src/shared/${f}.js`, context);
+	runSource('src/welcome/welcome.js', context);
 	await flush();
 	assert.equal(line.textContent, 'Press Ctrl+Shift+9 to open the popup.');
 	const badge = steps.open.querySelector();
@@ -246,10 +251,62 @@ test('welcome: ticks live, counts no-limits plans, shows the real shortcut', asy
 	assert.equal(badge.textContent, '2');
 });
 
+test('floating pill: shows, retries on click and timer, and stays closed once closed', () => {
+	const attached = [];
+	const intervals = new Map();
+	class Node extends El {
+		attachShadow({ mode }) { this.mode = mode; this.root = new El(); return this.root; }
+	}
+	const context = vm.createContext({
+		setInterval: (fn, ms) => { intervals.set(1, { fn, ms }); return 1; }, clearInterval: (id) => intervals.delete(id),
+		document: { body: { appendChild: (el) => attached.push(el) }, contains: (el) => attached.includes(el), createElement: (tag) => new Node(tag) }
+	});
+	runSource('src/content/ui-floating.js', context);
+	let retries = 0;
+	const pill = context.ClaudeCounter.floating.createFloatingPill({ onRetry: () => { retries++; throw new Error('no anchor'); }, hideLabel: () => 'Close' });
+	assert.equal(pill.isVisible(), false);
+	pill.show('Session 27% left');
+	pill.show('Session 26% left');
+	assert.equal(attached.length, 1);
+	const [host] = attached;
+	assert.equal(host.mode, 'closed');
+	assert.equal(host.attributes['data-cc'], 'floating');
+	const [text, close] = host.root.children[1].children;
+	assert.equal(text.textContent, 'Session 26% left');
+	assert.equal(close.attributes['aria-label'], 'Close');
+	assert.equal(intervals.get(1).ms, 30000);
+	intervals.get(1).fn(); // a failing retry must not throw
+	assert.equal(retries, 1);
+	pill.setDark(true);
+	assert.equal(host.attributes['data-theme'], 'dark');
+	pill.hide();
+	assert.equal(pill.isVisible(), false);
+	assert.equal(intervals.size, 0, 'no polling while hidden');
+	pill.update('ignored while hidden');
+	pill.show('Weekly 5% left');
+	assert.equal(text.textContent, 'Weekly 5% left');
+	close.listeners.click[0]();
+	pill.show('again');
+	assert.equal(pill.isVisible(), false, 'closed until the page reloads');
+});
+
+test('early bridge: injects the packaged page script once', () => {
+	const added = [];
+	const context = vm.createContext({
+		chrome: { runtime: { getURL: (p) => `chrome-extension://ext/${p}` } },
+		document: { getElementById: (id) => added.find((el) => el.id === id) || null, createElement: (tag) => new El(tag),
+			head: null, documentElement: { appendChild: (el) => added.push(el) } }
+	});
+	runSource('src/content/early-bridge.js', context);
+	runSource('src/content/early-bridge.js', context);
+	assert.deepEqual(added.map((el) => [el.tagName, el.id, el.src]),
+		[['SCRIPT', 'cc-bridge-script', 'chrome-extension://ext/src/injected/bridge.js']]);
+});
+
 test('floating pill respects the bars toggle and % used, and is never empty', () => {
 	const context = vm.createContext({ navigator: { language: 'en-US' }, Date, Math, Intl });
-	for (const f of ['core', 'usage', 'i18n']) vm.runInContext(read(`src/shared/${f}.js`), context);
-	vm.runInContext(read('src/content/ui.js'), context);
+	for (const f of ['core', 'usage', 'i18n']) runSource(`src/shared/${f}.js`, context);
+	runSource('src/content/ui.js', context);
 	const CC = context.ClaudeCounter;
 	const calls = [];
 	CC.floating = { createFloatingPill: () => ({ show: (t) => calls.push(t), hide: () => calls.push(null) }) };

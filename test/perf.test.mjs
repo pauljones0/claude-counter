@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
+import './helpers/fixed-clock.mjs';
+import { runSource } from './helpers/vm-app.mjs';
 
 const require = createRequire(import.meta.url);
 const shared = require('../src/shared/core.js');
@@ -50,12 +52,12 @@ test('appendHistory throttled skip returns same array (no storage write signal)'
 
 const load = (context, ...files) => {
 	for (const f of files) {
-		vm.runInContext(readFileSync(new URL(`../src/content/${f}`, import.meta.url), 'utf8'), context);
+		runSource(`src/content/${f}`, context);
 	}
 	return context.ClaudeCounter;
 };
 const makeContext = (extra = {}) => {
-	const context = vm.createContext({ console, setTimeout, clearTimeout, ...extra });
+	const context = vm.createContext({ console, setTimeout, clearTimeout, Date, ...extra });
 	context.globalThis = context;
 	context.window = context;
 	return context;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
-import { makeClock } from './helpers/vm-app.mjs';
+import { makeClock, runSource } from './helpers/vm-app.mjs';
 
 const require = createRequire(import.meta.url);
 const shared = require('../src/shared/core.js');
@@ -11,7 +11,6 @@ require('../src/shared/usage.js');
 require('../src/shared/events.js');
 require('../src/shared/i18n.js');
 const popupHtml = readFileSync(new URL('../src/popup/popup.html', import.meta.url), 'utf8');
-const detailsTextJs = readFileSync(new URL('../src/popup/details-text.js', import.meta.url), 'utf8');
 const popupJs = readFileSync(new URL('../src/popup/popup.js', import.meta.url), 'utf8');
 
 /** Minimal DOM shim: just enough surface for popup.js render paths. */
@@ -100,10 +99,10 @@ function runPopup(demo, clock = makeClock(now)) {
 	context.window = context;
 	context.globalThis = context;
 	for (const file of ['core.js', 'usage.js', 'i18n.js', 'i18n-extension.js', 'analytics.js', 'advanced.js', 'reliability.js', 'storage.js', 'events.js']) {
-		vm.runInContext(readFileSync(new URL(`../src/shared/${file}`, import.meta.url), 'utf8'), context);
+		runSource(`src/shared/${file}`, context);
 	}
-	vm.runInContext(detailsTextJs, context);
-	vm.runInContext(popupJs, context);
+	runSource('src/popup/details-text.js', context);
+	runSource('src/popup/popup.js', context);
 	return document;
 }
 
@@ -239,10 +238,10 @@ test('tokens smoke: computeConversationMetrics runs (TDZ regression)', async () 
 	context.window = context;
 	context.globalThis = context;
 	for (const file of ['core.js', 'usage.js', 'i18n.js', 'analytics.js', 'advanced.js', 'reliability.js', 'storage.js', 'events.js']) {
-		vm.runInContext(readFileSync(new URL(`../src/shared/${file}`, import.meta.url), 'utf8'), context);
+		runSource(`src/shared/${file}`, context);
 	}
-	vm.runInContext(readFileSync(new URL('../src/content/constants.js', import.meta.url), 'utf8'), context);
-	vm.runInContext(readFileSync(new URL('../src/content/tokens.js', import.meta.url), 'utf8'), context);
+	runSource('src/content/constants.js', context);
+	runSource('src/content/tokens.js', context);
 	const metrics = await context.ClaudeCounter.tokens.computeConversationMetrics({
 		model: 'claude-sonnet-4',
 		current_leaf_message_uuid: 'b',

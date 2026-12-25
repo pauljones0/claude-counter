@@ -5,10 +5,12 @@
 //
 // claude.ai is never contacted: DNS is blocked and the one page opened
 // there is an empty document served from here. No screenshots are taken.
+// Works back to minimum_chrome_version, which CI also runs.
 //
 // Usage: bash build.sh chrome && node scripts/smoke-chrome.mjs [package.zip]
 //   CHROME_BIN   Chrome binary (default google-chrome)
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -100,7 +102,7 @@ async function attach(cdp, targetId) {
 	const send = (method, params) => cdp.send(method, params, sessionId);
 	await Promise.all([send('Runtime.enable'), send('Log.enable')]);
 	const evaluate = async (expression, contextId) =>
-		(await send('Runtime.evaluate', { expression, contextId, returnByValue: true })).result.value;
+		(await send('Runtime.evaluate', { expression, contextId, returnByValue: true, awaitPromise: true })).result.value;
 	return { send, evaluate, errors, contexts };
 }
 
@@ -112,6 +114,20 @@ async function openPage(cdp, url, prepare = async () => {}) {
 	const loaded = await until(() => page.evaluate(`location.href === ${JSON.stringify(url)} && document.readyState === 'complete'`));
 	check(loaded, `${new URL(url).pathname} loads`);
 	return page;
+}
+
+/** A real mouse click on the middle of an element: it must be visible and on top. */
+async function click(page, selector) {
+	const point = await page.evaluate(`(() => {
+		const el = document.querySelector(${JSON.stringify(selector)});
+		el.scrollIntoView({ block: 'center', behavior: 'instant' });
+		const r = el.getBoundingClientRect();
+		const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+		return el.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+	})()`);
+	check(point, `${selector} is visible and clickable`);
+	if (!point) return;
+	for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { ...point, type, button: 'left', clickCount: 1 });
 }
 
 function checkErrors(target, label) {
@@ -126,8 +142,17 @@ if (unzip.status !== 0) {
 	process.exit(1);
 }
 
-const chrome = spawn(process.env.CHROME_BIN || 'google-chrome', [
-	'--headless=new', '--no-sandbox', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+const binary = process.env.CHROME_BIN || 'google-chrome';
+const major = Number(spawnSync(binary, ['--version'], { encoding: 'utf8' }).stdout?.match(/ (\d+)\./)?.[1]);
+// Older versions have no Extensions.loadUnpacked, newer ones no
+// --load-extension; full headless mode was called "chrome" before 109.
+const viaFlag = major < 130;
+/** Chrome's id for an unpacked extension: its path, hashed, as a-p digits. */
+const idFromPath = (path) => createHash('sha256').update(path).digest('hex').slice(0, 32)
+	.replace(/./g, (c) => String.fromCharCode(97 + parseInt(c, 16)));
+
+const chrome = spawn(binary, [
+	`--headless=${major < 109 ? 'chrome' : 'new'}`, ...(viaFlag ? [`--load-extension=${unpacked}`] : []), '--no-sandbox', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
 	'--disable-background-networking', '--disable-component-update', '--host-resolver-rules=MAP * ~NOTFOUND',
 	'--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
 	`--user-data-dir=${join(work, 'profile')}`, 'about:blank'
@@ -137,7 +162,7 @@ const exited = new Promise((r) => { chrome.once('exit', r); chrome.once('error',
 try {
 	const cdp = connect(chrome);
 	console.log(`${(await cdp.send('Browser.getVersion')).product}, ${zip}`);
-	const { id } = await cdp.send('Extensions.loadUnpacked', { path: unpacked });
+	const { id } = viaFlag ? { id: idFromPath(unpacked) } : await cdp.send('Extensions.loadUnpacked', { path: unpacked });
 	const base = `chrome-extension://${id}`;
 
 	const popup = await openPage(cdp, `${base}/src/popup/popup.html`);
@@ -145,6 +170,17 @@ try {
 		`popup ran and shows version ${version}`);
 	check(await popup.evaluate('!document.querySelector(\'[id*="sponsored"], [data-setting="showSponsored"]\')'),
 		'popup renders no sponsored module');
+	await popup.send('Page.bringToFront'); // a hidden tab draws no frames
+	await popup.evaluate(`void chrome.storage.local.set({ ccSnapshot: { state: 'ok', source: 'usage', orgId: 'smoke', updatedAt: Date.now(),
+		usage: { five_hour: { utilization: 75, resets_at: new Date(Date.now() + 36e5).toISOString(), window_hours: 5 }, seven_day: null } } })`);
+	check(await until(() => popup.evaluate(`document.getElementById('session-pct').textContent === '25% left'
+		&& Math.abs(document.getElementById('session-fill').offsetWidth / document.getElementById('session-bar').clientWidth - 0.25) < 0.02`)),
+	'popup draws the session bar at 25% of its width');
+	await click(popup, '#settings-details > summary');
+	await click(popup, '[data-setting="showTokens"]');
+	check(await until(() => popup.evaluate(`chrome.storage.local.get('ccSettings').then((s) => s.ccSettings?.showTokens === false)`)),
+		'clicking a setting saves it');
+	check(await popup.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), 'popup does not scroll sideways');
 	const welcome = await openPage(cdp, `${base}/src/welcome/welcome.html`);
 	check(await welcome.evaluate('[...document.images].every((img) => img.naturalWidth > 0)'), 'welcome images load');
 
