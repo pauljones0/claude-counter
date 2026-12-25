@@ -581,6 +581,9 @@
 			if (!shaped || typeof shaped !== 'object') return { ok: false, error: 'unshaped limit payload' };
 		}
 		if (data.type === 'cc:measured_usage') {
+			if ([payload.orgId, payload.conversationId].some((v) => (v ?? null) !== null && !isId(v))) {
+				return { ok: false, error: 'bad measured ids' };
+			}
 			const tokens = payload.input_tokens;
 			if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens < 0 || tokens > 10000000) {
 				return { ok: false, error: 'bad measured tokens' };

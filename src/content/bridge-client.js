@@ -116,7 +116,8 @@
 			const [burst, refillMs] = LIMITS[type] || [2, 1000];
 			const now = Date.now();
 			const bucket = this._buckets.get(type) || { tokens: burst, at: now };
-			bucket.tokens = Math.min(burst, bucket.tokens + (now - bucket.at) / refillMs);
+			// max: a clock set back must not run up a debt that mutes events.
+			bucket.tokens = Math.min(burst, bucket.tokens + Math.max(0, now - bucket.at) / refillMs);
 			bucket.at = now;
 			if (bucket.tokens < 1) { this._buckets.set(type, bucket); return false; }
 			bucket.tokens -= 1;

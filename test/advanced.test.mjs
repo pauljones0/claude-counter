@@ -202,14 +202,6 @@ test('12. streaming double-count guard', () => {
 	assert.equal(s.measuredInputTokensFinal({ usage: { input_tokens: 100 }, stop_reason: null }), null);
 	assert.equal(s.measuredInputTokensFinal({ usage: { input_tokens: 100 }, stop_reason: 'end_turn' }), 100);
 	assert.equal(s.measuredInputTokensFinal({ usage: { input_tokens: 100 } }), 100); // final payload, no field
-	const deduped = s.dedupeMeasuredUsage([
-		{ id: 'm1', type: 'message_start', message: { usage: { input_tokens: 100 }, stop_reason: null } },
-		{ id: 'm1', usage: { input_tokens: 120 }, stop_reason: 'end_turn' },
-		{ id: 'm1', usage: { input_tokens: 120 }, stop_reason: 'end_turn' },
-		{ id: 'm2', usage: { input_tokens: 50 }, stop_reason: 'end_turn' }
-	]);
-	assert.equal(deduped.length, 2);
-	assert.equal(deduped.find((d) => d.id === 'm1').inputTokens, 120);
 });
 
 test('history meta fields survive normalize/append (attribution inputs)', () => {

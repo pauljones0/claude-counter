@@ -48,7 +48,7 @@ function migrateStore() {
 		// The whole store is only read when a step may need it.
 		const patch = shared.migrateStored(head.ccSchemaVersion >= shared.SCHEMA_VERSION
 			? head : await ext.storage.local.get([...shared.STORAGE_KEYS]));
-		if (Object.keys(patch).length) await ext.storage.local.set(patch);
+		if (Object.keys(patch).length) await shared.setWithQuotaRecovery(ext.storage.local, patch);
 	});
 }
 
@@ -237,7 +237,9 @@ async function maybeQueueResetNotifyNow() {
 function finishReminder() {
 	return onStoreChain(async () => {
 		const { ccSettings } = await ext.storage.local.get(['ccSettings']);
-		await ext.storage.local.set({ ccSettings: { ...ccSettings, queueReminder: false }, ccQueueReminder: null });
+		// A full store must not leave it armed: it would fire again.
+		await shared.setWithQuotaRecovery(ext.storage.local,
+			{ ccSettings: { ...ccSettings, queueReminder: false }, ccQueueReminder: null });
 	});
 }
 // Serialized: the snapshot change and the content script's message

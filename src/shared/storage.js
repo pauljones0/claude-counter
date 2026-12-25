@@ -5,9 +5,9 @@
  * All merge semantics live here (pure, tested) instead of inline in
  * the content orchestrator: history/profiles union, newer-wins for
  * snapshot/context/draft, clear-history tombstone, schema version.
- * The background serializes writes (callers may also serialize with a
- * Web Lock); this module decides WHAT a valid message and its merged
- * write are. The few functions that touch storage (applyStorageWrite,
+ * The background serializes writes (senders that cannot reach it take a
+ * Web Lock instead); this module decides WHAT a valid message and its
+ * merged write are. The few functions that touch storage (applyStorageWrite,
  * sendStorageWrite, setWithQuotaRecovery) are handed their area or
  * extension API, so the background and its senders share one path.
  */
@@ -16,7 +16,7 @@
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 	const base = CC.shared || {};
 	if (!base.core) throw new Error('ClaudeCounter storage.js loaded before core.js');
-	base.core.assertDeps('storage.js', ['normalizeHistory', 'mergeHistory', 'mergeProfiles']);
+	base.core.assertDeps('storage.js', ['pastTime', 'normalizeHistory', 'mergeHistory', 'mergeProfiles']);
 
 	/**
 	 * Ordered migrations: MIGRATIONS[n] takes a store from version n to
@@ -345,20 +345,19 @@
 				: write.ccProfiles;
 			merged.ccProfiles = clearProfiles(merged.ccProfiles, clearedAt);
 		}
-		// Future-dated stored values (corrupt/imported) must not win
-		// newer-wins forever: clamp both sides to now + 5min skew.
-		const clampTs = (v) => Math.min(v || 0, Date.now() + 300000);
 		// A chat's context must describe the same org as the live
 		// snapshot. Across orgs that decides, not the timestamp.
 		const liveOrg = (write.ccSnapshot || stored.ccSnapshot)?.orgId;
 		const contextOrg = write.ccContext?.orgId;
 		const foreignContext = !!(contextOrg && liveOrg && contextOrg !== liveOrg);
 		if (foreignContext) delete merged.ccContext;
+		// A future-dated stored value (corrupt, or saved before the clock
+		// was set back) loses to any write, which also repairs it.
 		for (const key of ['ccSnapshot', 'ccContext', 'ccDraft']) {
 			if (key === 'ccContext' && contextOrg && stored.ccContext?.orgId
 				&& stored.ccContext.orgId !== contextOrg) continue;
 			if (write[key] && stored[key]
-				&& clampTs(stored[key].updatedAt) > clampTs(write[key].updatedAt)) {
+				&& base.pastTime(stored[key].updatedAt) > base.pastTime(write[key].updatedAt)) {
 				delete merged[key]; // a newer writer already landed
 			}
 		}
@@ -384,9 +383,10 @@
 	/** Shrink profiles for a quota-retry: newest 10, 200 points each. */
 	function trimProfilesForQuota(profiles, maxProfiles = 10, maxPoints = 200) {
 		if (!profiles || typeof profiles !== 'object') return {};
+		const rank = ([, p]) => Math.min(p.updatedAt || 0, Date.now());
 		const entries = Object.entries(profiles)
 			.filter(([, p]) => p && typeof p === 'object')
-			.sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))
+			.sort((a, b) => rank(b) - rank(a))
 			.slice(0, maxProfiles);
 		const out = {};
 		for (const [id, profile] of entries) {
@@ -457,11 +457,35 @@
 		return Object.keys(merged).length ? setWithQuotaRecovery(area, merged) : merged;
 	}
 
+	const DIRECT_WRITE_LOCK = 'claude-counter-store';
+	const LOCK_WAIT_MS = 3000;
+	/** Run a direct write while no other tab is in one. The page shares
+	 * these locks, so a lock held too long is not waited for. */
+	async function withStoreLock(job) {
+		const locks = globalThis.navigator?.locks;
+		if (!locks?.request || typeof AbortController !== 'function') return job();
+		const waiting = new AbortController();
+		const timer = setTimeout(() => waiting.abort(), LOCK_WAIT_MS);
+		let started = false;
+		const run = () => {
+			started = true;
+			clearTimeout(timer);
+			return job();
+		};
+		try {
+			return await locks.request(DIRECT_WRITE_LOCK, { signal: waiting.signal }, run);
+		} catch (err) {
+			if (started) throw err; // the write itself failed
+			return run();
+		}
+	}
+
 	/**
 	 * Sender side of cc:storage-write (content tabs and popup). An
 	 * {ok: false} reply is the single writer's final answer and rejects.
 	 * Only when no worker answers (e.g. mid-update) does the sender
-	 * write directly, under the same validation and merge.
+	 * write directly, under the same validation and merge, one tab at a
+	 * time (Web Locks are per origin: claude.ai tabs, or popup pages).
 	 */
 	async function sendStorageWrite(ext, write, opts = {}) {
 		const message = { type: 'cc:storage-write', write, ...opts };
@@ -473,7 +497,7 @@
 		if (reply?.ok === false) throw new Error(`Storage write refused: ${reply.error || 'unknown'}`);
 		const request = validateStorageWrite(message);
 		if (!request.ok) throw new Error(`Storage write refused: ${request.error}`);
-		return applyStorageWrite(ext.storage.local, request.write, request.opts);
+		return withStoreLock(() => applyStorageWrite(ext.storage.local, request.write, request.opts));
 	}
 
 	Object.assign(base, {

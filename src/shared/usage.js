@@ -197,9 +197,19 @@
 		return { key: 'on-track', label: 'On track', shape: '●' };
 	}
 
+	// Every writer shares this device's clock, so a saved time further
+	// ahead than this means the clock was set back or the value is bad.
+	const CLOCK_SKEW_MS = 5000;
+
+	/** A saved time, or 0 when it is missing or lies in the future: such
+	 * a time must never beat a write made now or make numbers look fresh. */
+	function pastTime(ms, nowMs = Date.now()) {
+		return typeof ms === 'number' && Number.isFinite(ms) && ms <= nowMs + CLOCK_SKEW_MS ? ms : 0;
+	}
+
 	function isStale(updatedAtMs, nowMs = Date.now()) {
-		if (typeof updatedAtMs !== 'number' || !Number.isFinite(updatedAtMs)) return true;
-		return nowMs - updatedAtMs > STALE_AFTER_MS;
+		const at = pastTime(updatedAtMs, nowMs);
+		return !at || nowMs - at > STALE_AFTER_MS;
 	}
 
 	function formatAge(updatedAtMs, nowMs = Date.now(), locale = 'en') {
@@ -756,7 +766,7 @@
 		bindingCallout,
 		severityFor,
 		paceVerdict,
-		isStale,
+		pastTime, isStale,
 		formatAge,
 		shouldShowSponsored,
 		sponsoredText,
