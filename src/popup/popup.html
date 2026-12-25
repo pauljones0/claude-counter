@@ -163,18 +163,22 @@
 		     Decorative: it mirrors the toggles below, so it is hidden
 		     from screen readers rather than announced on every change. -->
 		<figure id="settings-preview" class="settings-preview" aria-hidden="true">
-			<figcaption data-i18n="settingsPreview">Preview on claude.ai. It changes as you turn settings on and off.</figcaption>
+			<figcaption data-i18n="settingsPreview">Example on claude.ai. Follows your settings.</figcaption>
 			<div id="preview-stage" class="preview-stage">
 				<div id="preview-header" class="preview-header">
 					<span class="preview-length" id="preview-length"><span id="preview-tokens"></span><span class="preview-mini"><span id="preview-mini-fill" class="preview-fill"></span></span></span>
 					<span id="preview-cache"></span>
+					<svg id="preview-export" class="preview-icon" viewBox="0 0 16 16"><path d="M8 2.5v8M4.8 7.3 8 10.5l3.2-3.2M3 13.5h10"/></svg>
 				</div>
 				<div class="preview-composer"><span class="preview-placeholder">Reply to Claude…</span><span class="preview-send"></span></div>
 				<div id="preview-row" class="preview-row">
-					<span class="preview-group"><span id="preview-session"></span><span class="preview-bar"><span id="preview-session-fill" class="preview-fill binding"></span></span></span>
-					<span class="preview-group"><span id="preview-weekly"></span><span class="preview-bar"><span id="preview-weekly-fill" class="preview-fill"></span></span></span>
-					<span id="preview-pace" class="preview-pace"></span>
-					<span class="preview-actions"><svg viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.7 1.8v3h-3"/></svg><svg viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></span>
+					<span id="preview-session-group" class="preview-group"><span id="preview-session"></span><span id="preview-session-bar" class="preview-bar"><span id="preview-session-fill" class="preview-fill"></span></span></span>
+					<span id="preview-weekly-group" class="preview-group"><span id="preview-weekly"></span><span id="preview-weekly-bar" class="preview-bar"><span id="preview-weekly-fill" class="preview-fill"></span></span></span>
+					<span id="preview-cap-group" class="preview-group"><span id="preview-cap"></span><span id="preview-cap-bar" class="preview-bar"><span id="preview-cap-fill" class="preview-fill"></span></span></span>
+					<span class="preview-end">
+						<span id="preview-pace"></span>
+						<span class="preview-actions"><svg id="preview-refresh" class="preview-icon" viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.7 1.8v3h-3"/></svg><svg class="preview-icon preview-chevron" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></span>
+					</span>
 				</div>
 				<p id="preview-empty" class="preview-empty" hidden></p>
 			</div>

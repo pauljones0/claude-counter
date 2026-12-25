@@ -373,25 +373,25 @@ select { width: 100%; }
 .settings-preview figcaption { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
 .preview-stage {
 	--pv-bg: #faf9f5; --pv-surface: #ffffff; --pv-ink: #201f1c; --pv-muted: #6b675c;
-	--pv-line: #e3dccb; --pv-track: #e0dacb; --pv-accent: #c15f3c; --pv-risk: #a3122f;
-	padding: 8px 10px 6px; border: 1px solid var(--pv-line); border-radius: 12px;
+	--pv-line: #e3dccb; --pv-track: #e0dacb; --pv-accent: #c15f3c; --pv-risk: #a3122f; --pv-watch: #8a5a00;
+	padding: 8px 8px 6px; border: 1px solid var(--pv-line); border-radius: 12px;
 	background: var(--pv-bg); color: var(--pv-ink);
 	font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums;
 }
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) .preview-stage:not([data-theme="light"]) {
 		--pv-bg: #262624; --pv-surface: #30302e; --pv-ink: #f3f0e8; --pv-muted: #a8a396;
-		--pv-line: #3d3a32; --pv-track: #4d4a40; --pv-accent: #e08a6d; --pv-risk: #ff7285;
+		--pv-line: #3d3a32; --pv-track: #4d4a40; --pv-accent: #e69579; --pv-risk: #ff8092; --pv-watch: #e0a458;
 	}
 }
 :root[data-theme="dark"] .preview-stage:not([data-theme="light"]),
 .preview-stage[data-theme="dark"] {
 	--pv-bg: #262624; --pv-surface: #30302e; --pv-ink: #f3f0e8; --pv-muted: #a8a396;
-	--pv-line: #3d3a32; --pv-track: #4d4a40; --pv-accent: #e08a6d; --pv-risk: #ff7285;
+	--pv-line: #3d3a32; --pv-track: #4d4a40; --pv-accent: #e69579; --pv-risk: #ff8092; --pv-watch: #e0a458;
 }
 .preview-stage[data-theme="light"] {
 	--pv-bg: #faf9f5; --pv-surface: #ffffff; --pv-ink: #201f1c; --pv-muted: #6b675c;
-	--pv-line: #e3dccb; --pv-track: #e0dacb; --pv-accent: #c15f3c; --pv-risk: #a3122f;
+	--pv-line: #e3dccb; --pv-track: #e0dacb; --pv-accent: #c15f3c; --pv-risk: #a3122f; --pv-watch: #8a5a00;
 }
 .preview-header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; padding: 0 2px 4px; color: var(--pv-muted); white-space: nowrap; }
 .preview-length { display: inline-flex; align-items: center; gap: 6px; }
@@ -408,18 +408,22 @@ select { width: 100%; }
 	border-top: 1px solid color-mix(in srgb, var(--pv-ink) 10%, transparent);
 	color: var(--pv-muted);
 }
-.preview-group { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.preview-group { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; text-wrap: balance; }
 .preview-binding { font-weight: 600; }
-.preview-bar { display: inline-block; width: 36px; height: 4px; border-radius: 999px; background: var(--pv-track); overflow: hidden; }
+.preview-bar { flex: none; width: 28px; height: 4px; border-radius: 999px; background: var(--pv-track); overflow: hidden; }
 .preview-fill { display: block; height: 100%; width: 0%; border-radius: 999px; background: var(--pv-ink); opacity: .72; }
 .preview-mini .preview-fill { opacity: .72; }
 .preview-fill.binding { background: var(--pv-accent); opacity: 1; }
 .preview-fill.low { background: var(--pv-risk); opacity: 1; }
-.preview-pace { color: var(--pv-risk); white-space: nowrap; }
-.preview-actions {
-	display: inline-flex; align-items: center; gap: 4px; margin-left: 0;
-	padding-left: 6px; border-left: 1px solid color-mix(in srgb, var(--pv-ink) 12%, transparent);
-	opacity: .75;
-}
-.preview-actions svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.preview-low { color: var(--pv-risk); font-weight: 600; }
+.preview-bar.low { box-shadow: inset 0 0 0 1px var(--pv-risk); }
+/* As on the page: the note and the buttons wrap as one line, buttons
+   on the right edge under the send button, never alone on the left. */
+.preview-end { display: flex; align-items: center; gap: 10px; flex: 1 1 auto; min-width: 0; }
+.preview-end .risk { color: var(--pv-risk); }
+.preview-end .watch { color: var(--pv-watch); }
+.preview-actions { display: inline-flex; flex: none; gap: 8px; margin-left: auto; padding-right: 8px; opacity: .75; }
+.preview-icon { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.preview-header .preview-icon { opacity: .75; }
+.compact .preview-chevron { transform: rotate(180deg); }
 .preview-empty { margin: 6px 0 0; color: var(--pv-muted); text-align: center; }

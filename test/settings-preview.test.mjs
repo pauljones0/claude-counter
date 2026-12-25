@@ -123,6 +123,9 @@ test('settings preview: token counter and cache timer toggles hide their header 
 	assert.equal(doc.byId.get('preview-cache').hidden, false);
 	assert.equal(doc.byId.get('preview-header').hidden, false);
 	await toggle(doc, 'showCacheTimer', false);
+	assert.equal(doc.byId.get('preview-header').hidden, false); // export button remains
+	await toggle(doc, 'showExport', false);
+	assert.equal(doc.byId.get('preview-export').hidden, true);
 	assert.equal(doc.byId.get('preview-header').hidden, true);
 	await toggle(doc, 'showTokens', true);
 	assert.equal(doc.byId.get('preview-length').hidden, false);
@@ -168,7 +171,7 @@ test('settings preview: popup theme sets the preview stage theme', async () => {
 });
 
 test('settings preview: everything off says nothing is shown', () => {
-	const el = render({ showTokens: false, showCacheTimer: false, showUsageBars: false });
+	const el = render({ showTokens: false, showCacheTimer: false, showExport: false, showUsageBars: false });
 	assert.equal(el.get('preview-empty').hidden, false);
 	assert.match(el.get('preview-empty').textContent, /Nothing from Claude Counter/);
 });
@@ -176,4 +179,51 @@ test('settings preview: everything off says nothing is shown', () => {
 test('settings preview: without a reading it uses sample numbers', () => {
 	const el = runPopup({ snapshot: null, settings: {}, history: [] }).byId;
 	assert.equal(el.get('preview-weekly').textContent, 'Weekly 78% left');
+});
+
+const withUsage = (usage, settings = {}) => runPopup({ snapshot: { ...snapshot, usage }, settings, history: [] }).byId;
+const { five_hour, seven_day } = snapshot.usage;
+
+test('settings preview: a tighter model cap gets the third bar, as on the page', () => {
+	const cap = (pct) => ({ five_hour, seven_day, buckets: [{ key: 'opus', label: 'Opus', pct, resets_at: seven_day.resets_at, window_hours: 168 }] });
+	const el = withUsage(cap(88));
+	assert.equal(el.get('preview-cap-group').hidden, false);
+	assert.match(el.get('preview-cap').textContent, /^Opus weekly 12% left · Resets /);
+	assert.equal(el.get('preview-cap').className, 'preview-binding');
+	assert.equal(el.get('preview-session').textContent, 'Session 65% left');
+	assert.equal(el.get('preview-pace').className, 'risk');
+	assert.equal(withUsage(cap(40)).get('preview-cap-group').hidden, true);
+});
+
+test('settings preview: missing, ended, low and used-up windows match the page', () => {
+	let el = withUsage({ five_hour, seven_day: null });
+	assert.equal(el.get('preview-weekly-group').hidden, true);
+	assert.equal(el.get('preview-pace').className, 'watch');
+	el = withUsage({ five_hour: { ...five_hour, resets_at: new Date(now - 60000).toISOString() }, seven_day });
+	assert.equal(el.get('preview-session').textContent, 'Session · Reset due · refresh');
+	assert.equal(el.get('preview-session-bar').hidden, true);
+	el = withUsage({ five_hour: { ...five_hour, utilization: 95 }, seven_day });
+	assert.equal(el.get('preview-session').className, 'preview-binding preview-low');
+	el = withUsage({ five_hour: { ...five_hour, utilization: 100 }, seven_day });
+	assert.match(el.get('preview-session').textContent, /^Session · Limit reached · Resets in /);
+	assert.equal(el.get('preview-pace').hidden, true);
+});
+
+test('settings preview: a row collapsed on claude.ai is collapsed here too', () => {
+	const el = render({ compactRow: true });
+	assert.equal(el.get('preview-session-group').hidden, false);
+	for (const id of ['session-bar', 'weekly-group', 'pace', 'refresh']) assert.equal(el.get(`preview-${id}`).hidden, true, id);
+});
+
+test('settings preview: its colours are the ones the page uses', () => {
+	const read = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
+	const all = (css, prefix, name) => [...css.matchAll(new RegExp(`--${prefix}-${name}: (#\\w+)`, 'g'))].map((m) => m[1]);
+	for (const name of ['ink', 'track', 'accent', 'risk', 'watch']) {
+		assert.deepEqual([...new Set(all(read('popup/popup.css'), 'pv', name))], all(read('styles.css'), 'cc', name), name);
+	}
+});
+
+test('in-page row: the note and the buttons share one wrapping unit', () => {
+	const ui = readFileSync(new URL('../src/content/ui.js', import.meta.url), 'utf8');
+	assert.match(ui, /\[this\.bucketSpan, this\.paceSpan, this\.preSendSpan, this\.staleSpan, this\.rowActions\]/);
 });
