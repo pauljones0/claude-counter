@@ -41,20 +41,11 @@
 		return { usage, state, updatedAt: nowMs, fetchedAt: nowMs, source, orgId: typeof orgId === 'string' ? orgId.slice(0, 128) : null };
 	}
 
-	function hasUsableUsage(usage) {
-		if (!usage || typeof usage !== 'object') return false;
-		if (num(usage.five_hour?.utilization) !== null) return true;
-		if (num(usage.seven_day?.utilization) !== null) return true;
-		return Array.isArray(usage.buckets) && usage.buckets.some((b) => num(b?.pct) !== null);
-	}
-
-	function isAllZeroUsage(usage) {
-		if (!hasUsableUsage(usage)) return false;
-		const pcts = [num(usage.five_hour?.utilization), num(usage.seven_day?.utilization),
-			...(Array.isArray(usage.buckets) ? usage.buckets.map((b) => num(b?.pct)) : [])]
-			.filter((p) => p !== null);
-		return pcts.length > 0 && pcts.every((p) => p === 0);
-	}
+	/** Every percentage a reading carries. */
+	const readPcts = (usage) => [usage?.five_hour?.utilization, usage?.seven_day?.utilization,
+		...(Array.isArray(usage?.buckets) ? usage.buckets.map((b) => b?.pct) : [])].filter((p) => num(p) !== null);
+	const hasUsableUsage = (usage) => readPcts(usage).length > 0;
+	const isAllZeroUsage = (usage) => hasUsableUsage(usage) && readPcts(usage).every((p) => p === 0);
 
 	/**
 	 * Could every window that had usage have reset by now? Judged per
@@ -112,20 +103,40 @@
 		return status === 429 || status === 408 || (typeof status === 'number' && status >= 500 && status < 600);
 	}
 	/**
-	 * Exponential backoff with full jitter: base 30s doubling to a
-	 * 30min cap, actual delay uniform in [base/2, base]. `rand` is
-	 * injectable for tests. Retry-After (seconds) wins when larger.
+	 * Exponential backoff with equal jitter: 30s doubling to a 30min
+	 * cap, delay uniform in [cap/2, cap]. Retry-After (seconds) wins
+	 * when larger, up to a day.
 	 */
+	const MAX_RETRY_MS = 24 * 3600000;
 	function retryDelayMs(failures, { status = null, retryAfterSec = null, rand = Math.random } = {}) {
 		if (!failures || failures < 1) return 0;
 		if (status !== null && !isRetryableStatus(status)) return 0;
 		const cap = Math.min(30 * 60000, 30000 * 2 ** (failures - 1));
 		let delay = cap / 2 + rand() * (cap / 2);
-		if (num(retryAfterSec) > 0) delay = Math.max(delay, Math.min(retryAfterSec * 1000, 60 * 60000));
+		if (num(retryAfterSec) > 0) delay = Math.max(delay, Math.min(retryAfterSec * 1000, MAX_RETRY_MS));
 		return Math.round(delay);
 	}
 
 	// ---------- Free-plan / limit-refused defensive parsing ----------
+	const RESET_FIELDS = ['resets_at', 'reset_at', 'resetsAt', 'retry_at'];
+	/** First reset time in `objects` that can be read, or null. */
+	function firstResetMs(...objects) {
+		for (const o of objects) {
+			for (const key of RESET_FIELDS) {
+				const ms = base.parseResetMs(o?.[key]);
+				if (ms) return ms;
+			}
+		}
+		return null;
+	}
+
+	/** Some refusals carry their details as JSON inside the message:
+	 * {type: 'exceeded_limit', resetsAt: <epoch seconds>}. */
+	function embeddedDetails(message) {
+		if (typeof message !== 'string' || message.length > 4000 || !/^\s*\{/.test(message)) return null;
+		try { return JSON.parse(message); } catch { return null; }
+	}
+
 	/**
 	 * Recognize a limit-refused error body in the shapes Claude has
 	 * used defensively (we only parse what a payload carries; absent
@@ -137,18 +148,25 @@
 			return status === 429 ? { refused: true, resetsAtMs: null, message: null } : none;
 		}
 		const err = (body.error && typeof body.error === 'object') ? body.error : body;
-		const rawType = err.type ?? err.code ?? body.type;
-		const type = typeof rawType === 'string' ? rawType.toLowerCase() : '';
-		const message = typeof err.message === 'string' ? err.message.slice(0, 300)
-			: typeof body.message === 'string' ? body.message.slice(0, 300) : null;
-		const looksRefused = /rate_?limit|limit_?refused|usage_?limit|too_many|quota/.test(type)
-			|| (message !== null && /limit (reached|exceeded)|out of (messages|usage)|try again (at|after|in)/i.test(message))
+		const details = embeddedDetails(err.message ?? body.message);
+		const type = [err.type ?? err.code ?? body.type, details?.type]
+			.filter((v) => typeof v === 'string').join(' ').toLowerCase();
+		const message = [details ? details.message : err.message, details ? null : body.message]
+			.find((v) => typeof v === 'string')?.slice(0, 300) ?? null;
+		// "Try again in 2 minutes" is also what an outage says.
+		const outage = status >= 500 || /overloaded|api_error|internal|timeout/.test(type);
+		const looksRefused = /rate_?limit|limit_?refused|usage_?limit|exceeded_?limit|too_many|quota/.test(type)
+			// A chat or file that is too long is refused in similar words.
+			|| (/limit (reached|exceeded)|out of (messages|usage)/i.test(message ?? '')
+				&& !/(length|context|size|token|upload)s? limit/i.test(message))
+			|| (!outage && /try again (at|after|in) \D{0,9}\d/i.test(message ?? ''))
 			|| status === 429
-			|| !!base.parseResetMs(err.resets_at); // only limits carry a reset time
+			|| !!firstResetMs(err, details); // only limits carry a reset time
 		if (!looksRefused) return none;
-		const resetRaw = err.resets_at ?? err.reset_at ?? err.retry_at ?? body.resets_at ?? body.reset_at;
-		let resetsAtMs = base.parseResetMs(resetRaw);
-		if (!resetsAtMs && num(err.retry_after) > 0) resetsAtMs = Date.now() + err.retry_after * 1000;
+		let resetsAtMs = firstResetMs(err, details, body);
+		const after = err.retry_after ?? body.retry_after; // the bridge adds the header's
+		const retryAfter = Number(typeof after === 'string' ? after : num(after));
+		if (!resetsAtMs && retryAfter > 0) resetsAtMs = Date.now() + retryAfter * 1000;
 		if (!resetsAtMs && message) {
 			const m = message.match(/try again in (\d+)\s*(minute|hour)s?/i);
 			if (m) resetsAtMs = Date.now() + parseInt(m[1], 10) * (m[2].toLowerCase().startsWith('hour') ? 3600000 : 60000);
@@ -169,18 +187,21 @@
 		if (!frame || typeof frame !== 'object') return null;
 		const candidates = [frame.message_limit, frame.ml, frame.limit, frame.usage_limit];
 		for (const c of candidates) {
-			if (c && typeof c === 'object' && (c.windows || c.limits || c.five_hour || c.seven_day)) return c;
+			if (c && typeof c === 'object' && (c.windows || c.limits || c.five_hour || c.seven_day)) return expandWindows(c);
 		}
-		if ((frame.windows && typeof frame.windows === 'object') || Array.isArray(frame.limits)) return frame;
-		// Compressed single-letter window keys: {w:{'5h':{u:0.5,r:...}}}
-		const w = frame.w || frame.windows;
-		if (w && typeof w === 'object' && (w['5h'] || w['7d'])) {
-			const expand = (x) => (x && typeof x === 'object'
-				? { utilization: num(x.utilization) ?? num(x.u) ?? num(x.pct), resets_at: x.resets_at ?? x.r ?? x.reset_at ?? null }
-				: null);
-			return { windows: { '5h': expand(w['5h']), '7d': expand(w['7d']) } };
-		}
-		return null;
+		if ((frame.windows && typeof frame.windows === 'object') || Array.isArray(frame.limits)) return expandWindows(frame);
+		return frame.w && typeof frame.w === 'object' && (frame.w['5h'] || frame.w['7d'])
+			? expandWindows({ windows: frame.w }) : null;
+	}
+
+	/** Compressed windows ({'5h': {u: 0.5, r: ...}}) under their full
+	 * field names. Everything else in the limit object is kept. */
+	function expandWindows(limit) {
+		const { windows } = limit;
+		const isShort = (x) => !!x && typeof x === 'object' && num(x.utilization) === null && num(x.u) !== null;
+		if (!windows || typeof windows !== 'object' || !Object.values(windows).some(isShort)) return limit;
+		return { ...limit, windows: Object.fromEntries(Object.entries(windows).map(([key, x]) => [key,
+			isShort(x) ? { ...x, utilization: x.u, resets_at: x.resets_at ?? x.r ?? x.reset_at ?? null } : x])) };
 	}
 
 	/**
@@ -480,7 +501,7 @@
 			const keys = Object.keys(payload);
 			if (keys.length > 64) return { ok: false, error: 'limit payload too wide' };
 			const shaped = payload.windows || payload.limits || payload.five_hour || payload.seven_day
-				|| payload.ml || payload.limit;
+				|| payload.ml || payload.limit || payload.w;
 			if (!shaped || typeof shaped !== 'object') return { ok: false, error: 'unshaped limit payload' };
 		}
 		if (data.type === 'cc:measured_usage') {
@@ -497,7 +518,7 @@
 
 	Object.assign(base, {
 		makeSnapshot, mergeSnapshot, hasUsableUsage, isAllZeroUsage,
-		isRetryableStatus, retryDelayMs,
+		isRetryableStatus, retryDelayMs, MAX_RETRY_MS,
 		parseLimitRefused, extractStreamLimit, applyUsageFloor,
 		pacificPeakInfo, peakWindow, reminderTarget, queueReminderState, nextTickDelayMs,
 		validateBridgeEvent, BRIDGE_EVENT_TYPES,

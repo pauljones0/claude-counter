@@ -99,11 +99,6 @@
 		return { orgId: isId(orgId) ? orgId : null, conversationId: isId(conversationId) ? conversationId : null };
 	}
 
-	function isLimitError(json) {
-		const type = String(json?.error?.type ?? json?.type ?? '').toLowerCase();
-		return /rate_?limit|limit_?refused|usage_?limit|quota/.test(type) || !!json?.error?.resets_at;
-	}
-
 	function getConversationMeta(url) {
 		const match = url.match(/^https:\/\/claude\.ai\/api\/organizations\/([^/]+)\/chat_conversations\/([^/?]+)/);
 		return match ? { orgId: match[1], conversationId: match[2] } : null;
@@ -241,14 +236,14 @@
 	}
 
 	
-	const SSE_HINT_RE = /limit|"ml"|windows|error|quota|input_tokens/i;
+	const SSE_HINT_RE = /limit|"(ml|w)"|windows|error|quota|too_many|input_tokens/i;
 
-		async function handleRefusedMessage(response, orgId) {
-		const { status } = response;
+	// Any error is passed on whole: parseLimitRefused decides if it is a limit.
+	async function handleRefusedMessage(response, orgId) {
 		let json = null;
 		try { json = await readJsonCapped(response.clone(), MAX_SSE_EVENT_BYTES); } catch { /* not JSON */ }
-		if (status !== 429 && !isLimitError(json)) return;
-		post('cc:limit_refused', { error: json?.error || json || {}, status, orgId });
+		const error = { retry_after: retryAfterSeconds(response), ...(isObject(json) && json) };
+		post('cc:limit_refused', { error, status: response.status, orgId });
 	}
 
 	async function handleEventStream(response, { orgId, conversationId }) {
@@ -272,12 +267,12 @@
 					try {
 						const json = JSON.parse(raw);
 						const limit = json?.message_limit || json?.ml || json?.limit || json?.usage_limit
-							|| ((json?.windows || Array.isArray(json?.limits)) ? json : null);
-						if (limit && (limit.windows || limit.limits || limit.five_hour || limit.seven_day)) {
+							|| ((json?.windows || json?.w || Array.isArray(json?.limits)) ? json : null);
+						if (limit && (limit.windows || limit.w || limit.limits || limit.five_hour || limit.seven_day)) {
 							post('cc:message_limit', { ...limit, orgId });
 						}
-						if (isLimitError(json)) {
-							post('cc:limit_refused', { error: json.error || json, status: null, orgId });
+						if (json?.error || /error|exceeded|refused|(rate|usage)_?limit|too_many|quota/i.test(json?.type)) {
+							post('cc:limit_refused', { error: json, status: null, orgId });
 						}
 						if (json?.usage?.input_tokens || json?.message?.usage?.input_tokens) {
 							post('cc:measured_usage', { ...(json.usage || json.message.usage), orgId, conversationId });
@@ -334,7 +329,11 @@
 			try {
 				json = await readJsonCapped(res, maxBytes);
 				if (json === null && res.ok) bodyError = true; // oversized/unparseable
-			} catch { bodyError = true; }
+			} catch (e) {
+				// Cut off or timed out is no answer; bad JSON is a bad one.
+				if (res.ok && e?.name !== 'SyntaxError') throw e;
+				bodyError = true;
+			}
 			return { res, json, bodyError };
 		} finally {
 			clearTimeout(timer);

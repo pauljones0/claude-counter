@@ -345,6 +345,8 @@
 			else if (value > 1e12) ms = value;
 			else ms = value * 1000;
 		} else if (typeof value === 'string') {
+			// Epoch times also arrive as strings; Date.parse rejects those.
+			if (/^\d{10,16}$/.test(value)) return parseResetMs(Number(value));
 			ms = Date.parse(value);
 		}
 		// Finite-but-huge values used to throw RangeError in
@@ -370,6 +372,23 @@
 		};
 	}
 
+	/** One reading from its parsed parts: limits[] entries come first,
+	 * other buckets are added where they name a new key. */
+	function assembleUsage(raw, five, seven, fromLimits, extra) {
+		const buckets = [...(fromLimits?.buckets || [])];
+		for (const b of extra?.buckets || []) {
+			if (!buckets.some((x) => x.key === b.key)) buckets.push(b);
+		}
+		return {
+			five_hour: five, seven_day: seven,
+			...(fromLimits && { hasFiveHour: !!five }),
+			...extra,
+			...(fromLimits && { limits: fromLimits.limits }),
+			...((buckets.length || fromLimits?.buckets) && { buckets }),
+			...globalThis.ClaudeCounter?.shared?.parseSpendBuckets?.(raw)
+		};
+	}
+
 	/**
 	 * Parse the /usage endpoint shape. Percentages are 0-100 there.
 	 * Free plans / no-limit accounts return null windows: that is a
@@ -385,25 +404,7 @@
 		const seven = fromLimits?.seven_day || normalizeWindow(raw.seven_day ?? raw['7d'] ?? raw.weekly, 24 * 7, 1);
 		const extraEarly = shared?.parseUsageBuckets?.(raw, 1);
 		if (!five && !seven && !(fromLimits?.buckets?.length) && !(extraEarly?.buckets?.length)) return null;
-		const out = { five_hour: five, seven_day: seven };
-		if (fromLimits) {
-			out.limits = fromLimits.limits;
-			if (fromLimits.buckets) out.buckets = fromLimits.buckets;
-			out.hasFiveHour = !!five;
-		}
-		const extra = extraEarly;
-		if (extra) {
-			const mergedBuckets = [...(out.buckets || [])];
-			for (const b of extra.buckets || []) {
-				if (!mergedBuckets.some((x) => x.key === b.key)) mergedBuckets.push(b);
-			}
-			Object.assign(out, extra);
-			if (mergedBuckets.length) out.buckets = mergedBuckets;
-			if (fromLimits) out.limits = fromLimits.limits;
-		}
-		const spend = shared?.parseSpendBuckets?.(raw);
-		if (spend) Object.assign(out, spend);
-		return out;
+		return assembleUsage(raw, five, seven, fromLimits, extraEarly);
 	}
 
 	/** Parse SSE message_limit. Utilization there is a 0-1 fraction. */
@@ -420,26 +421,8 @@
 			?? raw.seven_day ?? raw['7d'], 24 * 7, 100);
 		const extraEarly = shared?.parseUsageBuckets?.(raw, 100);
 		if (!five && !seven && !(fromLimits?.buckets?.length) && !(extraEarly?.buckets?.length)) return null;
-		const out = { five_hour: five, seven_day: seven };
-		if (fromLimits) {
-			out.limits = fromLimits.limits;
-			if (fromLimits.buckets) out.buckets = fromLimits.buckets;
-			out.hasFiveHour = !!five;
-		}
-		const extra = shared?.parseUsageBuckets?.(raw, 100) ||
-			(windows ? shared?.parseUsageBuckets?.(windows, 100) : null);
-		if (extra) {
-			const mergedBuckets = [...(out.buckets || [])];
-			for (const b of extra.buckets || []) {
-				if (!mergedBuckets.some((x) => x.key === b.key)) mergedBuckets.push(b);
-			}
-			Object.assign(out, extra);
-			if (mergedBuckets.length) out.buckets = mergedBuckets;
-			if (fromLimits) out.limits = fromLimits.limits;
-		}
-		const spend = shared?.parseSpendBuckets?.(raw);
-		if (spend) Object.assign(out, spend);
-		return out;
+		return assembleUsage(raw, five, seven, fromLimits,
+			extraEarly || (windows ? shared?.parseUsageBuckets?.(windows, 100) : null));
 	}
 
 	/**
@@ -559,13 +542,12 @@
 	}
 
 	/**
-	 * Compact history: keep only material changes (>=0.5pt move, every
-	 * stamped send, even one that moved nothing: with whole-percent
-	 * readings those are what keeps the mean cost honest, a reset drop, or a >=6h gap so gaps stay visible as gaps),
-	 * downsample points older than 7d to one per hour and older than
-	 * 30d to one per day (last point in each bucket wins), then prune
-	 * oldest until the JSON fits the byte cap. Pure; newest point is
-	 * always kept.
+	 * Compact history. Kept: moves of 0.5pt or more, reset drops, the
+	 * ends of gaps of 6h or more, and every stamped send (one that moved
+	 * nothing still counts towards the mean cost). Points older than 7d
+	 * are thinned to one per hour, older than 30d to one per day (the
+	 * last wins); then the oldest go until the JSON fits the byte cap.
+	 * Pure; the newest point is always kept.
 	 */
 	function compactHistory(rawHistory, nowMs = Date.now(), byteCap = HISTORY_BYTE_CAP) {
 		const pts = normalizeHistory(rawHistory, nowMs).filter((pt) => pt.t >= nowMs - HISTORY_MAX_AGE_MS);

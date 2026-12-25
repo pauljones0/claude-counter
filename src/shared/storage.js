@@ -550,8 +550,7 @@
 	 * starts a new one, so silence is asked once more (merging the same
 	 * write twice changes nothing). Only when no worker answers then
 	 * (e.g. mid-update) does the sender write directly, under the same
-	 * validation and merge, one tab at a time (Web Locks are per origin: claude.ai tabs, or
-	 * popup pages).
+	 * validation and merge, one tab at a time (Web Locks are per origin).
 	 */
 	async function sendStorageWrite(ext, write, opts = {}) {
 		const message = { type: 'cc:storage-write', write, ...opts };

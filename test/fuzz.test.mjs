@@ -211,6 +211,13 @@ test('fuzz: well-marked bridge messages with junk fields never throw or pass bad
 			if (verdict.ok && type === 'cc:conversation') assert.equal(typeof conversationId, 'string');
 		}
 		assert.doesNotThrow(() => s.parseLimitRefused({ error: { type: hostile(), message: hostile(), retry_after: hostile() } }, 429));
+		const packed = JSON.stringify({ type: hostile(), resetsAt: hostile(), message: hostile() });
+		const refusal = s.parseLimitRefused({ error: { message: packed } }, 429);
+		assert.ok(refusal.resetsAtMs === null || Number.isFinite(refusal.resetsAtMs));
+		const short = { u: hostile(), r: hostile() };
+		const reading = s.parseMessageLimit(s.extractStreamLimit({ windows: { '5h': short, '7d': hostile() } }));
+		const pct = reading?.five_hour?.utilization ?? 0;
+		assert.ok(pct >= 0 && pct <= 100);
 	}
 });
 
