@@ -81,15 +81,16 @@
 	white-space: nowrap;
 	font-variant-numeric: tabular-nums;
 }
-/* Notes are sentences: they wrap instead of running out of the row. */
+/* Urgent notes wrap instead of running out of the row. */
 .cc-pace, .cc-presend, .cc-stale { flex: 0 1 auto; min-width: 0; white-space: normal; }
 .cc-binding { font-weight: 600; }
 .cc-lowText { color: var(--cc-risk); font-weight: 600; }
 
 /* Collapsed: the tightest limit as text, plus anything urgent, and
-   the refresh button while the numbers need one. */
+   the refresh button while the numbers need one or it has the
+   keyboard focus, which hiding it would drop. */
 .cc-usageRow--compact .cc-bar,
-.cc-usageRow--compact:not(.cc-usageRow--refreshDue) .cc-refresh,
+.cc-usageRow--compact:not(.cc-usageRow--refreshDue) .cc-refresh:not(:focus-visible),
 .cc-usageRow--compact .cc-buckets,
 .cc-usageRow--compact .cc-pace:not(.cc-pace--risk),
 .cc-usageRow--compact .cc-presend:not(.cc-pace--risk),
@@ -133,6 +134,9 @@
 
 /* Icon buttons */
 .cc-rowEnd { display: flex; align-items: center; gap: 16px; flex: 1 1 auto; min-width: 0; }
+/* Cautions and the draft size keep to the line they are on. */
+.cc-rowEnd--quiet { flex: 1 1 0; min-width: 130px; }
+.cc-rowEnd--quiet > .cc-usageText { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cc-rowActions { display: inline-flex; flex: none; gap: 2px; margin-left: auto; }
 .cc-iconButton {
 	display: inline-grid;

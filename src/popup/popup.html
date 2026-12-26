@@ -35,12 +35,13 @@
 		<!-- One permission-denied note; popup.js moves it next to
 		     whichever alert control was just used. -->
 		<p id="notify-status" class="muted small" hidden></p>
-		<div id="session-block" class="metric">
+		<!-- Hidden until storage is read: dashes would look broken. -->
+		<div id="session-block" class="metric" hidden>
 		<div class="metric-head"><span class="metric-label" data-i18n="session">Session (5h)</span><span class="metric-pct" id="session-pct">—</span></div>
 		<div class="bar" role="progressbar" id="session-bar" aria-label="Session, percent left" aria-valuemin="0" aria-valuemax="100"><div id="session-fill" class="fill"></div></div>
 		<div class="metric-meta" id="session-meta"><span id="session-reset"></span></div>
 		</div>
-		<div id="weekly-block" class="metric">
+		<div id="weekly-block" class="metric" hidden>
 		<div class="metric-head"><span class="metric-label" data-i18n="weekly">Weekly (7d)</span><span class="metric-pct" id="weekly-pct">—</span></div>
 		<div class="bar" role="progressbar" id="weekly-bar" aria-label="Weekly, percent left" aria-valuemin="0" aria-valuemax="100"><div id="weekly-fill" class="fill"></div></div>
 		<div class="metric-meta" id="weekly-meta"><span id="weekly-reset"></span></div>
@@ -164,7 +165,7 @@
 		     Decorative: it mirrors the toggles below, so it is hidden
 		     from screen readers rather than announced on every change. -->
 		<figure id="settings-preview" class="settings-preview" aria-hidden="true">
-			<figcaption data-i18n="settingsPreview">Example on claude.ai. Follows your settings.</figcaption>
+			<figcaption id="preview-caption" data-i18n="settingsPreview">Example on claude.ai. Follows your settings.</figcaption>
 			<div id="preview-stage" class="preview-stage">
 				<div id="preview-header" class="preview-header">
 					<span class="preview-length" id="preview-length"><span id="preview-tokens"></span><span class="preview-mini"><span id="preview-mini-fill" class="preview-fill"></span></span></span>
@@ -210,7 +211,7 @@
 			</select>
 		</label>
 		<h2 class="settings-group" data-i18n="alertsGroup">Alerts</h2>
-		<label><input type="checkbox" data-setting="alerts"> <span id="alerts-label">Alerts at 80% / 95%</span></label>
+		<label><input type="checkbox" data-setting="alerts"> <span id="alerts-label">Alerts at 80% / 95% used</span></label>
 		<label class="block-label" id="thresholds-label"><span data-i18n="alertThresholds">Alert me at % used (comma separated)</span>
 			<input id="alert-thresholds" type="text" inputmode="decimal" placeholder="80, 95" aria-describedby="thresholds-status">
 		</label>
@@ -287,8 +288,8 @@
 		<label><input type="checkbox" data-setting="weeklyDigest"> <span data-i18n="mondaySummary">Monday summary notification</span></label>
 		<label><input type="checkbox" data-setting="recordHistory"> <span data-i18n="keepHistory">Keep history on this device</span></label>
 		<label><input type="checkbox" data-setting="keepAccountProfiles"> <span data-i18n="keepProfiles">Keep each account separate</span></label>
-		<button id="reset-settings" type="button" data-i18n="resetSettings">Reset settings to defaults</button>
 		</details>
+		<button id="reset-settings" type="button" data-i18n="resetSettings">Reset settings to defaults</button>
 		</section>
 	</details>
 </main>

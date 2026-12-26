@@ -331,6 +331,7 @@ select { width: 100%; }
 #import-preview p { margin: 0; }
 .field-error { margin: 4px 0; }
 #settings button { margin-top: 8px; }
+#settings > button { justify-self: start; }
 
 @media (prefers-reduced-motion: reduce) {
 	*, *::before, *::after { animation: none !important; transition: none !important; }

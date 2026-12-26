@@ -207,6 +207,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		$('hero-sub').textContent = binding
 			? tr('switchModel', { label: binding.label, window: windowName(binding.window) })
 			: !range ? shared.t('usualLength', locale)
+			: bindingAll?.pct >= 100 ? tr('waitForReset') // nothing left to stretch
 			: bigChat ? tr('chatVsFresh', { n: v2.fresh })
 			: low ? shared.t('shorterOrWait', locale)
 			: shared.t('usualLength', locale);
@@ -494,15 +495,18 @@ let settings = shared.normalizeSettings(demo?.settings);
 		$('preview-cache').hidden = !settings.showCacheTimer;
 		$('preview-export').toggleAttribute('hidden', !settings.showExport);
 		$('preview-header').hidden = !(settings.showTokens || settings.showCacheTimer || settings.showExport);
-		$('preview-tokens').textContent = tr('tokensExact', { n: (80000).toLocaleString(locale) });
-		$('preview-mini-fill').style.width = '40%'; // of a 200,000 context
+		$('preview-tokens').textContent = tr('tokensExact', { n: (120000).toLocaleString(locale) });
+		$('preview-mini-fill').style.width = '60%'; // of a 200,000 context
 		$('preview-cache').textContent = `${tr('cachedFor')} ${shared.formatDurationMs(4 * 60000, locale)}`;
 
 		let usage = shared.liveUsage(snapshot?.usage || null, nowMs);
 		const known = (w) => typeof w?.utilization === 'number';
 		const hasWindow = (u) => [u?.five_hour, u?.seven_day].some((w) => known(w) || w?.ended);
 		let cap = shared.bindingBucket(usage, { lone: true });
-		if (!hasWindow(usage) && !cap) {
+		const sample = !hasWindow(usage) && !cap;
+		// Real limits beside made-up chat numbers: say which is which.
+		$('preview-caption').textContent = tr(sample ? 'settingsPreview' : 'settingsPreviewLive');
+		if (sample) {
 			usage = {
 				five_hour: { utilization: 35, resets_at: new Date(nowMs + 144 * 60000).toISOString(), window_hours: 5 },
 				seven_day: { utilization: 22, resets_at: new Date(nowMs + 3 * 86400000).toISOString(), window_hours: 168 }
@@ -901,7 +905,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 	}
 
 	/** Replace every setting at once, with a way back beside the control. */
-	let settingsBefore = null;
+	let settingsBefore = null; // {before, after} of that replacement
 	let undoReturn = null; // takes focus when Undo hides itself
 	async function replaceSettings(next, control) {
 		const before = settings;
@@ -918,7 +922,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		announce(tr('settingsReset'));
 	}
 	function offerUndo(before, control, returnTo = control) {
-		settingsBefore = before;
+		settingsBefore = { before, after: settings };
 		undoReturn = returnTo;
 		for (const [statusId, ids] of Object.entries(FIELD_ERRORS)) setFieldError(ids, statusId);
 		control.after?.($('settings-undo'));
@@ -926,14 +930,18 @@ let settings = shared.normalizeSettings(demo?.settings);
 	}
 	$('settings-undo').addEventListener('click', async () => {
 		if (!settingsBefore) return;
-		const before = settingsBefore;
-		settings = before;
+		const undone = settingsBefore;
+		// Only what the replacement changed, and only where nothing newer
+		// (the row collapsed on claude.ai, say) has been chosen since.
+		const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+		settings = Object.fromEntries(Object.entries(settings).map(([key, value]) => [key,
+			same(value, undone.after[key]) ? undone.before[key] : value]));
 		settingsBefore = null;
 		undoReturn?.focus?.(); // before the button that has it is hidden
 		const saved = await saveSettings($('settings-undo'));
 		render();
 		if (saved) { announce(tr('settingsUndone')); return; }
-		settingsBefore = before; // still possible: offer it again
+		settingsBefore = undone; // still possible: offer it again
 		$('settings-undo').hidden = false;
 	});
 	const NOTIFY_KEYS = ['alerts', 'queueReminder', 'resetAlerts', 'weeklyDigest'];
@@ -1192,7 +1200,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		e.target.value = ''; // allow re-importing the same file
 		if (!file || !shared.parseBackup) return;
 		showBackupPreview(null);
-		detailsStatus('');
+		setStatus('details-status', ''); // not announce(): it has to notice a repeat
 		if (file.size > (shared.BACKUP_MAX_BYTES || 2 * 1024 * 1024)) {
 			detailsStatus(shared.t('importTooLarge', locale));
 			return;
@@ -1207,7 +1215,12 @@ let settings = shared.normalizeSettings(demo?.settings);
 			|| await ext.permissions.contains({ permissions: ['notifications'] }).catch(() => false);
 		// Say what the file holds; nothing changes until Import.
 		const date = parsed.exportedAtMs ? new Date(parsed.exportedAtMs).toLocaleDateString(locale) : file.name || 'JSON';
-		$('import-summary').textContent = shared.tn('importPreview', locale, parsed.history?.length || 0, { date, points: parsed.history?.length || 0 });
+		const points = parsed.history?.length || 0;
+		const accounts = Object.keys(parsed.profiles || {}).length;
+		$('import-summary').textContent = [shared.tn('importPreview', locale, points, { date, points }),
+			accounts ? tr('importAccounts', { n: accounts }) : '',
+			tr(parsed.settings ? 'importReplacesSettings' : 'importKeepsSettings'),
+			points || accounts ? tr('importMerges') : ''].filter(Boolean).join(' ');
 		showBackupPreview(parsed);
 		$('import-confirm').focus?.();
 	});
@@ -1244,6 +1257,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 	}
 
 	$('version').textContent = `v${ext.runtime.getManifest().version} · `;
+	let loaded = false;
 	ext.storage.local.get(['ccSnapshot', 'ccSettings', 'ccHistory', 'ccContext', 'ccProfiles', 'ccDraft', 'ccForecastLog', 'ccFetchStatus', 'ccQueueReminder']).then((stored) => {
 		snapshot = stored.ccSnapshot || null;
 		settings = shared.normalizeSettings(stored.ccSettings);
@@ -1254,11 +1268,20 @@ let settings = shared.normalizeSettings(demo?.settings);
 		observations = stored.ccForecastLog || [];
 		fetchStatus = stored.ccFetchStatus || null;
 		armedReminder = stored.ccQueueReminder || null;
+		loaded = true;
 		render();
+	}).catch((err) => {
+		console.warn('Claude Counter: storage not read', err);
+		if (loaded) return; // read fine; drawing it is what failed
+		// Defaults must not pass for the saved settings, nor be saved over them.
+		for (const id of ['details', 'settings-details', 'refresh']) $(id).hidden = true;
+		$('empty').textContent = tr('loadFailed');
+		$('empty').hidden = false;
+		announce(tr('loadFailed'));
 	});
 	let renderQueued = false;
 	const queueRender = () => {
-		if (renderQueued) return;
+		if (renderQueued || !loaded) return;
 		renderQueued = true;
 		globalThis.requestAnimationFrame(() => { renderQueued = false; render(); });
 	};

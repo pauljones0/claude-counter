@@ -4,7 +4,7 @@
  * Creates and manages two UI regions injected into claude.ai:
  *
  *   1. Header row (next to chat menu): shows "~N tokens" with a mini
- *      context-length bar, plus "cached for Nm" in whole minutes.
+ *      context-length bar once half full, plus "cached for Nm" in whole minutes.
  *
  *   2. Usage row (below the composer toolbar): plain "% left" for the
  *      session (5h) and weekly (7d) windows with short, equal bars,
@@ -31,6 +31,8 @@
 
 	/** A model cap earns a third bar only once half of it is gone. */
 	const CAP_BAR_MIN_PCT = 50;
+	/** Nor does the context bar, before the chat fills half of it. */
+	const CONTEXT_BAR_MIN_PCT = 50;
 	/** The message box as a whole, draft and Send included. */
 	const COMPOSER = '[data-testid="chat-input-grid-container"], form, fieldset';
 	/** Hovering past the row must not pop anything open. */
@@ -474,7 +476,13 @@
 			}
 			if (!this.floating) {
 				this.floating = CC.floating.createFloatingPill({
-					onRetry: () => { if (this.attach()) this.floating.hide(); },
+					onRetry: (clicked) => {
+						const attached = this.attach();
+						if (attached) this.floating.hide();
+						else if (clicked) this._announce(this._t('pillRetryFailed'));
+						return attached;
+					},
+					failedLabel: () => this._t('pillRetryFailed'),
 					hideLabel: () => this._t('pillHide')
 				});
 			}
@@ -589,9 +597,9 @@
 				this.refreshButton.classList.remove('cc-refreshing');
 				this.refreshButton.setAttribute('aria-disabled', 'false');
 				this.refreshingUsage = false;
-				this._setRefreshFailed(!ok && this.usageUpdatedAtMs === before && !!this.lastUsage);
+				this._setRefreshFailed(!ok && this.usageUpdatedAtMs === before);
 				this._announce([this.refreshFailed ? this._refreshFailedText() : '',
-					this._usageSummary()].filter(Boolean).join('. '));
+					this._refusedText(), this._usageSummary()].filter(Boolean).join('. '));
 			}
 		}
 
@@ -605,6 +613,7 @@
 		}
 
 		_refreshFailedText() {
+			if (!this.lastUsage || !this.usageUpdatedAtMs) return this._t('refreshFailedNoAge');
 			return this._t('refreshFailed', { age: CC.shared.formatAge(this.usageUpdatedAtMs, Date.now(), this._locale()) });
 		}
 
@@ -755,6 +764,13 @@
 			for (const el of [staleSpan, preSendSpan, paceSpan, bucketSpan]) {
 				el.classList.toggle('cc-outranked', el !== top);
 			}
+			// A caution comes and goes while people type: it takes the room
+			// left on the line, never a new line that moves the message box.
+			// Its full text stays in the title. Urgent notes may wrap.
+			const quiet = !!top && !top.classList.contains('cc-pace--risk')
+				&& !(top === staleSpan && (this.reloadNeeded || this.refreshFailed));
+			this.rowEnd.classList.toggle('cc-rowEnd--quiet', quiet);
+			if (quiet && (top === staleSpan || top === paceSpan)) setTitle(top, top.textContent);
 		}
 
 		/** Localized twin of paceVerdict().label, warnings only. */
@@ -784,7 +800,8 @@
 		_renderStale() {
 			if (!this.staleSpan || !CC.shared) return;
 			// Red only for a refused message; old numbers are a caution.
-			const refused = !this.reloadNeeded && this._refusedText();
+			// The answer to a click on refresh goes first, for its few seconds.
+			const refused = !this.reloadNeeded && !this.refreshFailed && this._refusedText();
 			this.staleSpan.classList.toggle('cc-pace--risk', !!refused);
 			setTitle(this.staleSpan, refused ? this._refusedText({ clock: true }) : '');
 			// A collapsed row brings its refresh button back when asked for.
@@ -835,7 +852,7 @@
 					: this._t(cost.window === 'session' ? 'windowSession' : 'windowWeekly')
 			}) : this._t('draftPreview', { n });
 			setText(this.preSendSpan, !show ? '' : warn ? warnText : preview);
-			setTitle(this.preSendSpan, !show || warn || locale !== 'en' ? '' : forecast.label);
+			setTitle(this.preSendSpan, !show || warn ? '' : locale === 'en' && forecast.label ? forecast.label : preview);
 			// Spoken when the warning appears, not on every keystroke.
 			const spoken = show && warn;
 			if (spoken && !this._warnedDraft) this._announce(warnText);
@@ -935,6 +952,7 @@
 
 			const mini = this._miniBar();
 			setWidth(mini.fill, pct);
+			mini.wrap.classList.toggle('cc-hidden', pct < CONTEXT_BAR_MIN_PCT);
 			if (this.lengthBar !== mini.bar) {
 				this.lengthBar = mini.bar;
 				this.lengthGroup.replaceChildren(this.lengthDisplay, mini.wrap);

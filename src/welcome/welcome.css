@@ -134,6 +134,7 @@ h1 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 40px;
 }
 .steps h2 { margin: 0 0 2px; font-size: 15px; font-weight: 600; }
 .steps p { margin: 0; color: var(--muted); font-size: 14px; }
+.steps .reload-note { margin-top: 8px; color: var(--fg); font-weight: 600; }
 .steps button {
 	margin-top: 8px; padding: 6px 14px; border-radius: 999px; cursor: pointer;
 	font: inherit; font-size: 13px; font-weight: 600;
