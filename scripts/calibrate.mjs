@@ -279,9 +279,42 @@ for (const [name, { coarse = false, pdf = false }] of Object.entries({
 	preSend[name] = { coveragePct: pctOf(hits, runs), typicalBiasPct: pctOf(Math.exp(logError / runs) - 1, 1), forecasts: runs };
 }
 
+// Sessions run into the limit, then a few sends on extra usage, which leave
+// the reading at 100%. None of those shows its cost. "ifCapCounted" is the
+// error of taking them at face value.
+rand = mulberry32(0x5EED04);
+const cappedHistory = {};
+for (const extraSends of [0, 5, 15]) {
+	let hits = 0, runs = 0, error = 0, naive = 0, sizeLog = 0;
+	for (let run = 0; run < 1000; run++) {
+		const cost = 3 + rand() * 5, limit = 4e5 + rand() * 8e5;
+		const history = [{ t: now - 200 * 60000, session: 0, weekly: 1 }];
+		const jumps = [];
+		let level = 0, extra = extraSends, t = now - 190 * 60000;
+		while (level < 100 || extra-- > 0) {
+			const spent = cost * Math.exp(0.4 * gauss()), before = Math.min(100, level);
+			level += spent;
+			jumps.push(Math.min(100, level) - before);
+			history.push({ t: t += 60000, session: Math.min(100, level), weekly: 1, weightedTokens: spent / 100 * limit });
+		}
+		history.push({ t: t + 60000, session: 0, weekly: 1 });
+		const est = analytics.messagesLeftV2(history, { five_hour: { utilization: 0 } }, { nowMs: now });
+		let truth = 0;
+		for (let sum = cost * Math.exp(0.4 * gauss()); sum <= 100; sum += cost * Math.exp(0.4 * gauss())) truth++;
+		runs++;
+		if (truth >= est.range.low && truth <= est.range.high) hits++;
+		error += (est.fresh - truth) / truth;
+		naive += (100 / (jumps.reduce((a, b) => a + b, 0) / jumps.length) - truth) / truth;
+		sizeLog += Math.log(shared.learnedLimitSizes([], history).session.limitTokens / limit);
+	}
+	cappedHistory[`${extraSends} sends at the limit`] = { coveragePct: pctOf(hits, runs), meanErrorPct: pctOf(error, runs),
+		meanErrorPctIfCapCounted: pctOf(naive, runs), limitSizeBiasPct: pctOf(Math.exp(sizeLog / runs) - 1, 1) };
+}
+
 const report = {
 	messagesLeft,
 	messyMessagesLeft,
+	cappedHistory,
 	forecastSamples: acc.samples,
 	medianErrorFactor: acc.medianErrorFactor,
 	uncertaintyFactor: acc.uncertaintyFactor,
@@ -303,6 +336,10 @@ if (Object.values(messagesLeft).some((m) => m.coveragePct < 72)
 if (Object.entries(messyMessagesLeft).some(([key, m]) => m.meanErrorPct > 10
 	|| (!key.includes('merged') && (m.coveragePct < 72 || m.meanErrorPct < -10)))) {
 	console.error('CALIBRATION: messages-left on whole-percent readings is biased or under-covers');
+	process.exit(1);
+}
+if (Object.values(cappedHistory).some((m) => m.coveragePct < 72 || Math.abs(m.meanErrorPct) > 10 || Math.abs(m.limitSizeBiasPct) > 5)) {
+	console.error('CALIBRATION: history that reached the limit biases messages left or the learned limit size');
 	process.exit(1);
 }
 // The factor is at least 1 by definition. The simulated errors, at most
