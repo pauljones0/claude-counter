@@ -21,7 +21,8 @@ Die Nutzungsbalken verwenden die Prozentwerte, die die Website für dein Konto m
 
 DATENSCHUTZ
 - Läuft nur auf https://claude.ai und kommuniziert mit keiner anderen Website; nutzt deine bestehende Anmeldung
-- Liest deine Nutzungswerte, den offenen Chat und deinen Entwurf auf deinem Gerät, um Tokens zu zählen; Chat- und Entwurfstext wird nie anderswohin gesendet und nur gespeichert, wenn du den Chat herunterlädst
+- Liest auf deinem Gerät deine Nutzungswerte, den offenen Chat, deinen Entwurf und ein Cookie (lastActiveOrg, um das richtige Konto zu wählen)
+- Sendet Chat- und Entwurfstext nie anderswohin; der offene Chat wird nur gespeichert, wenn du ihn herunterlädst, Entwurfstext nie
 - Keine eigenen Server und kein Tracking
 - Keine Werbung und keine gesponserten Inhalte
 - Einstellungen und Verlauf bleiben im Browser; der Verlauf kann Chat- und Konto-IDs sowie Projektnamen enthalten, und du kannst ihn löschen oder abschalten

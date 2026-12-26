@@ -105,11 +105,13 @@ test('Edge search terms stay within the store limits', () => {
 
 test('store images have the size their filename promises', () => {
 	// No images until real captures exist (docs/SCREENSHOT_SHOTLIST.md).
-	const dir = new URL('store/chrome/assets/', root);
-	const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.png')) : [];
-	for (const file of files) {
-		const png = readFileSync(new URL(`store/chrome/assets/${file}`, root));
-		assert.equal(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`, file.match(/(\d+x\d+)\.png$/)[1], file);
+	for (const store of ['chrome', 'firefox']) {
+		const dir = new URL(`store/${store}/assets/`, root);
+		const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.png')) : [];
+		for (const file of files) {
+			const png = readFileSync(new URL(file, dir));
+			assert.equal(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`, file.match(/(\d+x\d+)\.png$/)[1], `${store}/${file}`);
+		}
 	}
 });
 

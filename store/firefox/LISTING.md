@@ -33,16 +33,18 @@ See your Claude usage limits on claude.ai: session and weekly bars, reset times,
 Use the five screenshots from
 [`docs/SCREENSHOT_SHOTLIST.md`](../../docs/SCREENSHOT_SHOTLIST.md), in
 order, each with its caption in AMO's caption field. Chrome captures show
-Chrome's toolbar, so retake them in Firefox for this listing. AMO does not
-use the promo tiles.
+Chrome's toolbar, so retake them in Firefox and save them in
+`store/firefox/assets/`, under the same file names. AMO does not use the
+promo tiles.
 
 ## Data collection and permissions
 - `data_collection_permissions: none`: nothing leaves the browser except
   requests to claude.ai itself.
 - `storage`: saves settings, the latest usage reading, and up to 90 days of
   usage history on the device.
-- `https://claude.ai/*`: draws the counter, and reads usage numbers, the
-  open chat, and the draft to count tokens.
+- `https://claude.ai/*`: draws the counter. Reads usage numbers, the open
+  chat and the draft to count tokens, and the `lastActiveOrg` cookie to
+  pick the right account.
 - `notifications` (optional): limit and reset alerts. Requested only when
   an alert is turned on, or a backup with alerts on is imported.
 

@@ -4,9 +4,8 @@ All notable changes to Claude Counter are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
-Published so far: 0.4.2 on Firefox Add-ons and 0.4.3 on GitHub. The
-milestones between 0.4.3 and 0.7.0 were never released on their own; 0.7.0
-includes them.
+The milestones between 0.4.3 and 0.7.0 were never released on their own;
+0.7.0 includes them.
 
 ## [0.7.0] - Unreleased
 

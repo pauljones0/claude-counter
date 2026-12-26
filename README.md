@@ -28,9 +28,9 @@ Independent tool, not affiliated with Anthropic.
 
 > **Published versions are older than this page.** This README describes the
 > current source. As of 2026-12-24 the latest GitHub release is 0.4.3 and
-> Firefox Add-ons has 0.4.2. Those have only the token count, cache timer,
-> and usage bars on claude.ai: no popup, badge, alerts, history, or
-> settings. For everything described here,
+> Firefox Add-ons has 0.4.2. Versions 0.4.3 and older have only the token
+> count, cache timer, and usage bars on claude.ai: no popup, badge, alerts,
+> history, or settings. For everything described here,
 > [build from source](#building-from-source).
 
 **Firefox:** install from
@@ -59,8 +59,9 @@ pick the file. It is removed when Firefox restarts.
 - Everything is processed in your browser. There are no Claude Counter
   servers, no tracking, and no data collection. The extension talks only
   to `claude.ai`, using your existing session.
-- Chat and draft text is read to count tokens. It is never sent
-  elsewhere, and is saved only if you download the chat.
+- Chat and draft text is read to count tokens and is never sent
+  elsewhere. The open chat is saved only if you download it. Draft text is
+  never saved.
 - Usage history (up to 90 days) is on by default and stays on your
   device. It can include model names, chat and account IDs, and project
   names. Clear it in Details, or turn it off in Settings → Advanced.
@@ -77,53 +78,44 @@ account reports them: [PRIVACY.md](./PRIVACY.md).
 ## How the estimate works, and its limits
 
 - **Usage bars** show the session (5h) and weekly (7d) percentages
-  claude.ai reports for your account, as % left by default. When the
-  payload includes per-model caps, the one that runs out first is shown
-  as its own bar. If your account reports no limits (for example a free
-  plan), the popup says so instead of showing zeros.
-- **Messages left** is an estimate, not a promise. It is worked out
-  from how much your usage jumped after your recent messages, so it
-  assumes messages about your usual length. Longer chats, attachments,
-  a different model, or heavier thinking can use more; short replies
-  can use less. With little local history, the estimate is wider or
-  absent rather than guessed.
-- **Token count** is approximate. It uses a general-purpose tokenizer,
-  not Anthropic's, scaled up and shown as a range such as
-  "≈12,000–15,000 tokens". If Claude's response includes its own count,
-  that is used instead, without the ≈. Draft sizes are marked with ~.
-  Until the tokenizer has loaded, or if it cannot load, counts assume
-  about 3.5 characters per token and are rougher.
+  claude.ai reports, as % left by default. If a per-model cap runs out
+  first, it gets its own bar. If your account reports no limits (for
+  example a free plan), the popup says so instead of showing zeros.
+- **Messages left** is an estimate from how much your usage rose after
+  recent messages, so it assumes your usual length. Long chats,
+  attachments, a different model, or heavier thinking use more. With little
+  local history, the range is wider or there is no estimate.
+- **Token count** is approximate: it uses a general-purpose tokenizer, not
+  Anthropic's, scaled up and shown as a range such as "≈12,000–15,000 tokens". If Claude's
+  response includes its own count, that is shown instead, without the ≈.
+  Draft sizes are marked with ~. Without the tokenizer (still loading, or
+  failed to load), counts assume about 3.5 characters per token.
 - **Cache timer** counts down how long the conversation is expected to
-  stay cached. Replying while it is warm usually costs less than
-  returning after it expires, but the exact accounting is Anthropic's
-  and is not published.
-- Anthropic does not publish exact limit sizes or a busy-hours rule.
-  Anything here that models those (pace warnings, busy-hours, cost
-  equivalents) is a local estimate, not a figure from Anthropic.
-- Numbers can be stale if claude.ai has not been opened recently; the
-  popup labels stale data with its age instead of presenting it as fresh.
+  stay cached. Replying before it expires usually costs less; Anthropic
+  does not publish the exact accounting.
+- **Pace warnings, busy hours, and cost equivalents** are local estimates.
+  Anthropic does not publish exact limit sizes or a busy-hours rule.
+- **Old numbers** are labeled with their age. They refresh when claude.ai
+  is open.
 
 ## Features
 
-- **Popup:** messages-left estimate, one pace warning when you may run
-  out before reset, session/weekly % left bars with reset times, and a
-  binding per-model bar when one runs out first. Press **Alt+Shift+C**
-  to open it. Details and Settings stay collapsed until you open them.
+- **Popup:** messages left, session and weekly bars with reset times, and
+  one pace warning when you may run out before a reset. Press
+  **Alt+Shift+C** to open it.
 - **Toolbar badge:** the lowest % left (for example `27`, or `W5` when
   the weekly limit is the tight one; a model cap shows its initial).
 - **In claude.ai:** approximate token count with a context bar, cache
-  timer, usage bars, a cost estimate for longer drafts before you send,
-  and a download button that saves the current conversation branch as
+  timer, usage bars, a cost estimate for longer drafts before you send, and a
+  download button that saves the current conversation branch as
   Markdown, generated locally.
-- **Alerts (all opt-in):** threshold alerts (at 80% and 95% used by
-  default), a notification after any limit resets, a one-off reminder at
-  the next reset to continue, and an optional Monday summary. Clicking a
-  notification opens claude.ai. Nothing is ever sent for you.
-- **Details:** usage history trend (local only, capped at 90 days),
-  forecasts, breakdowns, and copy/export tools, including redacted
-  diagnostics for bug reports and a one-file settings/history backup.
+- **Alerts (all opt-in):** at usage thresholds (80% and 95% used by
+  default), after a limit resets, a one-off reminder at the next reset,
+  and a Monday summary. Clicking one opens claude.ai. Nothing is ever sent for you.
+- **Details:** usage history, forecasts, breakdowns, exports, a
+  settings/history backup, and redacted diagnostics for bug reports.
 - **Settings:** what to show, popup theme (auto/light/dark), language,
-  and alerts up front, with Details and forecast and Advanced collapsed below.
+  and alerts, with forecast and advanced options collapsed below.
 - **Languages:** English, German, French, Spanish, Portuguese, and
   Japanese. Some longer estimate notes are English only.
 - **No ads or sponsored content.**

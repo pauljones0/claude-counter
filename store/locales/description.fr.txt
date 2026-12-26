@@ -21,7 +21,8 @@ Les barres utilisent les pourcentages que le site indique pour votre compte. S�
 
 CONFIDENTIALITÉ
 - Fonctionne uniquement sur https://claude.ai et ne communique avec aucun autre site ; utilise votre session existante
-- Lit vos chiffres d’utilisation, la conversation ouverte et votre brouillon sur votre appareil pour compter les tokens ; le texte des conversations et des brouillons n’est jamais envoyé ailleurs, et n’est enregistré que si vous téléchargez la conversation
+- Lit sur votre appareil vos chiffres d’utilisation, la conversation ouverte, votre brouillon et un cookie (lastActiveOrg, pour choisir le bon compte)
+- N’envoie jamais ailleurs le texte des conversations ni des brouillons ; la conversation ouverte n’est enregistrée que si vous la téléchargez, et le texte des brouillons ne l’est jamais
 - Aucun serveur à nous, aucun pistage
 - Aucune publicité ni contenu sponsorisé
 - Les réglages et l’historique restent dans le navigateur ; l’historique peut contenir des identifiants de conversation et de compte et des noms de projets, et vous pouvez l’effacer ou le désactiver

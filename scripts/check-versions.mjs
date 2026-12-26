@@ -7,6 +7,7 @@
 //        node scripts/check-versions.mjs --release X.Y.Z   also require that
 //                                        README's published-version note, if
 //                                        present, names it as the latest release
+//                                        and does not say it lacks features
 import { readFileSync } from 'node:fs';
 
 const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
@@ -34,10 +35,21 @@ if (wrong.length) {
 }
 if (release) {
 	// The note is a wrapped blockquote.
-	const readme = read('README.md').replace(/\s*\n(?:> ?)?\s*/g, ' ');
+	const source = read('README.md');
+	const readme = source.replace(/\s*\n(?:> ?)?\s*/g, ' ');
 	const named = readme.match(/latest GitHub release is (\d+\.\d+\.\d+)/)?.[1];
 	if (named ? named !== wanted : readme.includes('Published versions are older')) {
 		fail(`README.md's published-version note says the latest GitHub release is ${named ?? 'unknown'}, not ${wanted}; update or remove it`);
+	}
+	const note = source.split(/\n(?!>)/).find((block) => /latest GitHub\s+(?:> ?)?release is/.test(block))?.replace(/\s*\n> ?/g, ' ') ?? '';
+	// "no popup" has to say which versions it means, and not mean this one.
+	const upTo = note.match(/(\d+\.\d+\.\d+) (?:and|or) older/)?.[1];
+	const number = (v) => v.split('.').reduce((sum, part) => sum * 1e4 + Number(part), 0);
+	if (/\bhave only\b|\bno popup\b/.test(note) && !(upTo && number(upTo) < number(wanted))) {
+		fail(`README.md's published-version note must say which versions lack features ("Versions X.Y.Z and older have only ..."), all older than ${wanted}`);
+	}
+	if (note.includes('#building-from-source')) {
+		fail(`README.md's published-version note still says to build from source; ${wanted} has everything on the page, so point to that release`);
 	}
 }
 console.log(`All ${found.length} version fields are ${expected}`);

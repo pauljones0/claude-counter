@@ -25,7 +25,7 @@ The old store images were deleted. These are the faults not to repeat:
    - Chrome: `bash build.sh chrome`, unzip `dist/claude-counter-*-chrome.zip`,
      then `chrome://extensions` → Developer mode → **Load unpacked**. Do not
      load the repo root: its `manifest.json` is the Firefox one.
-   - Firefox (optional AMO set): `about:debugging` → This Firefox → **Load
+   - Firefox (for the Firefox Add-ons set): `about:debugging` → This Firefox → **Load
      Temporary Add-on** → repo-root `manifest.json`.
 2. Use a separate browser profile with no other extensions, no bookmarks
    bar, 100% zoom, and English. Pin Claude Counter.
@@ -77,7 +77,39 @@ capture cannot include the popup either.
      PNG24:store/chrome/assets/screenshot-1-1280x800.png
    ```
 
+   **Shots 2, 4, and 5 are cropped closer.** The popup is only 340 points
+   wide, about a quarter of the full window. Cut a 1760x1100 area from the
+   2x file first, so it fills well over a third. Pick `X` and `Y` so the
+   crop holds the toolbar icon and everything under "Must show"; it may cut
+   off the bottom of a long popup, but not through a line of text.
+
+   ```bash
+   magick dist/captures/shot-2@2x.png -crop 1760x1100+X+Y +repage \
+     -resize 1280x800 -alpha off \
+     PNG24:store/chrome/assets/screenshot-2-1280x800.png
+   ```
+
+   With a 1x file, keep the full window: this crop would have to be
+   enlarged.
+6. Check that it can be read when shown small. Open the store copy at 50%
+   (640x400). If the percentages and reset times in shots 1 to 3, or the
+   headings in shots 4 and 5, are hard to read, retake it on a 2x screen.
+
 `dist/` is git-ignored, so back up the 2x files somewhere else too.
+
+### Firefox set
+
+Firefox Add-ons needs its own captures, with Firefox's toolbar. Take all
+five shots again in Firefox, in the same order, and keep them apart from the
+Chrome files:
+
+| | Chrome and Edge | Firefox |
+|---|---|---|
+| Originals | `dist/captures/` | `dist/captures/firefox/` |
+| Store copies | `store/chrome/assets/` | `store/firefox/assets/` |
+
+File names are the same in both. Compare percentages and reset times only
+within one set. The README image and promo tiles come from the Chrome set.
 
 ### Captions
 
@@ -93,8 +125,8 @@ to hide things. If something private still shows, retake the shot.
 
 ## Part A: store screenshots
 
-Save as 1280x800 PNG, no transparency, in `store/chrome/assets/`, and keep
-each 2x original.
+Save as 1280x800 PNG, no transparency, in `store/chrome/assets/` (Firefox:
+`store/firefox/assets/`), and keep each 2x original.
 
 ### Shot 1: usage bars on claude.ai (light)
 
@@ -136,7 +168,7 @@ each 2x original.
 - **Reject if:** the two disagree on a percentage or on the countdown of the
   limit the row shows, or either differs from shots 1 and 2 by more than the
   minutes that passed. If so, retake all three.
-- **Caption:** Light and dark, on the page and in the popup.
+- **Caption:** Dark theme, on the page and in the popup.
 
 ### Shot 4: popup, Details open
 
@@ -227,14 +259,15 @@ through your limit to force one.
 
 ## Final checks
 
-- [ ] Five store shots, five different views
+- [ ] Five store shots, five different views, in each set you made
+- [ ] Every store shot passes the 50% reading check
 - [ ] Shots 1, 2, and 3 agree on percentages and reset times
 - [ ] Shots 1, 2, 4, and 5 are light; shot 3 is dark
 - [ ] Shot 5 shows Settings open, without the "Example on claude.ai" preview
 - [ ] Every promo tile made shows real product UI
 - [ ] No private names, emails, IDs, or chat titles at full zoom
 - [ ] No sponsored line anywhere
-- [ ] `file store/chrome/assets/*.png` reports the size in each file name
-- [ ] `magick identify -format '%f %A\n' store/chrome/assets/*.png` reports
+- [ ] `file store/*/assets/*.png` reports the size in each file name
+- [ ] `magick identify -format '%f %A\n' store/*/assets/*.png` reports
       no alpha channel (`Undefined` or `False`)
 - [ ] The Images section in `store/chrome/LISTING.md` says the set is ready

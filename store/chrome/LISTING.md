@@ -94,9 +94,10 @@ Needs a signed-in claude.ai account; no Claude Counter account exists. Open
 any chat: usage bars appear under the message box, the token count and
 download icon appear at the top of the chat, and the popup fills in. An
 account that reports no limits shows a "no limits" message by design.
-The download icon is on by default (Settings can hide it). On click it asks claude.ai for the open chat again and saves it as a
-Markdown file through a local blob URL. It needs no `downloads` permission,
-and the file is not uploaded anywhere.
+The download icon is on by default (Settings can hide it). On click it asks
+claude.ai for the open chat again and saves it as a Markdown file through a
+local blob URL. It needs no `downloads` permission, and the file is not
+uploaded anywhere.
 `src/vendor/o200k_base.js` is an unmodified, minified copy of a published
 npm file; its version, URL, and checksum are in `THIRD_PARTY_NOTICES.md`.
 No ads or sponsored content are shown. The source has an unused module for a
