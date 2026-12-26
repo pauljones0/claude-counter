@@ -328,6 +328,18 @@ test('whole-percent readings: sends that moved nothing still count', () => {
 	assert.equal(s.compactHistory([...kept], now).length, 41);
 });
 
+test('sends that end at 100% show no cost, whatever extra usage they took', () => {
+	const at = (levels) => levels.map((session, i) => ({ t: now - (levels.length - i) * 60000, session, weekly: 1, ...(i ? { weightedTokens: 9000 } : {}) }));
+	const spent = at([50, 58, 66, 74, 82, 90, 98, 100, 100, 100, 100, 100, 100]);
+	assert.deepEqual(s.sessionJumps(spent).map((j) => j.jump), [8, 8, 8, 8, 8, 8]);
+	const left = s.messagesLeftV2(spent, { five_hour: { utilization: 0 } }, { nowMs: now });
+	assert.equal(left.fresh, 12); // 100 / 8, not 24
+	// The weekly reading stops at 100% in the same way.
+	assert.deepEqual(s.costJumps(spent.map((p) => ({ ...p, session: 1, weekly: p.session })), 'weekly').map((j) => j.jump), [8, 8, 8, 8, 8, 8]);
+	// Only capped sends: nothing to go on.
+	assert.equal(s.messagesLeftV2(at([99, 100, 100, 100, 100, 100, 100]), { five_hour: { utilization: 0 } }, { nowMs: now }), null);
+});
+
 test('messages left: the week decides when it runs out first', () => {
 	const usage = (session, weekly) => ({ five_hour: { utilization: session }, seven_day: { utilization: weekly } });
 	const h = sends(Array(40).fill(1), Array(40).fill(0.2));

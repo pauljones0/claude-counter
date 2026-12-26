@@ -172,6 +172,9 @@
 			label: `image ≈${tokens.toLocaleString()} tokens (estimated)`
 		};
 	}
+	// Not application/vnd.ms-excel: Windows gives that type to plain .csv.
+	const OPAQUE_NAME_RE = /\.(docx?|xls[xmb]?|pptx?|od[tsp]|epub|zip|t?gz|7z|rar|mp[34]|m4a|wav|mov|webm)$/;
+	const OPAQUE_MIME_RE = /^(audio|video)\/|openxmlformats|opendocument|epub|zip/;
 	function weighAttachment(att = {}) {
 		const name = String(att.name || att.file_name || '').toLowerCase();
 		const mime = String(att.mime || att.type || att.content_type || '').toLowerCase();
@@ -192,6 +195,10 @@
 			}
 			if (textTokens) return { kind: 'pdf', tokens: Math.round(textTokens), low: Math.round(textTokens * 0.8), high: Math.round(textTokens * 1.6), name: att.name || null, label: 'PDF text ≈ tokens (estimated)' };
 			return { kind: 'pdf', tokens: 3000, low: 1500, high: 9000, name: att.name || null, label: 'PDF ≈1,500–9,000 tokens (pages unknown, estimated)' };
+		}
+		// Compressed or media: the file size says nothing about its text.
+		if (OPAQUE_NAME_RE.test(name) || OPAQUE_MIME_RE.test(mime)) {
+			return { kind: 'unknown', tokens: 0, low: 0, high: 0, name: att.name || att.file_name || null, label: 'attachment size unknown' };
 		}
 		// Text-like: UTF-8 bytes / 3.5, range /4.5../2.5.
 		const charCount = num(att.textLength) ?? num(att.chars);
@@ -246,11 +253,12 @@
 		for (let i = 1; i < pts.length; i++) {
 			const weighted = num(pts[i].weightedTokens);
 			// Over a long gap the jump is not this one message's cost.
+			// Nor is one that ends at 100%, where the reading stops.
 			if (!(weighted > 0) || pts[i].t < since || pts[i].t - pts[i - 1].t >= 6 * 3600000) continue;
 			const dSession = num(pts[i].session) !== null && num(pts[i - 1].session) !== null ? pts[i].session - pts[i - 1].session : null;
 			const dWeekly = num(pts[i].weekly) !== null && num(pts[i - 1].weekly) !== null ? pts[i].weekly - pts[i - 1].weekly : null;
-			if (dSession !== null && dSession >= 0 && dSession < 50) out.push({ t: pts[i].t, window: 'session', weightedTokens: weighted, actualPct: dSession, model: pts[i].model || null });
-			if (dWeekly !== null && dWeekly >= 0 && dWeekly < 50) out.push({ t: pts[i].t, window: 'weekly', weightedTokens: weighted, actualPct: dWeekly, model: pts[i].model || null });
+			if (dSession !== null && dSession >= 0 && dSession < 50 && pts[i].session < 100) out.push({ t: pts[i].t, window: 'session', weightedTokens: weighted, actualPct: dSession, model: pts[i].model || null });
+			if (dWeekly !== null && dWeekly >= 0 && dWeekly < 50 && pts[i].weekly < 100) out.push({ t: pts[i].t, window: 'weekly', weightedTokens: weighted, actualPct: dWeekly, model: pts[i].model || null });
 		}
 		return out;
 	}
@@ -266,10 +274,16 @@
 		// differ, so the rise is not part of the key.
 		const known = base.modelFamily?.(model);
 		const family = known === 'default' ? null : known;
-		const seen = new Set();
+		// The log keeps rises, not levels: history, stamped at the same
+		// moment, tells which of them were cut short at 100%.
+		const seen = new Set(), capped = new Set();
+		for (const p of base.normalizeHistory(history)) {
+			if (p.session >= 100) capped.add(`${p.t}|session`);
+			if (p.weekly >= 100) capped.add(`${p.t}|weekly`);
+		}
 		const all = [...normalizeObservations(observations), ...observationsFromHistory(history)]
 			.filter((o) => { const k = `${o.t}|${o.window}|${o.model || ''}|${Math.round(o.weightedTokens)}`;
-				if (seen.has(k)) return false; seen.add(k); return true; });
+				if (seen.has(k) || capped.has(`${o.t}|${o.window}`)) return false; seen.add(k); return true; });
 		const forWindow = (window) => {
 			// Only sends that moved the reading imply a size, and only
 			// they count as samples.
@@ -402,7 +416,8 @@
 	 * otherwise via median observed jump scaling. Nominal 80% range
 	 * from that window's own past forecast errors, widened when the size
 	 * of an attachment is itself a guess. A window past its reset has no
-	 * current reading, so nothing is said about fitting in it.
+	 * current reading, so nothing is said about fitting in it. Null with
+	 * an attachment of unknown size: any figure would leave it out.
 	 */
 	function preSendForecast({
 		draftTokens = 0, draftChars = null, attachmentTokens = 0, attachments = null,
@@ -413,6 +428,7 @@
 		const draft = num(draftTokens) > 0 ? draftTokens
 			: num(draftChars) > 0 ? Math.round(draftChars / 3.5) : 0;
 		const weighed = attachments ? weighAttachments(attachments, model) : null;
+		if (weighed?.items.some((i) => i.kind === 'unknown')) return null;
 		const attach = weighed ? weighed.tokens : (num(attachmentTokens) || 0);
 		if (draft <= 0 && attach <= 0) return null;
 		const effortKey = String(effort || 'auto').toLowerCase();

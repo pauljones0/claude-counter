@@ -273,13 +273,15 @@
 	 * browser, only those count: other rises may hold several messages.
 	 * A stamped send that moved nothing counts as 0. claude.ai may report
 	 * whole percents, and keeping only the sends that ticked over would
-	 * overstate the mean cost.
+	 * overstate the mean cost. A reading at 100% is no cost at all: it
+	 * stops there, whatever the send really took.
 	 */
 	function costJumps(history, key, model = null) {
 		const pts = historyPoints(history, key);
 		const since = pts.length ? pts[pts.length - 1].t - 7 * 86400000 : 0;
 		const jumps = [];
 		for (let i = 1; i < pts.length; i++) {
+			if (pts[i][key] >= 100) continue;
 			const jump = pts[i][key] - pts[i - 1][key];
 			const sent = pts[i].weightedTokens > 0;
 			if ((sent ? jump >= 0 : jump > (key === 'weekly' ? 0.01 : 0.05)) && jump < 50 && pts[i].t >= since && pts[i].t - pts[i - 1].t < 6 * 3600000

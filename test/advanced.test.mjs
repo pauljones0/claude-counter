@@ -250,6 +250,27 @@ test('limit size on whole percents: totals, zero rises included', () => {
 	assert.equal(s.replyCostStats(log.slice(0, 4), { five_hour: { utilization: 50 } }).repliesLeft, null);
 });
 
+test('limit size ignores sends cut short at 100%, in history and in the log', () => {
+	const levels = [60, 70, 80, 90, 100, 100, 100, 100];
+	const history = levels.map((session, i) => ({ t: now - (levels.length - i) * 60000, session, weekly: 1, ...(i ? { weightedTokens: 10000 } : {}) }));
+	const log = history.slice(1).map((p, i) => ({ t: p.t, window: 'session', weightedTokens: 10000, actualPct: p.session - levels[i] }));
+	for (const observations of [[], log]) {
+		const size = s.learnedLimitSizes(observations, history).session;
+		assert.equal(size.limitTokens, 100000); // counting the capped sends says 175,000
+		assert.equal(size.samples, 3);
+	}
+});
+
+test('files whose size hides their text are unknown, and no forecast pretends otherwise', () => {
+	for (const att of [{ name: 'Report.DOCX', bytes: 2e6 }, { name: 'a.zip', bytes: 5e6 }, { name: 'clip', mime: 'video/mp4', bytes: 9e6 }]) {
+		assert.equal(s.weighAttachment(att).kind, 'unknown');
+		assert.equal(s.preSendForecast({ draftTokens: 500, attachments: [{ name: 'a.txt', bytes: 3500 }, att], nowMs: now }), null);
+	}
+	const csv = s.weighAttachment({ name: 'data.csv', mime: 'application/vnd.ms-excel', bytes: 3500 }); // as Windows labels it
+	assert.equal(csv.kind, 'text');
+	assert.equal(csv.tokens, 1000);
+});
+
 test('one send in both the log and history counts once, even if the rises differ', () => {
 	const history = [0, 5, 10.2, 15].map((session, i) => ({ t: now + i * 60000, session, weekly: 1, ...(i ? { weightedTokens: 10000 } : {}) }));
 	const log = [1, 2, 3].map((i) => ({ t: now + i * 60000, window: 'session', weightedTokens: 10000, actualPct: 5.1 }));
