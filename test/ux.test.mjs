@@ -41,7 +41,7 @@ class El {
 	async fire(type, event = {}) { for (const fn of this.listeners[type] || []) await fn({ target: this, ...event }); }
 }
 
-async function openPopup({ stored = {}, permissions, sendMessage, language = 'en-US' } = {}) {
+async function openPopup({ stored = {}, permissions, sendMessage, language = 'en-US', readFails = false } = {}) {
 	const html = read('src/popup/popup.html');
 	const byId = new Map([...html.matchAll(/id="([^"]+)"/g)].map((m) => [m[1], new El()]));
 	const inputs = [...html.matchAll(/data-setting="([^"]+)"/g)].map((m) => {
@@ -55,7 +55,7 @@ async function openPopup({ stored = {}, permissions, sendMessage, language = 'en
 		runtime: { getManifest: () => ({ version: '0.0.0' }), sendMessage },
 		permissions: { contains: async () => false, request: async () => true, ...permissions },
 		storage: {
-			local: { get: async () => clone(store), set: async (w) => { Object.assign(store, clone(w)); } },
+			local: { get: async () => { if (readFails) throw new Error('disk'); return clone(store); }, set: async (w) => { Object.assign(store, clone(w)); } },
 			onChanged: { addListener: (fn) => changeListeners.push(fn) }
 		}
 	};
@@ -560,7 +560,7 @@ test('welcome: turning alerts on confirms it and moves focus; the saved theme ap
 	assert.equal(root.dataset.theme, 'dark');
 	await els['enable-alerts'].fire('click');
 	assert.equal(store.ccSettings.alerts, true);
-	assert.equal(els['alerts-status'].textContent, 'Done · Alerts at 80% / 95%');
+	assert.equal(els['alerts-status'].textContent, 'Done · Alerts at 80% / 95% used');
 	assert.equal(focused, 'alerts-status');
 });
 
@@ -824,7 +824,8 @@ test('in-page: a collapsed row is never blank once every window has reset', () =
 test('in-page: a collapsed row keeps red notes, and refresh while the numbers need one', () => {
 	const css = read('src/styles.css');
 	assert.match(css, /\.cc-usageRow--compact \.cc-pace:not\(\.cc-pace--risk\)/);
-	assert.match(css, /\.cc-usageRow--compact:not\(\.cc-usageRow--refreshDue\) \.cc-refresh/);
+	// Not while it has the keyboard focus: hiding it would drop that.
+	assert.match(css, /\.cc-usageRow--compact:not\(\.cc-usageRow--refreshDue\) \.cc-refresh:not\(:focus-visible\)/);
 	const { ui, advance } = openRow();
 	const due = () => ui.usageLine.classList.contains('cc-usageRow--refreshDue');
 	ui.applySettings({ compactRow: true });
@@ -897,4 +898,152 @@ test('Copy summary: localized, and linked only while the box is ticked', async (
 	assert.match(calls[0], /Zusammenfassung/);
 	assert.doesNotMatch(calls[0], /https?:/);
 	assert.equal(calls[1], `${calls[0]}\nhttps://github.com/pauljones0/claude-counter`);
+});
+
+test('backup import: a repeated error is announced again', async () => {
+	const { $ } = await openPopup();
+	const spoken = [];
+	for (let i = 0; i < 2; i++) {
+		await $('import-backup').fire('change', file('not json'));
+		spoken.push($('live').textContent);
+	}
+	assert.match(spoken[0], /not a Claude Counter backup/);
+	assert.notEqual(spoken[1], spoken[0]);
+});
+
+test('backup import: the preview says what this file holds', async () => {
+	const base = { kind: 'claude-counter-backup', version: 1 };
+	const history = [{ t: now - 2000, session: 1, weekly: 1 }, { t: now - 1000, session: 2, weekly: 2 }];
+	const preview = async (data) => {
+		const { $ } = await openPopup();
+		await $('import-backup').fire('change', file({ ...base, ...data }));
+		return $('import-summary').textContent;
+	};
+	const historyOnly = await preview({ history });
+	assert.match(historyOnly, /2 history points\. No settings in this file; yours stay\./);
+	assert.doesNotMatch(historyOnly, /replaced|Accounts/);
+	const full = await preview({ history, settings: { theme: 'dark' }, profiles: { 'org-a': { usage: usageSnap(1, 1).usage, history, updatedAt: now } } });
+	assert.match(full, /Accounts: 1\. Your settings will be replaced\. Anything else is added/);
+	assert.match(await preview({ settings: {} }), /replaced\.$/);
+});
+
+test('settings undo keeps what was changed elsewhere in the meantime', async () => {
+	const { $, store, changed } = await openPopup({ stored: { ccSettings: { theme: 'dark', alertThresholds: [60] } } });
+	await $('reset-settings').fire('click');
+	await $('reset-settings').fire('click');
+	store.ccSettings = { ...store.ccSettings, compactRow: true }; // collapsed on claude.ai
+	changed({ ccSettings: { newValue: store.ccSettings } });
+	await $('settings-undo').fire('click');
+	assert.equal(store.ccSettings.theme, 'dark');
+	assert.deepEqual(store.ccSettings.alertThresholds, [60]);
+	assert.equal(store.ccSettings.compactRow, true);
+});
+
+test('popup: storage that cannot be read is explained, and defaults are not offered for saving', async () => {
+	const { $, changed } = await openPopup({ readFails: true });
+	assert.match($('empty').textContent, /^Could not read your saved data/);
+	assert.equal($('empty').hidden, false);
+	assert.equal($('live').textContent, $('empty').textContent);
+	assert.equal($('settings-details').hidden, true);
+	assert.equal(changed({ ccSnapshot: { newValue: usageSnap(10, 10) } }), 0);
+	const html = read('src/popup/popup.html');
+	for (const id of ['session-block', 'weekly-block']) assert.match(html, new RegExp(`id="${id}"[^>]* hidden>`));
+});
+
+test('hero: a spent limit says wait, never "shorter messages"', async () => {
+	const ccHistory = Array.from({ length: 30 }, (_, i) => ({ t: now - (30 - i) * 300000, session: 40 + i * 2, weekly: 10 + i / 5, model: 'claude-sonnet-4-5', orgId: 'org-a' }));
+	const at = async (pct) => {
+		const { $ } = await openPopup({ stored: { ccSnapshot: usageSnap(pct, 16), ccHistory } });
+		return $('hero-sub');
+	};
+	const spent = await at(100);
+	assert.equal(spent.hidden, false);
+	assert.equal(spent.textContent, 'Wait for the reset to continue.');
+	assert.match((await at(92)).textContent, /^Shorter messages/);
+});
+
+test('welcome: Firefox gets its own pin steps, and reloading is its own line', async () => {
+	const run = async (runtime) => {
+		const pin = new El('p');
+		pin.dataset.i18n = 'welcomePinBody';
+		const context = vm.createContext({
+			navigator: { language: 'en-US' },
+			document: { documentElement: {}, getElementById: () => new El(), querySelectorAll: (sel) => (sel === '[data-i18n]' ? [pin] : []),
+				querySelector: (sel) => (sel === '[data-i18n="welcomePinBody"]' ? pin : null) },
+			chrome: { runtime }
+		});
+		for (const f of ['core', 'usage', 'i18n', 'i18n-extension']) runSource(`src/shared/${f}.js`, context);
+		runSource('src/welcome/welcome.js', context);
+		return pin.textContent;
+	};
+	assert.match(await run({ getBrowserInfo() {} }), /gear .*Pin to Toolbar/);
+	assert.doesNotMatch(await run({}), /gear/);
+	assert.match(read('src/welcome/welcome.html'), /<p class="reload-note" data-i18n="noUsageReload">/);
+});
+
+test('in-page: a failed refresh with no reading yet is shown and spoken', async () => {
+	const { ui, timers } = openRow();
+	ui.setRefused({ at: now, resetsAtMs: now + 7200000 });
+	ui.onUsageRefresh = async () => false;
+	await ui._refresh();
+	assert.equal(ui.staleSpan.textContent, 'Could not refresh');
+	assert.ok(isShown(ui.staleSpan));
+	assert.match(ui.liveSpan.textContent, /^Could not refresh\. Limit reached/);
+	timers.pop()();
+	assert.match(ui.staleSpan.textContent, /^Limit reached/);
+});
+
+test('in-page: cautions stay on their line with the full text in the title; urgent notes may wrap', () => {
+	const { ui, advance } = openRow();
+	const quiet = () => ui.rowEnd.classList.contains('cc-rowEnd--quiet');
+	ui.setUsage(usageSnap(40, 20).usage, now);
+	advance(30 * 60000);
+	ui.tick();
+	assert.match(ui.staleSpan.textContent, /^Old numbers/);
+	assert.equal(ui.staleSpan.title, ui.staleSpan.textContent);
+	assert.ok(quiet());
+	ui._setRefreshFailed(true);
+	assert.ok(!quiet());
+	ui._setRefreshFailed(false);
+	ui.setReloadNeeded();
+	assert.ok(!quiet());
+});
+
+test('in-page: the context bar waits until the chat fills half of it', () => {
+	const { ui } = openRow();
+	const bar = (totalTokens) => { ui.setConversationMetrics({ totalTokens, contextLimit: 200000 }); return isShown(ui._mini.wrap); };
+	assert.equal(bar(60000), false);
+	assert.equal(bar(120000), true);
+});
+
+test('floating pill: a click that finds nothing says so; a resize re-checks the corner', () => {
+	const listeners = new Set(), timers = [];
+	class Node extends El { attachShadow() { this.root = new El(); return this.root; }
+		getBoundingClientRect() { return { left: 1388, right: 1588, top: 860, bottom: 888, width: 200 }; } }
+	let made, panel = false;
+	const context = vm.createContext({
+		innerWidth: 1600, setInterval: () => 1, clearInterval() {}, setTimeout: (fn) => timers.push(fn), clearTimeout() {},
+		addEventListener: (_, fn) => listeners.add(fn), removeEventListener: (_, fn) => listeners.delete(fn),
+		document: { body: { appendChild: (el) => { made = el; } }, contains: () => true, createElement: (tag) => new Node(tag),
+			elementsFromPoint: () => [{ closest: () => (panel ? {} : null), getBoundingClientRect: () => ({ left: 0, right: 1600 }) }] }
+	});
+	runSource('src/content/ui-floating.js', context);
+	let found = false;
+	const pill = context.ClaudeCounter.floating.createFloatingPill({ onRetry: () => found, failedLabel: () => 'Not found' });
+	pill.show('Session 27% left');
+	const [text] = made.root.children[1].children;
+	text.listeners.click[0]();
+	assert.equal(text.textContent, 'Not found');
+	pill.show('Session 26% left'); // a routine update does not wipe the answer
+	assert.equal(text.textContent, 'Not found');
+	timers.pop()();
+	assert.equal(text.textContent, 'Session 26% left');
+	found = true;
+	text.listeners.click[0]();
+	assert.equal(text.textContent, 'Session 26% left');
+	panel = true;
+	for (const fn of listeners) fn();
+	assert.equal(made.style.visibility, 'hidden');
+	pill.hide();
+	assert.equal(listeners.size, 0);
 });

@@ -46,7 +46,11 @@
 		});
 	}
 
-	function createFloatingPill({ onRetry = null, retryMs = 30000, hideLabel = () => 'Hide' } = {}) {
+	/** How long the answer to a click that found nothing stays up. */
+	const FAILED_NOTE_MS = 6000;
+
+	/** `onRetry(clicked)` returns whether the real row is back. */
+	function createFloatingPill({ onRetry = null, retryMs = 30000, hideLabel = () => 'Hide', failedLabel = () => '' } = {}) {
 		let host = null;
 		let textEl = null;
 		let retryTimer = null;
@@ -54,11 +58,37 @@
 		let pill = null;
 		let action = ''; // what clicking the text does
 		/** `level`: '' | 'low' (under 10% left) | 'limit'. */
-		const setPillText = (text, level) => {
+		let usage = ['', '']; // [text, level] last asked for
+		let failedTimer = null; // set while the failure note is up
+		const paint = (text, level) => {
 			setAttr(host, 'data-level', level);
 			if (textEl.textContent !== text) textEl.textContent = text;
 			setAttr(textEl, 'aria-label', action ? `${text}. ${action}` : text);
 		};
+		const setPillText = (text, level) => {
+			usage = [text, level];
+			if (!failedTimer) paint(text, level);
+		};
+		const clearFailed = () => {
+			if (!failedTimer) return;
+			clearTimeout(failedTimer);
+			failedTimer = null;
+			paint(...usage);
+		};
+		/** Out of sight while something else is in the corner. Panels open
+		 * and close, windows resize: asked on every show() and resize. */
+		const yieldCorner = () => setStyle(host, 'visibility', cornerIsFree(host) ? '' : 'hidden');
+		function retryNow() {
+			if (!onRetry) return;
+			let attached = false;
+			try { attached = onRetry(true); } catch { /* same as not found */ }
+			const note = attached ? '' : failedLabel();
+			if (!note) return;
+			clearTimeout(failedTimer);
+			failedTimer = setTimeout(clearFailed, FAILED_NOTE_MS);
+			paint(note, '');
+			yieldCorner();
+		}
 		// Session storage can be blocked; then it lasts until a reload.
 		let dismissed = false;
 		try { dismissed = globalThis.sessionStorage.getItem(HIDDEN_KEY) === '1'; } catch { /* unavailable */ }
@@ -93,7 +123,7 @@
 			textEl = document.createElement('button');
 			textEl.type = 'button';
 			textEl.className = 'text';
-			textEl.addEventListener('click', () => { if (onRetry) onRetry(); });
+			textEl.addEventListener('click', retryNow);
 			shadow.appendChild(style);
 			closeEl = document.createElement('button');
 			closeEl.type = 'button';
@@ -114,6 +144,8 @@
 
 		function hide() {
 			if (host) setStyle(host, 'display', 'none');
+			clearFailed();
+			globalThis.removeEventListener?.('resize', yieldCorner);
 			if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
 		}
 
@@ -130,8 +162,8 @@
 				if (title) { setAttr(pill, 'title', title); action = title; }
 				if (text) setPillText(text, level);
 				setStyle(host, 'display', '');
-				// Checked again on every call: panels open and close.
-				setStyle(host, 'visibility', cornerIsFree(host) ? '' : 'hidden');
+				yieldCorner();
+				globalThis.addEventListener?.('resize', yieldCorner); // the same listener is added once
 				if (onRetry && !retryTimer) {
 					// Anchoring reads computed styles: not worth it unseen.
 					retryTimer = setInterval(() => {

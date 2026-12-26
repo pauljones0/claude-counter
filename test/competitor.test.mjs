@@ -334,7 +334,7 @@ test('popup: ~8 common settings visible, Forecast/Advanced nested collapsed', ()
 	assert.match(html, /legend-session">— Session</);
 	assert.match(html, /legend-weekly">- - Weekly</);
 	assert.match(html, /mailto:claudecounter@pauljones0\.uk/);
-	assert.match(html, /id="alerts-label">Alerts at 80% \/ 95%</);
+	assert.match(html, /id="alerts-label">Alerts at 80% \/ 95% used</);
 	// Default view still collapsed: no open disclosures, nested included.
 	assert.doesNotMatch(html, /<details[^>]*\bopen\b/);
 });

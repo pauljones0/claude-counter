@@ -129,6 +129,10 @@
 		shortcut = commands?.find((c) => c.name === '_execute_action')?.shortcut || '';
 	}
 
+	// Firefox pins from a menu behind the gear, not with a pin icon.
+	// Only Firefox has getBrowserInfo.
+	const pinText = document.querySelector('[data-i18n="welcomePinBody"]');
+	if (pinText && ext?.runtime?.getBrowserInfo) pinText.dataset.i18n = 'welcomePinBodyFirefox';
 	applyLanguage(null);
 	if (!ext?.storage?.local) return;
 	document.getElementById('enable-alerts')?.addEventListener('click', enableAlerts);
