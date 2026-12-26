@@ -26,13 +26,6 @@ Independent tool, not affiliated with Anthropic.
 
 ## Install
 
-> **Published versions are older than this page.** This README describes the
-> current source. As of 2026-12-24 the latest GitHub release is 0.4.3 and
-> Firefox Add-ons has 0.4.2. Versions 0.4.3 and older have only the token
-> count, cache timer, and usage bars on claude.ai: no popup, badge, alerts,
-> history, or settings. For everything described here,
-> [build from source](#building-from-source).
-
 **Firefox:** install from
 [Firefox Add-ons](https://addons.mozilla.org/en-CA/firefox/addon/claude-counter/).
 Needs Firefox 142 or newer.

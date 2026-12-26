@@ -7,7 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 The milestones between 0.4.3 and 0.7.0 were never released on their own;
 0.7.0 includes them.
 
-## [0.7.0] - Unreleased
+## [0.7.0] - 2026-12-26
 
 The first release since 0.4.3, which had only the token count, cache timer,
 and usage bars on claude.ai.
