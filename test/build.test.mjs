@@ -312,6 +312,15 @@ test('check-versions --release: README must name the version being released, or 
 	assert.match(check(note('0.0.1')).stderr, /latest GitHub release is 0\.0\.1, not/);
 	assert.match(check('> **Published versions are older than this page.**\n').stderr, /unknown/);
 	assert.notEqual(check(note(version), '').status, 0, 'needs a version');
+	// Naming the new version is not enough: the rest of the note must fit it.
+	const lacking = (who) => `${note(version)}> ${who} have only the token\n> count: no popup.\n\nMore text.\n`;
+	assert.match(check(lacking('Those')).stderr, /which versions lack features/);
+	assert.match(check(lacking(`Versions ${version} and older`)).stderr, /which versions lack features/);
+	ok(check(lacking('Versions 0.4.3 and older')));
+	assert.match(check(`${note(version)}> [Build it](#building-from-source).\n`).stderr, /still says to build from source/);
+	ok(check(`${note(version)}\n[Build it](#building-from-source); older ones have no popup.\n`), 'only the note counts');
+	const updated = readme.replace(/release is \d+\.\d+\.\d+/, `release is ${version}`);
+	if (updated.includes('Published versions are older')) assert.notEqual(check(updated).status, 0, 'version-only update');
 	// The real note stays in a form the check can read.
 	if (readme.includes('Published versions are older')) {
 		assert.match(readme.replace(/\s*\n(?:> ?)?\s*/g, ' '), /latest GitHub release is \d+\.\d+\.\d+/);

@@ -21,7 +21,8 @@ As barras usam as porcentagens que o site informa para a sua conta. Se ele não 
 
 PRIVACIDADE
 - Funciona apenas em https://claude.ai e não se comunica com nenhum outro site; usa a sessão que você já tem
-- Lê seus números de uso, a conversa aberta e seu rascunho no seu dispositivo para contar tokens; o texto da conversa e do rascunho nunca é enviado para outro lugar e só é salvo se você baixar a conversa
+- Lê no seu dispositivo seus números de uso, a conversa aberta, seu rascunho e um cookie (lastActiveOrg, para escolher a conta certa)
+- Nunca envia o texto da conversa ou do rascunho para outro lugar; a conversa aberta só é salva se você a baixar, e o texto do rascunho nunca é salvo
 - Sem servidores próprios e sem rastreamento
 - Sem anúncios nem conteúdo patrocinado
 - As configurações e o histórico ficam no navegador; o histórico pode incluir identificadores de conversa e de conta e nomes de projetos, e você pode apagá-lo ou desativá-lo

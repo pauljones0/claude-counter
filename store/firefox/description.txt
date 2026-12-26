@@ -24,7 +24,8 @@ Usage bars use the percentages the site reports for your account. If it reports 
 **Privacy**
 
 - Runs only on https://claude.ai and talks to no other site, using the session you already have
-- Reads your usage numbers, the open chat, and your draft on your device to count tokens; chat and draft text is never sent elsewhere, and is saved only if you download the chat
+- Reads your usage numbers, the open chat, your draft, and one cookie (lastActiveOrg, to pick the right account) on your device
+- Never sends chat or draft text elsewhere; the open chat is saved only if you download it, and draft text is never saved
 - No servers of our own and no tracking
 - No ads or sponsored content
 - Settings and history stay in the browser; history can include chat and account IDs and project names, and you can clear it or turn it off

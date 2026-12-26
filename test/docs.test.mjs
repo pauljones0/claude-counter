@@ -117,13 +117,22 @@ test('docs: README names the export button as the page shows it', () => {
 });
 
 test('docs: the lastActiveOrg cookie is disclosed wherever access is described', () => {
-	for (const file of ['README.md', 'PRIVACY.md', 'store/chrome/LISTING.md']) assert.match(read(file), /lastActiveOrg/, file);
+	const locales = readdirSync(new URL('store/locales/', root)).map((f) => `store/locales/${f}`);
+	for (const file of ['README.md', 'PRIVACY.md', 'store/chrome/LISTING.md', 'store/firefox/LISTING.md', ...LISTINGS, ...locales]) {
+		assert.match(read(file), /lastActiveOrg/, file);
+	}
+});
+
+test('docs: drafts are never described as part of the chat download', () => {
+	for (const file of ['README.md', ...LISTINGS]) assert.match(flat(file), /draft text is never saved/i, file);
 });
 
 test('docs: never-released changelog milestones say so', () => {
 	const headings = read('CHANGELOG.md').match(/^## .+$/gm);
 	for (const v of ['0.6.0', '0.5.0']) assert.match(headings.find((h) => h.includes(`[${v}]`)), /Never released/);
 	assert.ok(headings.includes('## [0.4.3] - 2026-03-28'), 'date of the v0.4.3 tag');
+	// README's note is the one place that tracks this; the release check reads it.
+	assert.doesNotMatch(read('CHANGELOG.md'), /Published so far/);
 });
 
 test('docs: each changelog version uses a heading once', () => {
@@ -148,5 +157,6 @@ test('docs: screenshot script cannot fake claude.ai or write store images', () =
 	assert.doesNotMatch(code, /store\/|cc-usageRow|composer|inpage/i);
 	const shots = read('docs/SCREENSHOT_SHOTLIST.md');
 	for (const n of [1, 2, 3, 4, 5]) assert.ok(shots.includes(`screenshot-${n}-1280x800.png`), `shot ${n}`);
+	assert.ok(shots.includes('store/firefox/assets/'), 'Firefox captures have their own folder');
 	for (const f of ['promo-small-440x280.png', 'promo-marquee-1400x560.png']) assert.ok(shots.includes(f), f);
 });

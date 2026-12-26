@@ -44,9 +44,16 @@ Coverage counts all of `src/` except the vendored tokenizer, and
 ## Releasing
 
 1. Update the "Published versions are older" note near the top of
-   `README.md`: the date, the latest GitHub release (the version you are
-   about to tag), and the Firefox Add-ons version. Remove the note once
-   nothing published is older.
+   `README.md`, all of it:
+   - the date, the latest GitHub release (the version you are about to
+     tag), and the Firefox Add-ons version;
+   - the sentence on what older versions lack: it must name the last version
+     it is true for ("Versions 0.4.3 and older have only ..."), never the
+     one you are tagging;
+   - the title and the advice to build from source: the new release has
+     everything on the page, so point to it instead.
+
+   Remove the note once nothing published is older.
 2. Set the version and date the changelog section:
 
    ```bash
@@ -54,7 +61,8 @@ Coverage counts all of `src/` except the vendored tokenizer, and
    ```
 
 3. Check the result. This fails if a version field disagrees, or if the
-   README note still names an older GitHub release:
+   README note names an older GitHub release, says the new version lacks
+   features, or still advises building from source:
 
    ```bash
    node scripts/check-versions.mjs --release X.Y.Z
