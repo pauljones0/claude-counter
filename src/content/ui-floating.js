@@ -9,14 +9,33 @@
  * it retries anchoring every 30s via the onRetry callback and hides
  * itself once the real UI attaches. The × hides it for this tab,
  * reloads included. Only wide windows have a free corner beside the
- * message column; on narrower ones the pill would sit on the send button
- * or the conversation, so it stays away and the toolbar badge remains.
+ * message column; on narrower ones, or with a side panel open there, the
+ * pill would sit on something in use, so it stays away and the toolbar
+ * badge remains.
  */
 (() => {
 	'use strict';
 	const CC = (globalThis.ClaudeCounter = globalThis.ClaudeCounter || {});
 
 	const HIDDEN_KEY = 'cc-pill-hidden';
+	const PANELS = 'aside, [role="complementary"], [role="dialog"], form, fieldset, button, a, input, textarea, iframe';
+
+	/** Is the page empty under the pill? What lies there must be the page's
+	 * own backdrop, reaching from the left third to the right edge; side
+	 * panels and message text start or end elsewhere. */
+	function cornerIsFree(host) {
+		const box = host.getBoundingClientRect?.();
+		if (!box?.width || !document.elementsFromPoint) return true;
+		const { innerWidth } = globalThis;
+		const y = (box.top + box.bottom) / 2;
+		return [box.left + 2, box.right - 2].every((x) => {
+			const under = document.elementsFromPoint(x, y).find((el) => el !== host);
+			if (!under) return true;
+			if (under.closest(PANELS)) return false;
+			const { left, right } = under.getBoundingClientRect();
+			return left < innerWidth / 3 && right > innerWidth - 32;
+		});
+	}
 
 	function createFloatingPill({ onRetry = null, retryMs = 30000, hideLabel = () => 'Hide' } = {}) {
 		let host = null;
@@ -25,7 +44,9 @@
 		let closeEl = null;
 		let pill = null;
 		let action = ''; // what clicking the text does
-		const setPillText = (text) => {
+		/** `level`: '' | 'low' (under 10% left) | 'limit'. */
+		const setPillText = (text, level) => {
+			host.setAttribute('data-level', level);
 			textEl.textContent = text;
 			textEl.setAttribute('aria-label', action ? `${text}. ${action}` : text);
 		};
@@ -43,14 +64,20 @@
 				':host{position:fixed;right:12px;bottom:12px;z-index:40;max-width:200px}',
 				'@media (max-width:1399px){:host{display:none}}',
 				'.pill{display:flex;align-items:center;font:12px/1.4 system-ui,sans-serif;background:#fff;color:#4f4c42;',
-				'border:1px solid #ddd6c4;border-radius:999px;font-variant-numeric:tabular-nums}',
+				'border:1px solid #ddd6c4;border-radius:14px;font-variant-numeric:tabular-nums}',
 				'button{font:inherit;color:inherit;background:none;border:0;border-radius:999px;cursor:pointer;min-height:26px}',
-				'.text{padding:4px 2px 4px 12px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+				'.text{padding:4px 2px 4px 12px;min-width:0;text-align:left;text-wrap:balance}',
+				// Same rule as the row: red, and never by hue alone.
+				':host(:is([data-level="low"],[data-level="limit"])) .text{color:#a3122f;font-weight:600}',
+				':host([data-level="limit"]) .pill{border-color:#a3122f}',
 				'.close{flex:none;min-width:26px;padding:0}',
 				'button:hover{color:#a34a2c}',
 				'button:focus-visible{outline:2px solid currentColor;outline-offset:-2px}',
 				':host([data-theme="dark"]) .pill{background:#262521;color:#c9c4b6;border-color:#5a564a}',
 				':host([data-theme="dark"]) button:hover{color:#e08a6d}',
+				':host([data-theme="dark"]:is([data-level="low"],[data-level="limit"])) .text{color:#ff8092}',
+				':host([data-theme="dark"][data-level="limit"]) .pill{border-color:#ff8092}',
+				'@media (prefers-contrast:more){.pill{color:#201f1c;border-color:currentColor}:host([data-theme="dark"]) .pill{color:#f3f0e8;border-color:currentColor}}',
 				'@media (forced-colors:active){.pill{background:Canvas;border-color:ButtonText}button{color:ButtonText}button:focus-visible{outline-color:Highlight}}',
 				'@media print{:host{display:none}}'
 			].join('');
@@ -83,7 +110,7 @@
 
 		return {
 			/** `lang` is ours: the host page may be in another language. */
-			show(text, title = 'Claude Counter', lang = '') {
+			show(text, title = 'Claude Counter', lang = '', level = '') {
 				if (dismissed) return;
 				ensureHost();
 				if (lang) host.setAttribute('lang', lang);
@@ -91,14 +118,16 @@
 				closeEl.setAttribute('aria-label', hideLabel());
 				// On the wrapper: the button's own name already says it.
 				if (title) { pill.title = title; action = title; }
-				if (text) setPillText(text);
+				if (text) setPillText(text, level);
 				host.style.display = '';
+				// Checked again on every call: panels open and close.
+				host.style.visibility = cornerIsFree(host) ? '' : 'hidden';
 				if (onRetry && !retryTimer) {
 					retryTimer = setInterval(() => { try { onRetry(); } catch { /* retry again next round */ } }, retryMs);
 				}
 			},
-			update(text) {
-				if (host && host.style.display !== 'none' && text) setPillText(text);
+			update(text, level = '') {
+				if (host && host.style.display !== 'none' && text) setPillText(text, level);
 			},
 			/** Follow claude.ai's theme, not the OS one. */
 			setDark(isDark) {

@@ -98,14 +98,16 @@ h1 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 40px;
 
 /* The row on claude.ai, drawn like the real one: short equal bars. */
 .mock-line {
-	display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 10px; padding: 8px 12px;
+	display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 10px; padding: 8px 12px;
 	border: 1px solid var(--hairline); border-radius: 10px; background: var(--surface);
-	font-size: 12px; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums;
+	font-size: 12px; line-height: 18px; color: var(--muted); font-variant-numeric: tabular-nums;
 }
 .mock-line > span { display: inline-flex; align-items: center; gap: 8px; }
-.mock-line .mock-bar { width: 48px; height: 5px; }
+.mock-line .mock-bar { flex: none; width: 64px; height: 5px; }
 .mock-line-text { white-space: nowrap; }
 .mock-line b { font-weight: 600; }
+.mock-line .mock-actions { gap: 12px; margin-left: auto; opacity: .75; }
+.mock-actions svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Steps summary near the top, then the CTA, then the example. */
 .steps { display: grid; gap: 20px; }

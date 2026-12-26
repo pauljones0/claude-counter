@@ -546,12 +546,13 @@ let settings = shared.normalizeSettings(demo?.settings);
 		const row = $('preview-row');
 		row.hidden = !settings.showUsageBars;
 		row.className = `preview-row${compact ? ' compact' : ''}`;
-		$('preview-refresh').toggleAttribute('hidden', compact);
+		// Collapsed, refresh is back once there is nothing but "Reset due".
+		$('preview-refresh').toggleAttribute('hidden', compact && known(tightest?.[2]));
 		const tightPct = tightest?.[2].utilization || 0;
 		const pace = $('preview-pace');
 		// A limit already reached is said by its label, as on the page.
-		pace.hidden = !settings.showPace || compact || tightPct >= 100;
 		pace.className = shared.severityFor(tightPct, { willHitLimit: true }) === 'risk' ? 'risk' : 'watch';
+		pace.hidden = !settings.showPace || (compact && pace.className !== 'risk') || tightPct >= 100;
 		pace.textContent = `▲ ${tr('paceBurningEta', { eta: shared.formatDurationMs(80 * 60000, locale) })}`;
 		const empty = $('preview-empty');
 		empty.hidden = !($('preview-header').hidden && row.hidden);

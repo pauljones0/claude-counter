@@ -49,7 +49,8 @@ and usage bars on claude.ai.
   red means under 10% left.
 - The row on claude.ai is shorter: the reset's clock time moved to the tooltip,
   narrow windows get shorter bars, old numbers are amber instead of red, and
-  printing a chat leaves the counter out.
+  printing a chat leaves the counter out. What a cold cache costs is in the
+  timer's tooltip.
 - Only the refresh button refreshes; clicking elsewhere on the row does
   nothing.
 - Token counts are shown as an approximate range, unless Claude's response

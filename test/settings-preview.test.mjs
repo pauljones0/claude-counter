@@ -224,6 +224,10 @@ test('settings preview: a row collapsed on claude.ai is collapsed here too', () 
 	assert.equal(ended.get('preview-session-group').hidden, false);
 	assert.match(ended.get('preview-session').textContent, /Reset due/);
 	assert.equal(ended.get('preview-weekly-group').hidden, true);
+	assert.equal(ended.get('preview-refresh').hidden, false); // "Reset due · refresh"
+	const risk = compact(at(85, 1), at(20, 48));
+	assert.equal(risk.get('preview-pace').hidden, false); // a red note outlives collapsing
+	assert.equal(risk.get('preview-refresh').hidden, true);
 });
 
 test('settings preview: its colours are the ones the page uses', () => {

@@ -327,7 +327,7 @@ test('popup: ~8 common settings visible, Forecast/Advanced nested collapsed', ()
 	}
 	assert.doesNotMatch(html, /binding-callout/);
 	assert.match(html, /legend-session">— Session</);
-	assert.match(html, /legend-weekly">— Weekly</);
+	assert.match(html, /legend-weekly">- - Weekly</);
 	assert.match(html, /mailto:claudecounter@pauljones0\.uk/);
 	assert.match(html, /id="alerts-label">Alerts at 80% \/ 95%</);
 	// Default view still collapsed: no open disclosures, nested included.
@@ -474,10 +474,12 @@ test('in-page: cache countdown ends in "cache expired" only when it costs', () =
 	const ui = makeUi();
 	const metrics = (cachedUntil, penaltyUsd) => ({ planningTokens: 90000, cachedUntil, cache: { penaltyUsd } });
 	ui.setConversationMetrics(metrics(Date.now() + 60000, 0.5));
-	assert.match(ui.cachedDisplay.textContent, /^cached for 1m \(cold ≈\$0\.50 more at API prices\)$/);
+	assert.equal(ui.cachedDisplay.textContent, 'cached for 1m');
+	assert.match(ui.cacheTooltip.textContent, /\nCold cache: ≈\$0\.50 more at API prices\n/);
 	ui.lastCachedUntilMs = Date.now() - 1;
 	ui.tick();
-	assert.equal(ui.cachedDisplay.textContent, 'cache expired (cold ≈$0.50 more at API prices)');
+	assert.equal(ui.cachedDisplay.textContent, 'cache expired');
+	assert.match(ui.cacheTooltip.textContent, /^Cold cache: ≈\$0\.50 more/);
 	assert.match(ui.headerContainer.textContent, /cache expired/);
 	ui.setConversationMetrics(metrics(Date.now() - 1000, 0.01));
 	assert.equal(ui.cachedDisplay.textContent, '');

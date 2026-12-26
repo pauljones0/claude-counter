@@ -87,7 +87,13 @@ h1 { font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: u
 @keyframes cc-spin { to { transform: rotate(360deg); } }
 
 /* Metrics: label and % left on one row, bar, reset. Nothing else. */
-#usage { display: grid; gap: 22px; }
+/* Spacing scale: 8px ties a note to its control, 12px a line to its
+   block, 22px separates blocks. */
+#usage { --tie: 8px; --near: 12px; --block: 22px; display: grid; }
+#usage > p { margin: 0; }
+#usage > :not([hidden]) ~ * { margin-top: var(--block); }
+#usage > :not([hidden]) ~ :is(#notify-status, #reset-alert-note) { margin-top: var(--tie); }
+#usage > :not([hidden]) ~ :is(#freshness, .cta), #usage > #hero:not([hidden]) ~ #reset-alert { margin-top: var(--near); }
 .metric { display: grid; gap: 3px; }
 .metric-head { order: 1; } .metric-meta { order: 2; } .bar { order: 3; margin-top: 7px; }
 .metric-head { display: flex; align-items: baseline; gap: 8px; }
@@ -134,9 +140,6 @@ h1 { font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: u
 #hero-sub { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
 /* One contextual action, only when low/binding. */
 #reset-alert { padding: 6px 12px; font-size: 12px; }
-#hero:not([hidden]) + #reset-alert { margin-top: -12px; }
-#usage > #notify-status, #usage > #reset-alert-note { margin: -14px 0 0; }
-#usage > #estimate-note { margin: 0; }
 #reset-alert.on { border-color: var(--fg); color: var(--fg); font-weight: 600; }
 /* Drawn, not spoken: aria-pressed already says it. */
 #reset-alert.on::before { content: "✓ "; content: "✓ " / ""; }
@@ -152,11 +155,11 @@ h1 { font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: u
 #verdict.limit #verdict-text { color: var(--status-risk-text); }
 #drain { margin: 0; font-size: 12px; }
 /* Always present when a snapshot exists, deliberately tiny. */
-#freshness { margin: -8px 0 0; font-size: 11px; color: var(--muted); }
+#freshness { margin: 0; font-size: 11px; color: var(--muted); }
 #freshness.stale { color: var(--fg); font-weight: 600; }
 /* Nothing to show yet: one sentence, one button. */
 .cta {
-	justify-self: start; margin-top: -10px; padding: 7px 14px; border-radius: 999px;
+	justify-self: start; padding: 7px 14px; border-radius: 999px;
 	font-weight: 600; background: var(--fg); color: var(--bg); text-decoration: none;
 }
 #empty, #no-limits { margin: 0; color: var(--muted); font-size: 13px; }
@@ -218,13 +221,14 @@ h2 {
 	display: flex; height: 10px; border-radius: 999px;
 	overflow: hidden; background: var(--track);
 }
-/* Gaps, not hue, separate the segments; the legend names each one. */
+/* Gaps, not hue, separate the segments; the legend names each one.
+   Project is striped: a fourth plain neutral would look like tools. */
 .stack { gap: 2px; }
 .stack > div { min-width: 0; }
 .part-history { background: var(--accent-text); }
 .part-tools { background: var(--fg); }
 .part-files { background: var(--control); }
-.part-project { background: var(--muted); }
+.part-project { background: repeating-linear-gradient(135deg, var(--muted) 0 2px, var(--track) 2px 4px); }
 #composition-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; }
 .swatch { display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 2px; }
 .heatmap { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; }
@@ -353,7 +357,7 @@ select { width: 100%; }
 .settings-preview figcaption { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
 .preview-stage {
 	--pv-bg: #faf9f5; --pv-surface: #ffffff; --pv-ink: #201f1c; --pv-muted: #6b675c;
-	--pv-line: #e3dccb; --pv-track: #e0dacb; --pv-accent: #c15f3c; --pv-risk: #a3122f; --pv-watch: #8a5a00;
+	--pv-line: #e3dccb; --pv-track: #c9bfa6; --pv-accent: #a34a2c; --pv-risk: #a3122f; --pv-watch: #8a5a00;
 	padding: 8px 8px 6px; border: 1px solid var(--pv-line); border-radius: 12px;
 	background: var(--pv-bg); color: var(--pv-ink);
 	font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums;
@@ -361,17 +365,17 @@ select { width: 100%; }
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) .preview-stage:not([data-theme="light"]) {
 		--pv-bg: #262624; --pv-surface: #30302e; --pv-ink: #f3f0e8; --pv-muted: #a8a396;
-		--pv-line: #3d3a32; --pv-track: #4d4a40; --pv-accent: #e69579; --pv-risk: #ff8092; --pv-watch: #e0a458;
+		--pv-line: #3d3a32; --pv-track: #575448; --pv-accent: #e69579; --pv-risk: #ff8092; --pv-watch: #e0a458;
 	}
 }
 :root[data-theme="dark"] .preview-stage:not([data-theme="light"]),
 .preview-stage[data-theme="dark"] {
 	--pv-bg: #262624; --pv-surface: #30302e; --pv-ink: #f3f0e8; --pv-muted: #a8a396;
-	--pv-line: #3d3a32; --pv-track: #4d4a40; --pv-accent: #e69579; --pv-risk: #ff8092; --pv-watch: #e0a458;
+	--pv-line: #3d3a32; --pv-track: #575448; --pv-accent: #e69579; --pv-risk: #ff8092; --pv-watch: #e0a458;
 }
 .preview-stage[data-theme="light"] {
 	--pv-bg: #faf9f5; --pv-surface: #ffffff; --pv-ink: #201f1c; --pv-muted: #6b675c;
-	--pv-line: #e3dccb; --pv-track: #e0dacb; --pv-accent: #c15f3c; --pv-risk: #a3122f; --pv-watch: #8a5a00;
+	--pv-line: #e3dccb; --pv-track: #c9bfa6; --pv-accent: #a34a2c; --pv-risk: #a3122f; --pv-watch: #8a5a00;
 }
 .preview-header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; padding: 0 2px 4px; color: var(--pv-muted); white-space: nowrap; }
 .preview-length { display: inline-flex; align-items: center; gap: 6px; }
