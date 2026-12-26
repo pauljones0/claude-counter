@@ -33,10 +33,9 @@
 
 	/**
 	 * Load the tokenizer once. Safe to call repeatedly / concurrently.
-	 * @param {string} [reason] - 'conversation' | 'idle' (diagnostics only)
 	 * @returns {Promise<boolean>} true when the real tokenizer is ready.
 	 */
-	function ensureLoaded(reason = 'demand') {
+	function ensureLoaded() {
 		if (isLoaded()) return Promise.resolve(true);
 		if (loadPromise) return loadPromise;
 		if (Math.abs(Date.now() - lastFailureMs) < 60000) return Promise.resolve(false);
@@ -50,7 +49,6 @@
 				return false;
 			})
 			.finally(() => { loadPromise = null; });
-		void reason;
 		return loadPromise;
 	}
 
@@ -67,9 +65,9 @@
 
 	/** Load during idle time in a visible tab. Resolves like ensureLoaded(). */
 	function ensureLoadedIdle() {
-		if (isLoaded() || loadPromise) return ensureLoaded('idle');
+		if (isLoaded() || loadPromise) return ensureLoaded();
 		idlePromise ??= new Promise((resolve) => {
-			const load = () => { idlePromise = null; resolve(ensureLoaded('idle')); };
+			const load = () => { idlePromise = null; resolve(ensureLoaded()); };
 			whenVisible(() => {
 				if (typeof requestIdleCallback === 'function') requestIdleCallback(load, { timeout: 5000 });
 				else setTimeout(load, 2000);

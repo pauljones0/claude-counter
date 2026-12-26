@@ -34,6 +34,7 @@ class El {
 	replaceChildren(...kids) { this._text = ''; this.children = kids; }
 	addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
 	setAttribute(k, v) { this.attributes[k] = String(v); }
+	getAttribute(k) { return this.attributes[k] ?? null; }
 	removeAttribute(k) { delete this.attributes[k]; }
 	toggleAttribute(k, on) { if (k === 'hidden') this.hidden = !!on; }
 	after(el) { this.followedBy = el; }

@@ -20,6 +20,15 @@
 	const HIDDEN_KEY = 'cc-pill-hidden';
 	const PANELS = 'aside, [role="complementary"], [role="dialog"], form, fieldset, button, a, input, textarea, iframe';
 
+	/** Shown again up to once a second while a page streams: equal writes
+	 * would dirty the layout that cornerIsFree() then has to read. */
+	function setAttr(el, name, value) {
+		if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+	}
+	function setStyle(el, name, value) {
+		if (el.style[name] !== value) el.style[name] = value;
+	}
+
 	/** Is the page empty under the pill? What lies there must be the page's
 	 * own backdrop, reaching from the left third to the right edge; side
 	 * panels and message text start or end elsewhere. */
@@ -46,9 +55,9 @@
 		let action = ''; // what clicking the text does
 		/** `level`: '' | 'low' (under 10% left) | 'limit'. */
 		const setPillText = (text, level) => {
-			host.setAttribute('data-level', level);
-			textEl.textContent = text;
-			textEl.setAttribute('aria-label', action ? `${text}. ${action}` : text);
+			setAttr(host, 'data-level', level);
+			if (textEl.textContent !== text) textEl.textContent = text;
+			setAttr(textEl, 'aria-label', action ? `${text}. ${action}` : text);
 		};
 		// Session storage can be blocked; then it lasts until a reload.
 		let dismissed = false;
@@ -104,7 +113,7 @@
 		}
 
 		function hide() {
-			if (host) host.style.display = 'none';
+			if (host) setStyle(host, 'display', 'none');
 			if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
 		}
 
@@ -113,17 +122,22 @@
 			show(text, title = 'Claude Counter', lang = '', level = '') {
 				if (dismissed) return;
 				ensureHost();
-				if (lang) host.setAttribute('lang', lang);
-				closeEl.title = hideLabel();
-				closeEl.setAttribute('aria-label', hideLabel());
+				if (lang) setAttr(host, 'lang', lang);
+				const label = hideLabel();
+				setAttr(closeEl, 'title', label);
+				setAttr(closeEl, 'aria-label', label);
 				// On the wrapper: the button's own name already says it.
-				if (title) { pill.title = title; action = title; }
+				if (title) { setAttr(pill, 'title', title); action = title; }
 				if (text) setPillText(text, level);
-				host.style.display = '';
+				setStyle(host, 'display', '');
 				// Checked again on every call: panels open and close.
-				host.style.visibility = cornerIsFree(host) ? '' : 'hidden';
+				setStyle(host, 'visibility', cornerIsFree(host) ? '' : 'hidden');
 				if (onRetry && !retryTimer) {
-					retryTimer = setInterval(() => { try { onRetry(); } catch { /* retry again next round */ } }, retryMs);
+					// Anchoring reads computed styles: not worth it unseen.
+					retryTimer = setInterval(() => {
+						if (document.hidden) return;
+						try { onRetry(); } catch { /* retry again next round */ }
+					}, retryMs);
 				}
 			},
 			update(text, level = '') {
@@ -131,7 +145,7 @@
 			},
 			/** Follow claude.ai's theme, not the OS one. */
 			setDark(isDark) {
-				if (host) host.setAttribute('data-theme', isDark ? 'dark' : 'light');
+				if (host) setAttr(host, 'data-theme', isDark ? 'dark' : 'light');
 			},
 			hide,
 			isVisible() {

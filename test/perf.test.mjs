@@ -621,3 +621,27 @@ test('tokenizer: long unbroken runs are cut into pieces, other text is counted w
 		assert.ok(Math.abs(got - whole) <= 2 * pieces.length, `${got} vs ${whole}`);
 	}
 });
+
+test('floating pill: showing the same state again writes nothing, and hidden tabs do not retry', () => {
+	const { stats, document, El } = uiHarness();
+	class ShadowEl extends El { attachShadow() { this.shadow = new El(); return this.shadow; } }
+	document.createElement = () => new ShadowEl();
+	let tickRetry, retries = 0;
+	const context = makeContext({ document, setInterval: (fn) => { tickRetry = fn; return 1; }, clearInterval() {} });
+	const pill = load(context, 'ui-floating.js').floating.createFloatingPill({ onRetry: () => { retries++; } });
+	const show = (text) => { pill.show(text, 'Retry', 'en', 'low'); pill.setDark(true); pill.update(text, 'low'); };
+	const quiet = { textWrites: 0, styleWrites: 0, attrWrites: 0, rebuilds: 0 };
+	show('Session 9% left');
+	Object.assign(stats, quiet);
+	show('Session 9% left');
+	assert.deepEqual(stats, quiet);
+	show('Session 8% left');
+	assert.equal(stats.textWrites, 1, 'a new number is still painted');
+
+	document.hidden = true;
+	tickRetry();
+	assert.equal(retries, 0);
+	document.hidden = false;
+	tickRetry();
+	assert.equal(retries, 1);
+});
