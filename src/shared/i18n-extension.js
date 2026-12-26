@@ -11,6 +11,10 @@
 	if (!shared?.addStrings) throw new Error('ClaudeCounter i18n-extension.js loaded before: i18n.js');
 	shared.addStrings({
 		en: {
+			paceOnTrack: "On track",
+			paceSpare: "On track · {spare} to spare",
+			settingsPreview: "Example on claude.ai. Follows your settings.",
+			previewNothing: "Nothing from Claude Counter is shown on claude.ai.",
 			settings: "Settings",
 			history: "History",
 			exportCsv: "Export CSV",
@@ -292,6 +296,10 @@
 			chatVsFresh: "In your open chat. About {n} in a new one.",
 		},
 		de: {
+			paceOnTrack: "Im Plan",
+			paceSpare: "Im Plan · {spare} Puffer",
+			settingsPreview: "Beispiel auf claude.ai. Folgt deinen Einstellungen.",
+			previewNothing: "Von Claude Counter wird nichts auf claude.ai angezeigt.",
 			settings: "Einstellungen",
 			history: "Verlauf",
 			exportCsv: "CSV exportieren",
@@ -573,6 +581,10 @@
 			chatVsFresh: "In deinem offenen Chat. Etwa {n} in einem neuen.",
 		},
 		fr: {
+			paceOnTrack: "Bon rythme",
+			paceSpare: "Bon rythme · {spare} de marge",
+			settingsPreview: "Exemple sur claude.ai. Suit vos réglages.",
+			previewNothing: "Rien de Claude Counter n’est affiché sur claude.ai.",
 			settings: "Paramètres",
 			history: "Historique",
 			exportCsv: "Exporter CSV",
@@ -854,6 +866,10 @@
 			chatVsFresh: "Dans votre chat ouvert. Environ {n} dans un nouveau.",
 		},
 		es: {
+			paceOnTrack: "Buen ritmo",
+			paceSpare: "Buen ritmo · {spare} de margen",
+			settingsPreview: "Ejemplo en claude.ai. Sigue tus ajustes.",
+			previewNothing: "No se muestra nada de Claude Counter en claude.ai.",
 			settings: "Ajustes",
 			history: "Historial",
 			exportCsv: "Exportar CSV",
@@ -1135,6 +1151,10 @@
 			chatVsFresh: "En tu chat abierto. Unos {n} en uno nuevo.",
 		},
 		pt: {
+			paceOnTrack: "Bom ritmo",
+			paceSpare: "Bom ritmo · {spare} de folga",
+			settingsPreview: "Exemplo no claude.ai. Segue as suas configurações.",
+			previewNothing: "Nada do Claude Counter é mostrado no claude.ai.",
 			settings: "Configurações",
 			history: "Histórico",
 			exportCsv: "Exportar CSV",
@@ -1416,6 +1436,10 @@
 			chatVsFresh: "No seu chat aberto. Cerca de {n} em um novo.",
 		},
 		ja: {
+			paceOnTrack: "順調",
+			paceSpare: "順調 · {spare} の余裕",
+			settingsPreview: "claude.ai での表示例。設定に合わせて変わります。",
+			previewNothing: "claude.ai には Claude Counter の表示がありません。",
 			settings: "設定",
 			history: "履歴",
 			exportCsv: "CSVを書き出す",

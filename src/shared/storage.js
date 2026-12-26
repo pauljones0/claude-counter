@@ -4,7 +4,8 @@
  * storage.local is written by content tabs, popup, and background.
  * All merge semantics live here (pure, tested) instead of inline in
  * the content orchestrator: history/profiles union, newer-wins for
- * snapshot/context/draft, clear-history tombstone, schema version.
+ * snapshot/context/draft, clear-history tombstone. Migrations and
+ * expiry, which only the background runs, are in transfer.js.
  * The background serializes writes (senders that cannot reach it take a
  * Web Lock instead); this module decides WHAT a valid message and its
  * merged write are. The few functions that touch storage (applyStorageWrite,
@@ -19,30 +20,6 @@
 	const { isId } = base.core;
 	base.core.assertDeps('storage.js', ['DEFAULT_SETTINGS', 'pastTime', 'normalizeHistory', 'mergeHistory', 'mergeProfiles']);
 
-	/**
-	 * Ordered migrations: MIGRATIONS[n] takes a store from version n to
-	 * n + 1. Each step gets the stored state with earlier steps already
-	 * applied and returns only the keys it changes. Append; never edit
-	 * or reorder a released step.
-	 */
-	const MIGRATIONS = Object.freeze([
-		// 0 -> 1: adopts pre-versioning stores; no shape changed.
-		() => ({}),
-		// 1 -> 2: organization names (often an email address) are no
-		// longer kept, nor profiles left from before they were turned off.
-		(stored) => ({
-			...dropOrgNames(stored),
-			...(stored.ccProfiles && stored.ccSettings?.keepAccountProfiles === false ? { ccProfiles: {} } : {})
-		})
-	]);
-	const SCHEMA_VERSION = MIGRATIONS.length;
-	const STORAGE_KEYS = Object.freeze([
-		'ccSchemaVersion', 'ccSettings', 'ccSnapshot', 'ccHistory',
-		'ccHistoryClearedAt', 'ccProfiles', 'ccForecastLog', 'ccContext',
-		'ccDraft', 'ccQueueReminder', 'ccDigestLastWeek', 'ccRefreshRequest',
-		'ccFetchStatus', 'ccPrunedAt'
-	]);
-
 	/** The snapshot and profiles in `values`, without account names. */
 	function dropOrgNames({ ccSnapshot, ccProfiles }) {
 		const without = (o, key) => (o?.[key] === undefined ? o
@@ -56,24 +33,6 @@
 			...(ccSnapshot && { ccSnapshot: clean(ccSnapshot) }),
 			...(ccProfiles && { ccProfiles: Object.fromEntries(Object.entries(ccProfiles).map(([id, p]) => [id, clean(p)])) })
 		};
-	}
-
-	/** Patch needed to bring stored state to the current schema. */
-	function migrateStored(stored, steps = MIGRATIONS) {
-		stored = stored && typeof stored === 'object' ? stored : {};
-		const found = stored.ccSchemaVersion;
-		const version = Number.isFinite(found) && found > 0 ? Math.floor(found) : 0;
-		let patch = {};
-		for (const step of steps.slice(version)) patch = { ...patch, ...step({ ...stored, ...patch }) };
-		// Never stamp a future schema back down; unknown-newer stores
-		// are left alone (consumers normalize defensively).
-		if (version < steps.length) patch.ccSchemaVersion = steps.length;
-		// Repair, not migration: corruption can happen at any version.
-		if (stored.ccHistoryClearedAt !== undefined
-			&& !(typeof stored.ccHistoryClearedAt === 'number' && Number.isFinite(stored.ccHistoryClearedAt))) {
-			patch.ccHistoryClearedAt = null;
-		}
-		return patch;
 	}
 
 	// ---------- cc:storage-write message contract ----------
@@ -264,31 +223,6 @@
 				...(Array.isArray(profile.history) && { history: applyClearTombstone(profile.history, clearedAtMs) }),
 				...(isClearedContext(profile.context, clearedAtMs) && { context: null })
 			} : profile]));
-	}
-
-	/** Stored history, forecasts, chat contexts and account records
-	 * without what is older than cutoffMs. A record goes entirely once
-	 * its account has not been read since then and no point is left.
-	 * Only the keys that change are returned. */
-	function expiredHistoryPatch({ ccHistory, ccProfiles, ccForecastLog, ccContext } = {}, cutoffMs = 0) {
-		const old = (pt) => !(pt?.t >= cutoffMs);
-		const expired = (list) => Array.isArray(list) && list.some(old);
-		const keep = (list) => list.filter((pt) => !old(pt));
-		const patch = {};
-		if (expired(ccHistory)) patch.ccHistory = keep(ccHistory);
-		if (expired(ccForecastLog)) patch.ccForecastLog = keep(ccForecastLog);
-		const oldContext = (context) => !!context && !(context.updatedAt >= cutoffMs);
-		if (oldContext(ccContext)) patch.ccContext = null;
-		const profiles = Object.entries(ccProfiles || {});
-		const unused = (p) => p?.updatedAt < cutoffMs && !(Array.isArray(p.history) && p.history.some((pt) => !old(pt)));
-		if (profiles.some(([, p]) => unused(p) || expired(p?.history) || oldContext(p?.context))) {
-			patch.ccProfiles = Object.fromEntries(profiles.filter(([, p]) => p && !unused(p)).map(([id, p]) => [id, {
-				...p,
-				...(expired(p.history) && { history: keep(p.history) }),
-				...(oldContext(p.context) && { context: null })
-			}]));
-		}
-		return patch;
 	}
 
 	/**
@@ -566,8 +500,8 @@
 	}
 
 	Object.assign(base, {
-		SCHEMA_VERSION, STORAGE_KEYS, migrateStored, validateStorageWrite,
-		applyClearTombstone, clearProfiles, expiredHistoryPatch, mergeStorageWrite, trimProfilesForQuota,
+		dropOrgNames, validateStorageWrite,
+		applyClearTombstone, clearProfiles, mergeStorageWrite, trimProfilesForQuota,
 		isQuotaError, quotaFallbackWrites, setWithQuotaRecovery,
 		applyStorageWrite, sendStorageWrite
 	});
