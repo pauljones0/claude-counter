@@ -32,14 +32,15 @@ async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMe
 			} })
 		}
 	});
+	const waits = []; // selectors main.js is waiting for
 	const shown = []; // usage handed to the bars
 	const ui = new Proxy({ lastCachedUntilMs: null, setUsage: (u) => { shown.push(u); }, setConversationMetrics: (m) => { if (m) metrics.push(m.id); } },
 		{ get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => { t[k] = v; return true; } });
 	const call = (list, info) => { const d = deferred(); list.push({ ...info, ...d }); return d.promise; };
 	Object.assign(context.ClaudeCounter, {
-		DOM: { USAGE_ANCHORS: [], HEADER_ANCHORS: [] },
+		DOM: { USAGE_ANCHORS: ['composer'], HEADER_ANCHORS: ['header'] },
 		ui: { CounterUI: function CounterUI() { return ui; } },
-		domWatch: { waitForAny: () => new Promise(() => {}), observe: (target, _options, callback) => {
+		domWatch: { waitForAny: (selectors) => { waits.push(...selectors); return new Promise(() => {}); }, observe: (target, _options, callback) => {
 			const w = { target, callback, live: true }; watches.push(w); return () => { w.live = false; };
 		} },
 		injectBridgeOnce: async () => true,
@@ -57,7 +58,7 @@ async function startMain({ org = 'org-a', path = '/chat/c1', stored = {}, sendMe
 	runSource('src/content/main.js', context);
 	await settle();
 	return {
-		clock, document, ui, shown, usageCalls, conversationCalls, rpc, metrics, handlers, sets, watches,
+		clock, document, ui, waits, shown, usageCalls, conversationCalls, rpc, metrics, handlers, sets, watches,
 		changed: (changes) => changeListeners.forEach((fn) => fn(changes, 'local')),
 		fire: (type, event = {}) => { for (const fn of listeners[type] || []) fn(event); },
 		navigate: async (to) => {
@@ -1159,4 +1160,14 @@ test('settings: a claude.ai tab sends only the setting changed there', async () 
 	await settle();
 	assert.deepEqual(app.writes('ccSettings'), [{ compactRow: true }, { sponsoredDismissed: true }]);
 	assert.ok(app.rpc.filter((m) => m.type === 'cc:storage-write').every((m) => m.fromPage === true));
+});
+
+test('navigation: the chat header is only searched for when a chat is open', async () => {
+	const app = await startMain();
+	app.waits.length = 0;
+	await app.navigate('/new');
+	assert.deepEqual(app.waits, ['composer']);
+	app.waits.length = 0;
+	await app.navigate('/chat/c2');
+	assert.deepEqual(app.waits, ['composer', 'header']);
 });

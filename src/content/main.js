@@ -40,14 +40,6 @@
 		}
 	}
 
-	/** Wait for the first of several selectors (layout-change resilience),
-	 * via the one shared throttled observer. */
-	function waitForAnyElement(selectors, timeoutMs, opts) {
-		return CC.domWatch ? CC.domWatch.waitForAny(selectors, timeoutMs, opts)
-			: Promise.resolve(CC.queryFirst ? CC.queryFirst(selectors) : null);
-	}
-	CC.waitForAnyElement = waitForAnyElement;
-
 	function observeUrlChanges(callback) {
 		let lastPath = window.location.pathname;
 
@@ -1022,12 +1014,13 @@
 		navAbort?.abort();
 		navAbort = new AbortController();
 		const { signal } = navAbort;
-		waitForAnyElement(CC.DOM.USAGE_ANCHORS, 60000, { signal }).then((el) => {
+		CC.domWatch.waitForAny(CC.DOM.USAGE_ANCHORS, 60000, { signal }).then((el) => {
 			if (signal.aborted) return;
 			if (el) ui.attachUsageLine();
 			else if (org.usage) ui._showFloating?.();
 		});
-		waitForAnyElement(CC.DOM.HEADER_ANCHORS, 60000, { signal }).then((el) => {
+		// The header holds only the open chat's numbers.
+		if (currentConversationId) CC.domWatch.waitForAny(CC.DOM.HEADER_ANCHORS, 60000, { signal }).then((el) => {
 			if (el && !signal.aborted) ui.attachHeader();
 		});
 		// Best-effort orgId from cookie. Before the no-chat return:
