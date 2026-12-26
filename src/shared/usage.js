@@ -129,7 +129,8 @@
 	}
 
 	/** The window closest to its cap: {key, pct, label?} or null.
-	 * Considers per-model/extra buckets when present (usage.buckets). */
+	 * Considers per-model/extra buckets when present (usage.buckets).
+	 * With session and weekly both used up, the later reset holds. */
 	function bindingUsage(usage) {
 		let best = null;
 		const consider = (key, pct, label) => {
@@ -137,7 +138,10 @@
 			if (!best || pct > best.pct) best = { key, pct, label: label || key };
 		};
 		consider('five_hour', windowPct(usage?.five_hour), 'session');
-		consider('seven_day', windowPct(usage?.seven_day), 'weekly');
+		const weekly = windowPct(usage?.seven_day);
+		if (best?.pct === 100 && weekly === 100
+			&& parseResetMs(usage.seven_day.resets_at) > parseResetMs(usage.five_hour.resets_at)) best = null;
+		consider('seven_day', weekly, 'weekly');
 		for (const b of Array.isArray(usage?.buckets) ? usage.buckets : []) {
 			if (b && typeof b.pct === 'number' && Number.isFinite(b.pct)) consider(b.key, Math.max(0, Math.min(100, b.pct)), b.label);
 		}

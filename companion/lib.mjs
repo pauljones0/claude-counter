@@ -63,23 +63,27 @@ function listWindows(usage, nowMs) {
 
 /** The window closest to its cap, or null once every window has reset. */
 function tightestWindow(windows) {
-	return windows.filter((w) => !w.reset).reduce((best, w) => (!best || w.pct > best.pct ? w : best), null);
+	// Limits that are both used up: the one that resets last holds.
+	const holds = (w, best) => (w.pct >= 100 && best.pct >= 100 ? w.resetMs > best.resetMs : w.pct > best.pct);
+	return windows.filter((w) => !w.reset).reduce((best, w) => (!best || holds(w, best) ? w : best), null);
 }
 
 /**
  * One line of usage; `resets` adds a countdown after each window,
- * `tightest` keeps only the limit that runs out first.
+ * `tightest` keeps only the limit that runs out first, `left` shows
+ * "27% left" like the extension instead of "73%" used.
  */
-export function statuslineText(snapshot, { nowMs = Date.now(), resets = false, tightest = false } = {}) {
+export function statuslineText(snapshot, { nowMs = Date.now(), resets = false, tightest = false, left = false } = {}) {
 	const usage = snapshot?.usage || snapshot || null;
+	const pctText = (pct) => (left ? `${Math.round(100 - pct)}% left` : `${Math.round(pct)}%`);
 	const windows = listWindows(usage, nowMs);
 	const first = tightest ? tightestWindow(windows) : null;
 	const parts = (first ? [first] : windows).map((w) => {
 		if (w.reset) return `${w.label} reset`;
 		const until = resets && w.resetMs !== null ? ` (${formatUntil(w.resetMs - nowMs)})` : '';
-		return `${w.label} ${Math.round(w.pct)}%${until}`;
+		return `${w.label} ${pctText(w.pct)}${until}`;
 	});
-	if (!first && num(usage?.credits?.pct) !== null) parts.push(`credits ${Math.round(clampPct(usage.credits.pct))}%`);
+	if (!first && num(usage?.credits?.pct) !== null) parts.push(`credits ${pctText(clampPct(usage.credits.pct))}`);
 	const exportedMs = Date.parse(snapshot?.exported_at || '');
 	const age = Number.isFinite(exportedMs) && nowMs - exportedMs > 3600000
 		? ` (export ${Math.round((nowMs - exportedMs) / 3600000)}h old)` : '';
@@ -117,11 +121,11 @@ export function fromClaudeCode(input) {
  * Line for Claude Code: live limits when it reports them, otherwise the
  * exported snapshot (which labels its own age).
  */
-export function claudeCodeStatusline(live, fallbackSnapshot = null, { nowMs = Date.now(), tightest = false } = {}) {
+export function claudeCodeStatusline(live, fallbackSnapshot = null, { nowMs = Date.now(), tightest = false, left = false } = {}) {
 	const snapshot = live?.usage ? { usage: live.usage } : fallbackSnapshot;
-	const context = num(live?.contextPct) === null ? '' : `context ${Math.round(live.contextPct)}%`;
+	const context = num(live?.contextPct) === null ? '' : `context ${left ? `${Math.round(100 - live.contextPct)}% left` : `${Math.round(live.contextPct)}%`}`;
 	if (!snapshot) return context ? `Claude ${context}` : 'Claude usage unknown';
-	const limits = statuslineText(snapshot, { nowMs, resets: true, tightest });
+	const limits = statuslineText(snapshot, { nowMs, resets: true, tightest, left });
 	return context ? `${limits} · ${context}` : limits;
 }
 
@@ -187,7 +191,8 @@ export const MCP_TOOLS = [
 			type: 'object',
 			properties: {
 				resets: { type: 'boolean', description: 'Add the time until each limit resets.' },
-				tightest: { type: 'boolean', description: 'Only the limit that runs out first.' }
+				tightest: { type: 'boolean', description: 'Only the limit that runs out first.' },
+				left: { type: 'boolean', description: 'Show % left instead of % used.' }
 			},
 			additionalProperties: false
 		}
@@ -218,7 +223,8 @@ export function handleMcpMessage(message, snapshot) {
 			}
 			if (name === 'get_statusline') {
 				return reply({ content: [{ type: 'text', text: statuslineText(snapshot, {
-					resets: params.arguments?.resets === true, tightest: params.arguments?.tightest === true
+					resets: params.arguments?.resets === true, tightest: params.arguments?.tightest === true,
+					left: params.arguments?.left === true
 				}) }] });
 			}
 			return error(-32602, `Unknown tool: ${name}`);

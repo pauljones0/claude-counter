@@ -67,12 +67,13 @@ Tools:
   `reset_since_export: true` instead of its old number.
   `context` is the estimated size of the chat open at export time.
 - `get_statusline` — one line, e.g. `Claude session 73% · weekly 41%`.
-  Optional arguments: `resets` and `tightest` (both true/false), as in
-  the statusline flags below.
+  Optional arguments: `resets`, `tightest`, and `left` (all true/false),
+  as in the statusline flags below.
 
 ## 3. Statusline
 
-Percentages are % used.
+Percentages are % used. Add `--left` to any command below to show % left
+instead, like the extension: `Claude session 27% left · weekly 59% left`.
 
 ### Claude Code (live, no export)
 
