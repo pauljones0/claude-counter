@@ -2,7 +2,7 @@ Sieh, wie viel Claude dir noch bleibt, ohne den Chat zu verlassen.
 
 Claude Counter ist eine unabhängige Browser-Erweiterung, die deine Nutzungslimits auf claude.ai anzeigt. Sie steht in keiner Verbindung zu Anthropic.
 
-Das Popup in der Symbolleiste zeigt zuerst, wie viele Nachrichten dir ungefähr bleiben, darunter schlichte Balken für die Sitzung (5 Stunden) und die Woche (7 Tage) mit dem verbleibenden Anteil in Prozent und der Reset-Zeit. Ist ein Limit für ein einzelnes Modell früher erreicht, bekommt es einen eigenen Balken. Im Chat stehen dieselben Balken unter dem Nachrichtenfeld, dazu eine ungefähre Tokenzahl und ein Cache-Timer.
+Das Popup in der Symbolleiste zeigt zuerst, wie viele Nachrichten dir ungefähr bleiben, darunter schlichte Balken für die Sitzung (5 Stunden) und die Woche (7 Tage) mit dem verbleibenden Anteil in Prozent und der Reset-Zeit. Ist ein Limit für ein einzelnes Modell früher erreicht, bekommt es einen eigenen Balken. Im Chat stehen dieselben Balken unter dem Nachrichtenfeld, eine ungefähre Tokenzahl und ein Cache-Timer stehen oben.
 
 FUNKTIONEN
 - Schätzung der verbleibenden Nachrichten aus deiner eigenen letzten Nutzung

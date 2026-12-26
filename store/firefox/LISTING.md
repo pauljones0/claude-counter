@@ -14,11 +14,11 @@ See your Claude usage limits on claude.ai: session and weekly bars, reset times,
 ## Listing fields
 - Name: Claude Counter
 - Description: paste `description.txt`. AMO supports bold, italics, links,
-  and lists, but not Markdown headings. Other languages:
-  `store/locales/description.*.txt`. Those are plain text shared with
-  Chrome, so before pasting, put `**` around the section headings with a
-  blank line after each, and add the background-page line that
-  `description.txt` has under Privacy.
+  and lists, but not Markdown headings.
+- Other languages: run `node scripts/amo-descriptions.mjs`, then paste
+  `dist/amo/description.*.txt` as they are. The script takes the shared
+  texts in `store/locales/`, makes the headings bold, and adds the translated
+  background-page line. Do not paste from `store/locales/` directly.
 - Categories: Alerts & Updates. The live listing also has Web Development
   and Tabs; drop them, since the add-on does neither.
 - Tags (AMO offers a fixed list): `chat`, `privacy`. Skip loosely related
@@ -59,8 +59,9 @@ use the promo tiles.
   SHA-256 `5a15785de2e276c283545b7c86924f656c77d50566e0e7366532199bc4af126f`,
   same as https://unpkg.com/gpt-tokenizer@2.8.1/dist/o200k_base.js
 - Testing needs a signed-in claude.ai account; there is no Claude Counter
-  account. Open any chat: the counter appears by the message box.
-- The download icon by the token count is on by default. On click it asks
+  account. Open any chat: usage bars appear under the message box, and the
+  token count and download icon appear at the top of the chat.
+- The download icon is on by default. On click it asks
   claude.ai for the open chat again and saves it as a Markdown file on the
   device. Nothing is uploaded.
 - No ads or sponsored content are shown. The source has an unused module for a

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { BACKGROUND_LINE, amoDescription } from '../scripts/amo-descriptions.mjs';
 
 const root = new URL('../', import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, root), 'utf8');
@@ -44,6 +45,24 @@ test('docs: translated descriptions keep the English facts and repetition limits
 		assert.ok(count(text, /claude/gi) <= count(english, /claude/gi), `${file}: "Claude" repeated more than in English`);
 		assert.doesNotMatch(text, overstated, file);
 	}
+});
+
+test('docs: AMO descriptions are generated from the shared texts, ready to paste', () => {
+	// The hand-written English pair shows what the script has to produce.
+	const english = amoDescription(read(LISTINGS[0]), 'A background page updates the toolbar badge and optional alerts');
+	assert.equal(english.toLowerCase(), read(LISTINGS[1]).toLowerCase());
+	const locales = readdirSync(new URL('store/locales/', root)).map((f) => f.split('.')[1]);
+	assert.deepEqual(Object.keys(BACKGROUND_LINE).sort(), locales.sort());
+	for (const loc of locales) {
+		const text = amoDescription(read(`store/locales/description.${loc}.txt`), BACKGROUND_LINE[loc]);
+		assert.equal(text.match(/^\*\*.+\*\*$/gm).length, english.match(/^\*\*.+\*\*$/gm).length, loc);
+		assert.ok(text.includes(`\n- ${BACKGROUND_LINE[loc]}\n`), loc);
+	}
+	assert.throws(() => amoDescription('One.\n\nTwo.\n', 'x'));
+});
+
+test('docs: README and descriptions say some notes are English only', () => {
+	for (const file of ['README.md', ...LISTINGS]) assert.match(flat(file), /some longer estimate notes are English only/i, file);
 });
 
 test('docs: the summary fits Chrome and package.json repeats it', () => {

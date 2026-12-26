@@ -91,10 +91,10 @@ chat as Markdown) when you ask for them.
 
 ## Reviewer notes
 Needs a signed-in claude.ai account; no Claude Counter account exists. Open
-any chat: the counter appears by the message box and the popup fills in. An
+any chat: usage bars appear under the message box, the token count and
+download icon appear at the top of the chat, and the popup fills in. An
 account that reports no limits shows a "no limits" message by design.
-The download icon by the token count is on by default (Settings can hide
-it). On click it asks claude.ai for the open chat again and saves it as a
+The download icon is on by default (Settings can hide it). On click it asks claude.ai for the open chat again and saves it as a
 Markdown file through a local blob URL. It needs no `downloads` permission,
 and the file is not uploaded anywhere.
 `src/vendor/o200k_base.js` is an unmodified, minified copy of a published

@@ -85,7 +85,9 @@ and usage bars on claude.ai.
 - `scripts/bump-version.sh --next X.Y.Z` opens the next version's section,
   and a release fails if its changelog section has no date.
 - Store listing packs for Chrome, Edge, and Firefox, and a shot list for real
-  screenshots.
+  screenshots. `scripts/amo-descriptions.mjs` writes the translated Firefox
+  descriptions ready to paste.
+- A release fails if the README still names an older version as the latest.
 
 ## [0.6.0] - Never released (milestone, 2026-12-24)
 
