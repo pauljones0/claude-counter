@@ -674,6 +674,20 @@ test('popup: a window past its reset shows "Reset due", not the old number', asy
 	assert.ok($('messages-left').hidden && $('estimate-note').hidden && $('empty').hidden);
 });
 
+test('popup: a limit getting low, then used up, is announced; both used up names the later reset', async () => {
+	const { $, changed } = await openPopup({ stored: { ccSnapshot: usageSnap(40, 20) } });
+	const spokenAfter = (session, weekly) => {
+		$('live').textContent = '';
+		changed({ ccSnapshot: { newValue: usageSnap(session, weekly) } });
+		return $('live').textContent;
+	};
+	assert.equal(spokenAfter(50, 20), '');
+	assert.match(spokenAfter(95, 20), /^Session.*: 5% left$/);
+	assert.equal(spokenAfter(96, 20), '');
+	assert.match(spokenAfter(100, 100), /^Weekly.*: Limit reached$/);
+	assert.ok($('weekly-fill').classList.contains('binding') && !$('session-fill').classList.contains('binding'));
+});
+
 test('breakdown: by model, chat or project; chat rows open the chat', async () => {
 	const id = '11111111-2222-3333-4444-555555555555';
 	const history = sends({ model: 'claude-opus-4', project: 'Thesis' }).map((p, i) => ({ ...p, conversationId: i % 2 ? id : 'aaaaaaaa-0000' }));

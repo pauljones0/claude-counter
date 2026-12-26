@@ -303,14 +303,7 @@
 		/** The main window that holds the user back: the fuller one, or
 		 * with both used up the one that resets last. */
 		_tightestWindow(usage) {
-			const [session, weekly] = [usage?.five_hour, usage?.seven_day];
-			const known = (w) => typeof w?.utilization === 'number';
-			if (!known(weekly)) return known(session) ? 'five_hour' : null;
-			if (!known(session)) return 'seven_day';
-			const resetMs = (w) => CC.shared?.parseResetMs(w.resets_at) || 0;
-			const weeklyHolds = session.utilization >= 100 && weekly.utilization >= 100
-				? resetMs(weekly) > resetMs(session) : weekly.utilization > session.utilization;
-			return weeklyHolds ? 'seven_day' : 'five_hour';
+			return CC.shared?.bindingUsage({ five_hour: usage?.five_hour, seven_day: usage?.seven_day })?.key || null;
 		}
 
 		/** Some accounts report model caps and no session/weekly window. */
@@ -805,6 +798,14 @@
 				: this._t('paceBurning');
 		}
 
+		/** Tooltip line for a window burning too fast. The row warns about
+		 * the tightest limit only; the other may still run out early. */
+		_paceTip(win) {
+			if (this.settings?.showPace === false) return '';
+			const pace = CC.shared?.paceForWindow(win);
+			return pace?.status === 'over' && pace.pct < 100 ? `\n▲ ${this._paceLabel(pace)}` : '';
+		}
+
 		/** The extension was updated under this page: saving and settings
 		 * are cut off until the tab reloads. */
 		setReloadNeeded() {
@@ -1088,7 +1089,7 @@
 				if (tip) {
 					setText(tip, `${label} · ${plainPct(rawPct)}`
 						+ `${isBinding ? ` · ${this._t('runsOutFirst')}` : ''}`
-						+ `${reset ? `\n${reset}` : ''}`);
+						+ `${reset ? `\n${reset}` : ''}${this._paceTip(win)}`);
 				}
 			};
 
@@ -1133,7 +1134,8 @@
 				const name = this._capName(modelBind);
 				if (this.bucketBar.getAttribute?.('aria-label') !== name) this.bucketBar.setAttribute('aria-label', name);
 				applyWindow(this.bucketGroup, this.bucketUsageSpan, this.bucketBar, this.bucketBarFill, this.bucketTooltip,
-					name, { utilization: modelBind.pct, resets_at: modelBind.resets_at }, !this._isLoneCap(usage), true);
+					name, { utilization: modelBind.pct, resets_at: modelBind.resets_at,
+						window_hours: modelBind.window_hours || (modelBind.window === 'session' ? 5 : 168) }, !this._isLoneCap(usage), true);
 			}
 
 			// Per-model/extra buckets + credits/routines, only when present.

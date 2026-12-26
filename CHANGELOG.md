@@ -36,6 +36,8 @@ and usage bars on claude.ai.
 - On claude.ai: a size estimate for longer drafts, a button that downloads
   the open chat as Markdown, a note when the cache has expired, and one
   click to collapse the usage row to the tightest limit.
+- Each bar's tooltip on claude.ai warns when that limit may run out before its
+  reset, even if another limit is tighter.
 - Copy summary, redacted diagnostics for bug reports, CSV and JSON export,
   and one-file backup and restore.
 - German, French, Spanish, Portuguese, and Japanese.

@@ -752,18 +752,12 @@ let settings = shared.normalizeSettings(demo?.settings);
 		const lone = binding ? null : loneBucket(usage);
 		const bucket = binding || lone;
 		// The tightest bar (lowest % left among the bars shown) is
-		// the one accent bar; ties keep the earlier window, the
-		// same winner bindingUsage/badge pick. A binding bucket
-		// outranks both mains by construction, so it wins here.
-		let tightest = null;
-		for (const [prefix, pct] of [
-			['session', usage?.five_hour?.utilization],
-			['weekly', usage?.seven_day?.utilization],
-			['binding', bucket?.pct]
-		]) {
-			if (typeof pct !== 'number' || !Number.isFinite(pct)) continue;
-			if (!tightest || pct > tightest.pct) tightest = { prefix, pct };
-		}
+		// the one accent bar: the same winner as the badge and the
+		// row on claude.ai. A binding bucket outranks both windows.
+		const winner = shared.bindingUsage(usage);
+		const tightest = winner && {
+			prefix: { five_hour: 'session', seven_day: 'weekly' }[winner.key] || 'binding', pct: winner.pct
+		};
 		$('binding-block').hidden = !bucket;
 		if (bucket) {
 			const label = `${capName(bucket)}${binding ? ` · ${shared.t('runsOutFirst', locale)}` : ''}`;

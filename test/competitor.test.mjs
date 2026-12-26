@@ -764,3 +764,40 @@ test('companion: --tightest and context size', () => {
 	assert.equal(call({ tightest: true }), 'Claude weekly 70%');
 	assert.equal(call(undefined), 'Claude session 20% · weekly 70%');
 });
+
+test('companion: --left matches the extension; used-up limits lead with the later reset', () => {
+	const usage = { five_hour: { utilization: 73 }, seven_day: { utilization: 41 }, credits: { pct: 5 } };
+	assert.equal(runStatusline(['--left', '-'], JSON.stringify({ usage })), 'Claude session 27% left · weekly 59% left · credits 95% left');
+	const live = JSON.stringify({ context_window: { used_percentage: 8 }, rate_limits: { five_hour: { used_percentage: 20 } } });
+	assert.equal(runStatusline(['-', '--left'], live), 'Claude session 80% left · context 92% left');
+	const reply = lib.handleMcpMessage({ id: 1, method: 'tools/call',
+		params: { name: 'get_statusline', arguments: { left: true, tightest: true } } }, { usage });
+	assert.equal(reply.result.content[0].text, 'Claude session 27% left');
+	const full = { usage: { five_hour: { utilization: 100, resets_at: iso(now + 3600000) },
+		seven_day: { utilization: 100, resets_at: iso(now + 26 * 3600000) } } };
+	assert.equal(lib.usageSummary(full, now).binding.key, 'seven_day');
+	assert.equal(lib.statuslineText(full, { nowMs: now, tightest: true }), 'Claude weekly 100%');
+});
+
+test('both windows used up: the badge names the one that resets last', () => {
+	const at = (session, weekly) => ({ five_hour: { utilization: 100, resets_at: iso(Date.now() + session * 3600000) },
+		seven_day: { utilization: 100, resets_at: iso(Date.now() + weekly * 3600000) } });
+	assert.equal(s.bindingUsage(at(2, 50)).key, 'seven_day');
+	assert.equal(s.badgeText(at(2, 50)), 'W0');
+	assert.equal(s.bindingUsage(at(4, 1)).key, 'five_hour');
+	// Below the cap a tie still goes to the session.
+	assert.equal(s.bindingUsage({ five_hour: { utilization: 60 }, seven_day: { utilization: 60 } }).key, 'five_hour');
+});
+
+test('in-page: each tooltip warns about its own window, not just the tightest', () => {
+	const ui = makeUi();
+	ui.setUsage({
+		five_hour: { utilization: 60, resets_at: iso(Date.now() + 3600000), window_hours: 5 }, // on track
+		seven_day: { utilization: 50, resets_at: iso(Date.now() + 120 * 3600000), window_hours: 168 }
+	}, Date.now());
+	assert.ok(ui.paceSpan.classList.contains('cc-hidden'));
+	assert.doesNotMatch(ui.sessionTooltip.textContent, /May run out/);
+	assert.match(ui.weeklyTooltip.textContent, /\n▲ May run out in ~/);
+	ui.applySettings({ showPace: false });
+	assert.doesNotMatch(ui.weeklyTooltip.textContent, /May run out/);
+});
