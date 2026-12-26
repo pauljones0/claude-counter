@@ -114,9 +114,28 @@ test('CI guard: only the publish job can write, and it runs no repository code',
 	assert.match(publish, /contents: write/);
 	assert.doesNotMatch(publish, /actions\/checkout|\b(npm|npx|node|python3?|bash) /);
 	assert.doesNotMatch(publish, /--clobber/, 'published files are never replaced');
-	const python = (yml) => yml.match(/"(3\.\d+\.\d+)"/)[1];
-	assert.equal(python(before), python(read('.github/workflows/test.yml')), 'CI builds with the release Python');
-	assert.equal(python(before), python(read('build.sh')), 'build.sh names the release Python');
+});
+
+test('CI guard: jobs run the Node and Python they pin, never the runner image\'s', () => {
+	const release = read('build.sh').match(/^RELEASE_PYTHON="(3\.\d+\.\d+)"/m)[1];
+	let jobs = 0;
+	for (const [name, yml] of workflows) {
+		for (const job of yml.split(/^jobs:\n/m)[1].split(/^(?= {2}[\w-]+:\n)/m)) {
+			const label = `${name}: ${job.match(/[\w-]+/)[0]}`;
+			const code = job.replace(/^\s*#.*$/gm, '');
+			jobs++;
+			if (/\b(node|npm) /.test(code)) assert.match(code, /actions\/setup-node@/, `${label} needs setup-node`);
+			// The test suite runs build.sh too.
+			if (/build\.sh|npm test|npm run coverage/.test(code)) assert.match(code, /actions\/setup-python@/, `${label} needs setup-python`);
+			for (const [, pin] of code.matchAll(/python(?:-version)?: "([^"]+)"/g)) {
+				if (label !== 'test.yml: package' || pin !== '3.11') assert.equal(pin, release, `${label}: Python pin`);
+			}
+		}
+	}
+	assert.ok(jobs >= 8, `only ${jobs} jobs found`);
+	assert.ok(read('.github/workflows/test.yml').includes(`{ os: ubuntu-24.04, python: "${release}" }`),
+		'the packages that get released are built with the release Python');
+	assert.match(read('.github/workflows/release.yml'), /\n {2}build:\n[^]*node-version: 24\n/);
 });
 
 test('CI guard: what is released is what was tested, with locked tools', () => {
@@ -131,6 +150,7 @@ test('CI guard: what is released is what was tested, with locked tools', () => {
 	const firefox = JSON.parse(read('manifest_firefox.json')).browser_specific_settings.gecko.strict_min_version;
 	assert.match(browsers, new RegExp(`chrome-min\\) # Chromium ${chrome}\\.`));
 	assert.ok(browsers.includes(`/${firefox}/linux-x86_64/en-US/firefox-${firefox}.tar.xz`));
+	assert.match(ci, /\| sha256sum -c -\n\s+tar .*\n.*xargs -0 "\$RUNNER_TEMP\/shellcheck\//, 'shellcheck is pinned and checked');
 	assert.equal(browsers.match(/^\s+URL=/gm).length, browsers.match(/^\s+SHA=[0-9a-f]{64}$/gm).length);
 });
 

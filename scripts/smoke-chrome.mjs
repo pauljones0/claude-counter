@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // smoke-chrome.mjs — load the built Chrome package in a real, headless
 // Chrome and check that every part starts without an error: service
-// worker, popup, welcome page, content scripts and the page bridge.
+// worker, popup, welcome page, content scripts and the page bridge. Then
+// use a stand-in chat page (smoke-site.mjs): bars, tokens, draft, stream.
 //
-// claude.ai is never contacted: DNS is blocked and the one page opened
-// there is an empty document served from here. No screenshots are taken.
+// claude.ai is never contacted: DNS is blocked and its page and API
+// answers are served from here. No screenshots are taken.
 // Works back to minimum_chrome_version, which CI also runs.
 //
 // Usage: bash build.sh chrome && node scripts/smoke-chrome.mjs [package.zip]
@@ -15,6 +16,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CHAT_PATH, answer, useChatPage } from './smoke-site.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const { version } = JSON.parse(readFileSync(join(root, 'manifest_chrome.json'), 'utf8'));
@@ -90,12 +92,12 @@ async function attach(cdp, targetId) {
 		} else if (msg.method === 'Runtime.executionContextCreated') {
 			contexts.push(msg.params.context);
 		} else if (msg.method === 'Fetch.requestPaused') {
-			const isPage = msg.params.request.url === 'https://claude.ai/new';
+			const { status, type, body, cookie } = answer(msg.params.request.method, msg.params.request.url);
 			cdp.send('Fetch.fulfillRequest', {
 				requestId: msg.params.requestId,
-				responseCode: isPage ? 200 : 204,
-				responseHeaders: [{ name: 'content-type', value: 'text/html' }],
-				body: isPage ? Buffer.from('<!doctype html><title>stub</title><main></main>').toString('base64') : ''
+				responseCode: status,
+				responseHeaders: [{ name: 'content-type', value: type }, ...(cookie ? [{ name: 'set-cookie', value: cookie }] : [])],
+				body: Buffer.from(body).toString('base64')
 			}, sessionId).catch((err) => errors.push(err.message));
 		}
 	});
@@ -195,14 +197,23 @@ try {
 		checkErrors(worker, 'service worker');
 	}
 
-	const site = await openPage(cdp, 'https://claude.ai/new', (page) => page.send('Fetch.enable', { patterns: [{ urlPattern: '*://claude.ai/*' }] }));
+	// Token counts were switched off above; the chat page needs them.
+	await popup.evaluate('void chrome.storage.local.set({ ccSettings: { showTokens: true } })');
+	const site = await openPage(cdp, `https://claude.ai${CHAT_PATH}`, (page) => page.send('Fetch.enable', { patterns: [{ urlPattern: '*://claude.ai/*' }] }));
 	const isolated = await until(() => site.contexts.find((c) => c.origin === base));
 	check(isolated, 'content scripts injected');
 	if (isolated) {
 		check(await until(() => site.evaluate('!!(ClaudeCounter.shared && ClaudeCounter.tokens && ClaudeCounter.ui)', isolated.id)),
 			'content modules loaded');
 	}
-	check(await until(() => site.evaluate('window.__claudeCounterBridgeV1 === true')), 'page bridge installed');
+	await site.send('Page.bringToFront');
+	await useChatPage({
+		until, check, inPage: (expression) => site.evaluate(expression), click: (selector) => click(site, selector),
+		type: async (selector, text) => { await click(site, selector); await site.send('Input.insertText', { text }); }
+	});
+	if (isolated) {
+		check(await until(() => site.evaluate('ClaudeCounter.tokenizer.isLoaded()', isolated.id)), 'the real tokenizer loads on demand');
+	}
 
 	checkErrors(popup, 'popup');
 	checkErrors(welcome, 'welcome');

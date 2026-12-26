@@ -12,12 +12,6 @@ import { fileURLToPath } from 'node:url';
 
 const TOTAL = { lines: 95, branches: 84, functions: 87 };
 const PER_FILE = { lines: 80, branches: 70, functions: 75 };
-// Known weak spots, held where they are. Raise or remove, never lower.
-const EXCEPTIONS = {
-	'src/content/constants.js': { branches: 60 },
-	'src/content/tokenizer-loader.js': { branches: 55 },
-	'src/shared/i18n.js': { branches: 55 }
-};
 
 const [major, minor] = process.versions.node.split('.').map(Number);
 if (major < 22 || (major === 22 && minor < 8)) {
@@ -58,7 +52,7 @@ if (lcov !== undefined) {
 	const problems = sources.flatMap((name) => {
 		const file = measured.get(name);
 		if (!file) return [`${name}: no test loads it with runSource()`];
-		return Object.entries({ ...PER_FILE, ...EXCEPTIONS[name] })
+		return Object.entries(PER_FILE)
 			.filter(([kind, min]) => file[kind] < min)
 			.map(([kind, min]) => `${name}: ${file[kind].toFixed(1)}% of ${kind}, minimum ${min}%`);
 	});

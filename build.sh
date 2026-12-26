@@ -136,10 +136,11 @@ PY
 
 # Verify an archive contains every file its manifest references (content
 # scripts, web-accessible resources, icons, popup, background), every
-# locale, and everything its HTML pages load.
+# locale, and everything its HTML pages load, and that the manifest has
+# the version in the archive's name.
 verify_archive() {
   local archive="$1"
-  python3 - "$archive" <<'PY'
+  python3 - "$archive" "$VERSION" <<'PY'
 import json, os, posixpath, sys, zipfile
 from html.parser import HTMLParser
 
@@ -152,11 +153,14 @@ class Subresources(HTMLParser):
         self.urls += [v for k, v in attrs if k in ("src", "href") and v
                       and ":" not in v and not v.startswith("#")]
 
-archive = sys.argv[1]
+archive, version = sys.argv[1:]
 with zipfile.ZipFile(archive) as zf:
     names = set(zf.namelist())
     manifest = json.loads(zf.read("manifest.json"))
     pages = {n: zf.read(n).decode() for n in names if n.endswith(".html")}
+if manifest["version"] != version:
+    sys.exit(f"{archive}: its manifest says version {manifest['version']}, but manifest.json says {version} "
+             "(run scripts/bump-version.sh)")
 refs = list(manifest.get("icons", {}).values())
 refs.append(manifest["action"]["default_popup"])
 refs += manifest["action"].get("default_icon", {}).values()

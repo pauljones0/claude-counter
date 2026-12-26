@@ -154,6 +154,51 @@ test('tokenizer idle load is queued once however often it is requested', () => {
 	assert.equal(idle.length, 2);
 });
 
+test('tokenizer: a failed import is not retried for a minute, and counts stay estimates', async () => {
+	const clock = makeClock();
+	let asked = 0;
+	const runtime = { getURL: (path) => { asked++; return `chrome-extension://ext/${path}`; } };
+	// A vm context refuses import(), as an older Firefox does.
+	const context = makeContext({ Date: clock.FakeDate, chrome: { runtime } });
+	const { tokenizer } = load(context, 'tokenizer-loader.js');
+	const first = tokenizer.ensureLoaded();
+	assert.equal(tokenizer.ensureLoaded(), first, 'concurrent calls share one import');
+	assert.equal(await first, false);
+	assert.equal(await tokenizer.ensureLoaded(), false);
+	assert.equal(asked, 1);
+	await clock.advance(60000);
+	assert.equal(await tokenizer.ensureLoaded(), false);
+	assert.equal(asked, 2);
+	assert.equal(tokenizer.countTokens(''), 0);
+	assert.equal(tokenizer.countTokens('x'.repeat(35)), 10);
+	context.GPTTokenizer_o200k_base = { countTokens: () => { throw new Error('broken'); } };
+	assert.equal(await tokenizer.ensureLoaded(), true);
+	assert.equal(tokenizer.countTokens('x'.repeat(35)), 10, 'a tokenizer that throws falls back too');
+});
+
+test('tokenizer: without requestIdleCallback it waits on a timer', async () => {
+	const clock = makeClock();
+	const { tokenizer } = load(makeContext({ Date: clock.FakeDate, setTimeout: clock.setTimeout }), 'tokenizer-loader.js');
+	let result = null;
+	tokenizer.ensureLoadedIdle().then((loaded) => { result = loaded; });
+	await clock.advance(1999);
+	assert.equal(result, null);
+	await clock.advance(1);
+	assert.equal(result, false);
+});
+
+test('queryFirst: first selector that matches wins, invalid ones are skipped', () => {
+	const found = { b: 'B', c: 'C' };
+	const document = { querySelector: (selector) => {
+		if (selector === '[[') throw new SyntaxError('bad selector');
+		return found[selector] ?? null;
+	} };
+	const CC = load(makeContext({ document }), 'constants.js');
+	assert.equal(CC.queryFirst(['a', '[[', 'b', 'c']), 'B');
+	assert.equal(CC.queryFirst(['a', '[[']), null);
+	assert.equal(CC.queryFirst(null), null);
+});
+
 test('token counting yields between slices and stops once superseded', async () => {
 	let clock = 0;
 	let yields = 0;

@@ -32,6 +32,9 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ matrix.node }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.13.18"
       - name: Unit, DOM and build tests
         env:
           TZ: ${{ matrix.tz }}
@@ -52,6 +55,14 @@ jobs:
         with:
           python-version: "3.13.18"
       - run: npm test
+      - name: Build, to compare with the Linux packages
+        run: bash build.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: package-macos
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
 
   static:
     runs-on: ubuntu-24.04
@@ -63,35 +74,31 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.13.18"
       - name: Lint
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm run lint
       - name: Syntax check
         run: git ls-files -z '*.js' '*.mjs' | xargs -0 -n 1 node --check
-      - name: Shell scripts
-        run: git ls-files -z '*.sh' | xargs -0 shellcheck
+      - name: Shell scripts, with a pinned shellcheck
+        env:
+          VERSION: v0.12.0
+          SHA: 11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e
+        run: |
+          mkdir "$RUNNER_TEMP/shellcheck"
+          ARCHIVE="$RUNNER_TEMP/shellcheck/shellcheck.tar.gz"
+          curl -fsSL --retry 3 --max-time 120 -o "$ARCHIVE" \
+            "https://github.com/koalaman/shellcheck/releases/download/$VERSION/shellcheck-$VERSION.linux.x86_64.tar.gz"
+          echo "$SHA  $ARCHIVE" | sha256sum -c -
+          tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP/shellcheck"
+          git ls-files -z '*.sh' | xargs -0 "$RUNNER_TEMP/shellcheck/shellcheck-$VERSION/shellcheck"
       - name: Versions agree
         run: node scripts/check-versions.mjs
       - name: Manifests valid, files exist
-        run: |
-          python3 - <<'PY'
-          import json, os, sys
-          for name in ["manifest.json", "manifest_firefox.json", "manifest_chrome.json"]:
-              m = json.load(open(name))
-              paths = list(m.get("icons", {}).values())
-              paths.append(m["action"]["default_popup"])
-              bg = m.get("background", {})
-              paths += bg.get("scripts", []) + ([bg["service_worker"]] if "service_worker" in bg else [])
-              for cs in m["content_scripts"]:
-                  paths += cs.get("js", []) + cs.get("css", [])
-              for war in m.get("web_accessible_resources", []):
-                  paths += war.get("resources", [])
-              missing = [p for p in paths if not os.path.exists(p)]
-              if missing:
-                  sys.exit(f"{name}: missing {missing}")
-              print(name, "ok")
-          PY
+        run: node scripts/check-manifests.mjs
       - name: Coverage thresholds
         run: npm run coverage
       - name: Page payload budget
@@ -128,7 +135,7 @@ jobs:
           retention-days: 7
 
   verify-package:
-    needs: package
+    needs: [package, test-macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -146,6 +153,8 @@ jobs:
           diff packages/package-ubuntu-24.04/SHA256SUMS.txt \
                packages/package-ubuntu-22.04/SHA256SUMS.txt
           (cd packages/package-ubuntu-24.04 && sha256sum -c SHA256SUMS.txt)
+      - name: macOS packaged the same files (its zlib may compress differently)
+        run: node scripts/compare-packages.mjs packages/package-ubuntu-24.04 packages/package-macos
       - name: Lint the Firefox package with Mozilla's addons-linter
         run: |
           npm ci --prefix tools/addons-linter --ignore-scripts --no-audit --no-fund

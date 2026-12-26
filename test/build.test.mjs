@@ -119,6 +119,53 @@ test('build: a page that loads an unpackaged file fails verification', (t) => {
 	assert.deepEqual(readdirSync(join(dir, 'dist')), []);
 });
 
+test('build: a manifest with another version than the archive name fails', (t) => {
+	for (const [target, name] of [['chrome', 'manifest_chrome.json'], ['firefox', 'manifest_firefox.json']]) {
+		const dir = sandbox(t);
+		const path = join(dir, name);
+		writeFileSync(path, readFileSync(path, 'utf8').replace(`"version": "${version}"`, '"version": "0.0.1"'));
+		const result = sh(dir, `bash build.sh ${target}`);
+		assert.notEqual(result.status, 0, target);
+		assert.match(result.stderr, /its manifest says version 0\.0\.1/);
+		assert.deepEqual(readdirSync(join(dir, 'dist')), [], target);
+	}
+});
+
+test('compare-packages: other compression passes, other contents do not', (t) => {
+	const [a, b] = [sandbox(t), sandbox(t)];
+	const compare = () => sh(root, `node scripts/compare-packages.mjs "${a}/dist" "${b}/dist"`);
+	const site = join(b, 'fake-python');
+	mkdirSync(site);
+	writeFileSync(join(site, 'sitecustomize.py'),
+		'import zlib\nreal = zlib.compressobj\nzlib.compressobj = lambda level=-1, *rest: real(1, *rest)\n');
+	ok(sh(a, 'bash build.sh'));
+	ok(sh(b, 'bash build.sh', { PYTHONPATH: site }));
+	assert.equal(ok(compare()).stdout.match(/same contents, compressed differently/g).length, 2);
+	ok(sh(b, 'bash build.sh'));
+	assert.equal(ok(compare()).stdout.match(/identical bytes/g).length, 2);
+
+	writeFileSync(join(b, 'LICENSE'), 'Changed.\n');
+	ok(sh(b, 'bash build.sh'));
+	assert.match(compare().stderr, /-chrome\.zip differs:\n {2}LICENSE /);
+	rmSync(join(b, 'dist', FIREFOX));
+	assert.notEqual(compare().status, 0, 'a missing package');
+	rmSync(join(a, 'dist'), { recursive: true });
+	assert.notEqual(compare().status, 0, 'nothing to compare');
+});
+
+test('check-manifests: names the missing file and its manifest', (t) => {
+	const dir = sandbox(t);
+	const check = () => sh(dir, 'node scripts/check-manifests.mjs');
+	assert.equal(ok(check()).stdout.trim().split('\n').length, 3);
+	rmSync(join(dir, 'src/styles.css'));
+	assert.match(check().stderr, /manifest_chrome\.json: missing src\/styles\.css/);
+	writeFileSync(join(dir, 'manifest_chrome.json'), '{');
+	const broken = check();
+	assert.notEqual(broken.status, 0);
+	assert.match(broken.stderr, /manifest_chrome\.json: .*JSON/);
+	assert.match(broken.stderr, /manifest_firefox\.json: missing/, 'the others are still checked');
+});
+
 test('bump-version: syncs every version, changes nothing else, rejects bad input', (t) => {
 	const dir = sandbox(t);
 	const files = ['manifest.json', 'manifest_chrome.json', 'manifest_firefox.json',

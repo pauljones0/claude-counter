@@ -2,10 +2,10 @@
 // smoke-firefox.mjs — install the built Firefox package in a real,
 // headless Firefox and check that every part starts without an error:
 // background, popup, welcome page, content scripts and the page bridge.
+// Then use a stand-in chat page (smoke-site.mjs): bars, tokens, draft, stream.
 //
 // claude.ai is never contacted: all traffic goes to a proxy in this
-// process, which answers claude.ai itself with an empty document and
-// refuses every other host.
+// process, which answers for claude.ai itself and refuses every other host.
 //
 // Usage: bash build.sh firefox && node scripts/smoke-firefox.mjs [package.xpi]
 //   FIREFOX_BIN   Firefox binary (default firefox). Needs openssl.
@@ -17,6 +17,7 @@ import { connect as connectTcp } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CHAT_PATH, answer, useChatPage } from './smoke-site.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const manifest = JSON.parse(readFileSync(join(root, 'manifest_firefox.json'), 'utf8'));
@@ -60,9 +61,9 @@ async function startProxy(work) {
 		'-subj', '/CN=claude.ai', '-addext', 'subjectAltName=DNS:claude.ai', '-keyout', key, '-out', cert], { encoding: 'utf8' });
 	if (made.status !== 0) throw new Error(`openssl: ${made.error?.message || made.stderr}`);
 	const site = createHttps({ key: readFileSync(key), cert: readFileSync(cert) }, (req, res) => {
-		const isPage = req.url === '/new';
-		res.writeHead(isPage ? 200 : 204, { 'content-type': 'text/html' });
-		res.end(isPage ? '<!doctype html><title>stub</title><main></main>' : undefined);
+		const { status, type, body, cookie } = answer(req.method, req.url);
+		res.writeHead(status, { 'content-type': type, ...(cookie && { 'set-cookie': cookie }) });
+		res.end(body);
 	});
 	const sitePort = await listen(site);
 	const proxy = createHttp((req, res) => { res.writeHead(403); res.end(); });
@@ -203,9 +204,18 @@ try {
 	await open(`${base}/src/welcome/welcome.html`);
 	check(await inPage('[...document.images].every((img) => img.naturalWidth > 0)'), 'welcome images load');
 
-	await open('https://claude.ai/new');
-	// The bridge is a page script that content scripts inject.
-	check(await until(() => inPage('window.__claudeCounterBridgeV1 === true')), 'content scripts ran and installed the page bridge');
+	// Token counts were switched off above; the chat page needs them.
+	await open(`${base}/src/popup/popup.html`);
+	await inPage('void browser.storage.local.set({ ccSettings: { showTokens: true } })');
+	await open(`https://claude.ai${CHAT_PATH}`);
+	await useChatPage({
+		until, check, inPage, click,
+		type: async (selector, text) => {
+			await client.send('Marionette:SetContext', { value: 'content' });
+			const { value } = await client.send('WebDriver:FindElement', { using: 'css selector', value: selector });
+			await client.send('WebDriver:ElementSendKeys', { id: Object.values(value)[0], text });
+		}
+	});
 
 	// The browser console sees every context, content scripts included.
 	const errors = await run('chrome', `return Services.console.getMessageArray()
