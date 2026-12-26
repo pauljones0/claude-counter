@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as lib from '../companion/lib.mjs';
 import './helpers/fixed-clock.mjs';
@@ -223,7 +225,7 @@ test('backup import validation: kind, version, shapes, size cap', () => {
 test('backup import merges through the storage contract (tombstone holds)', () => {
 	const clearedAt = now - 60000;
 	const parsed = s.parseBackup(JSON.stringify(s.buildBackup({
-		settings: { sponsoredDismissed: false },
+		settings: { theme: 'dark' },
 		history: [
 			{ t: clearedAt - 3600000, session: 50, weekly: 20 },
 			{ t: now - 1000, session: 10, weekly: 22 }
@@ -231,11 +233,11 @@ test('backup import merges through the storage contract (tombstone holds)', () =
 		profiles: {}
 	}, now)));
 	const merged = s.mergeStorageWrite(
-		{ ccHistory: [], ccHistoryClearedAt: clearedAt, ccSettings: { sponsoredDismissed: true } },
+		{ ccHistory: [], ccHistoryClearedAt: clearedAt, ccSettings: { theme: 'light' } },
 		{ ccSettings: parsed.settings, ccHistory: parsed.history, ccProfiles: parsed.profiles });
-	// Pre-clear point cannot resurrect; sticky dismissal survives import.
+	// Pre-clear point cannot resurrect; imported settings apply.
 	assert.deepEqual(merged.ccHistory.map((p) => p.t), [now - 1000]);
-	assert.equal(merged.ccSettings.sponsoredDismissed, true);
+	assert.equal(merged.ccSettings.theme, 'dark');
 });
 
 test('diagnostics are redacted; summary leads with % left', () => {
@@ -265,6 +267,9 @@ test('diagnostics are redacted; summary leads with % left', () => {
 	assert.match(summary, /Opus weekly: 12% left/);
 	assert.match(summary, /Opus weekly runs out first, 12% left\./);
 	assert.match(s.summaryText({ snapshot: null, settings: {} }, now), /no usage yet/);
+	assert.doesNotMatch(summary, /https?:/, 'no link unless asked for');
+	assert.equal(s.summaryText({ snapshot, settings: {}, link: true }, now),
+		`${summary}\nhttps://github.com/pauljones0/claude-counter`);
 });
 
 test('manifests: _execute_action shortcut in chrome + firefox, permissions unchanged', () => {
@@ -332,9 +337,6 @@ test('popup: ~8 common settings visible, Forecast/Advanced nested collapsed', ()
 	assert.match(html, /id="alerts-label">Alerts at 80% \/ 95%</);
 	// Default view still collapsed: no open disclosures, nested included.
 	assert.doesNotMatch(html, /<details[^>]*\bopen\b/);
-	// Sponsored slot stays disabled in code; so is its setting.
-	assert.equal(s.SPONSORED.enabled, false);
-	assert.equal(s.DEFAULT_SETTINGS.showSponsored, false);
 });
 
 test('welcome: checklist steps are storage-aware, alerts opt-in noted', () => {
@@ -803,4 +805,47 @@ test('in-page: each tooltip warns about its own window, not just the tightest', 
 	assert.match(ui.weeklyTooltip.textContent, /\n▲ May run out in ~/);
 	ui.applySettings({ showPace: false });
 	assert.doesNotMatch(ui.weeklyTooltip.textContent, /May run out/);
+});
+
+test('companion: each snapshot problem has its own message, without the home path', (t) => {
+	const dir = mkdtempSync(join(tmpdir(), 'cc-snap-'));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const file = (name, text) => { writeFileSync(join(dir, name), text); return join(dir, name); };
+	const problem = (path) => lib.readSnapshot(path).problem;
+	assert.match(problem(join(dir, 'none.json')), /^No snapshot at /);
+	assert.match(problem(file('cut.json', '{"usage":')), /not valid JSON/);
+	assert.match(problem(file('text.json', '"hi"')), /not valid JSON/);
+	assert.match(problem(file('big.json', ' '.repeat(5 * 1024 * 1024 + 1))), /over 5 MB/);
+	assert.match(problem(dir), /could not be read/);
+	assert.match(problem(join(homedir(), 'cc-no-such-file.json')), /at ~.cc-no-such-file\.json\.$/);
+	const good = file('good.json', '{"usage":{"five_hour":{"utilization":5}}}');
+	assert.deepEqual(lib.readSnapshot(good), { snapshot: lib.loadSnapshot(good), problem: null });
+
+	const missing = lib.usageSummary(null, now, problem(join(dir, 'none.json'))).message;
+	assert.match(missing, /^No snapshot at .*~\/\.claude-counter\/snapshot\.json.*CC_SNAPSHOT_FILE/);
+	assert.match(lib.usageSummary({ settings: {} }, now).message, /has no usage numbers/);
+});
+
+test('companion: the three files work on their own, and say why there is no usage', (t) => {
+	const dir = mkdtempSync(join(tmpdir(), 'cc-alone-'));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	for (const f of ['lib.mjs', 'statusline.mjs', 'mcp-server.mjs']) {
+		assert.ok(read('companion/README.md').includes(f), f);
+		copyFileSync(new URL(`../companion/${f}`, import.meta.url), join(dir, f));
+	}
+	const run = (script, input = '') => spawnSync(process.execPath, [join(dir, script), join(dir, 'none.json')], { input, encoding: 'utf8' });
+	const line = run('statusline.mjs');
+	assert.equal(line.stdout, 'Claude usage unknown\n');
+	assert.match(line.stderr, /^No snapshot at /);
+	const call = run('mcp-server.mjs', `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_usage' } })}\n`);
+	assert.match(JSON.parse(JSON.parse(call.stdout).result.content[0].text).message, /^No snapshot at /);
+});
+
+test('companion: initialize agrees only to versions the server speaks; batches work', () => {
+	const ask = (protocolVersion) => lib.handleMcpMessage({ id: 1, method: 'initialize', params: { protocolVersion } }, null).result.protocolVersion;
+	for (const version of lib.MCP_VERSIONS) assert.equal(ask(version), version);
+	for (const version of ['2099-01-01', undefined, 7]) assert.equal(ask(version), lib.MCP_VERSIONS[0]);
+	const batch = [{ id: 1, method: 'ping' }, { method: 'notifications/initialized' }, null, [], { id: 2, method: 'ping' }];
+	assert.deepEqual(lib.handleMcpMessage(batch, null).map((r) => r.id), [1, 2]);
+	assert.equal(lib.handleMcpMessage([{ method: 'notifications/initialized' }], null), null);
 });

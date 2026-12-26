@@ -172,9 +172,12 @@
 		};
 	}
 
+	const PROJECT_URL = 'https://github.com/pauljones0/claude-counter';
+
 	/** Plain-text usage summary for pasting anywhere. Percentages
-	 * lead the way the popup leads (settings.usageDisplay). */
-	function summaryText({ snapshot = null, settings = null } = {}, nowMs = Date.now(), locale = 'en') {
+	 * lead the way the popup leads (settings.usageDisplay).
+	 * link: end with the project page, only when the user ticked it. */
+	function summaryText({ snapshot = null, settings = null, link = false } = {}, nowMs = Date.now(), locale = 'en') {
 		const t = (key, vars) => shared.tf(key, locale, vars);
 		const usage = shared.liveUsage(snapshot?.usage || null, nowMs);
 		if (!usage) return t('summaryNone');
@@ -207,6 +210,7 @@
 		if (typeof snapshot.updatedAt === 'number') {
 			lines.push(t('updated', { age: shared.formatAge(snapshot.updatedAt, nowMs, locale) }));
 		}
+		if (link === true) lines.push(PROJECT_URL);
 		return lines.join('\n');
 	}
 

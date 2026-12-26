@@ -1156,9 +1156,8 @@ test('clear history: an open tab forgets the chat ID it was holding', async () =
 test('settings: a claude.ai tab sends only the setting changed there', async () => {
 	const app = await startMain({ stored: { ccSettings: { recordHistory: false } } });
 	app.ui.onCompactChange(true);
-	app.ui.onSponsoredDismiss();
 	await settle();
-	assert.deepEqual(app.writes('ccSettings'), [{ compactRow: true }, { sponsoredDismissed: true }]);
+	assert.deepEqual(app.writes('ccSettings'), [{ compactRow: true }]);
 	assert.ok(app.rpc.filter((m) => m.type === 'cc:storage-write').every((m) => m.fromPage === true));
 });
 

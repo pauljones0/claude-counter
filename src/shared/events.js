@@ -217,39 +217,7 @@
 		};
 	}
 
-	// ---------- Copyable summary + redacted diagnostics ----------
-	/** Plain-text usage summary for pasting anywhere. Percentages
-	 * lead the way the popup leads (settings.usageDisplay). */
-	function summaryText({ snapshot = null, settings = null } = {}, nowMs = Date.now()) {
-		const s = base.normalizeSettings ? base.normalizeSettings(settings) : {};
-		const usage = snapshot?.usage || null;
-		if (!usage) return 'Claude Counter: no usage yet. Open claude.ai.';
-		const leadLeft = s.usageDisplay !== 'used';
-		const line = (label, pct, resetsAt) => {
-			if (typeof pct !== 'number' || !Number.isFinite(pct)) return null;
-			const shown = Math.round(leadLeft ? 100 - pct : pct);
-			const reset = resetsAt && base.resetLabel ? base.resetLabel({ resets_at: resetsAt }, nowMs) : '';
-			return `${label}: ${shown}% ${leadLeft ? 'left' : 'used'}${reset ? ` · ${reset}` : ''}`;
-		};
-		const lines = ['Claude Counter summary'];
-		const session = line('Session (5h)', usage.five_hour?.utilization, usage.five_hour?.resets_at);
-		const weekly = line('Weekly (7d)', usage.seven_day?.utilization, usage.seven_day?.resets_at);
-		if (session) lines.push(session);
-		if (weekly) lines.push(weekly);
-		for (const b of Array.isArray(usage.buckets) ? usage.buckets : []) {
-			const sessionish = /five|5h|session/i.test(String(b?.key || ''))
-				|| (typeof b?.window_hours === 'number' && b.window_hours > 0 && b.window_hours <= 6);
-			const bucketLine = line(`${cleanText(b?.label, 40) || 'Limit'} ${sessionish ? 'session' : 'weekly'}`, b?.pct, b?.resets_at);
-			if (bucketLine) lines.push(bucketLine);
-		}
-		const callout = base.bindingCallout ? base.bindingCallout(usage) : null;
-		if (callout) lines.push(callout);
-		if (typeof snapshot.updatedAt === 'number' && base.formatAge) {
-			lines.push(`Updated ${base.formatAge(snapshot.updatedAt, nowMs)}`);
-		}
-		return lines.join('\n');
-	}
-
+	// ---------- Redacted diagnostics ----------
 	/**
 	 * Redacted diagnostics for a bug report: version, snapshot
 	 * age/source/state, which windows/buckets/plan are present,
@@ -1127,7 +1095,7 @@
 		return { ok: true, requestId: data.requestId, kind: data.kind, payload };
 	}
 
-	const api = { hasCost, countLeft, messagesLeftV2, paceText, snapshotStaleInfo, BRIDGE_KINDS, validateBridgeRequest, sessionForecast, activityWeights, weeklyForecast, creditsBurn, drainAnomaly, detectResets, provenanceRows, pdfPageCountFromText, dailyBudget, profileLabel, listProfiles, attributionBreakdown, periodComparison, workingPace, burnRateSplit, usageHeatmap, advisorTips, replyCostStats, apiEquivalentCost, wasteMath, planFit, weekKey, shouldSendWeeklyDigest, weeklyDigest, snapshotExport, summaryText, diagnosticsText, paceVerdictShort, badgeText, badgeColor, crossedThresholds, trendSummary, detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
+	const api = { hasCost, countLeft, messagesLeftV2, paceText, snapshotStaleInfo, BRIDGE_KINDS, validateBridgeRequest, sessionForecast, activityWeights, weeklyForecast, creditsBurn, drainAnomaly, detectResets, provenanceRows, pdfPageCountFromText, dailyBudget, profileLabel, listProfiles, attributionBreakdown, periodComparison, workingPace, burnRateSplit, usageHeatmap, advisorTips, replyCostStats, apiEquivalentCost, wasteMath, planFit, weekKey, shouldSendWeeklyDigest, weeklyDigest, snapshotExport, diagnosticsText, paceVerdictShort, badgeText, badgeColor, crossedThresholds, trendSummary, detectEvents, attributionSummary, SUPPORTED_LOCALES, resolveLocale, formatPct, perfBudget };
 	CC.events = api;
 	// Merge into shared so popup/content can use one namespace.
 	Object.assign(base, api);

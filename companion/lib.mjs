@@ -4,7 +4,7 @@
  * "Export numbers (JSON)"), or the JSON Claude Code pipes to a statusline.
  * No network. Original implementation.
  */
-import { readFileSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -12,15 +12,40 @@ export function defaultSnapshotPath(env = process.env) {
 	return env.CC_SNAPSHOT_FILE || join(homedir(), '.claude-counter', 'snapshot.json');
 }
 
-export function loadSnapshot(path = defaultSnapshotPath()) {
-	if (!existsSync(path)) return null;
+const MAX_SNAPSHOT_BYTES = 5 * 1024 * 1024; // snapshot exports are small
+
+/**
+ * Read a snapshot export. Returns { snapshot, problem }: exactly one is
+ * null, and problem says in a sentence why the file could not be used.
+ */
+export function readSnapshot(path = defaultSnapshotPath()) {
+	const fail = (problem) => ({ snapshot: null, problem });
+	const home = homedir();
+	// The message can reach an AI assistant: leave the user name out.
+	const shown = sanitizeText(path.startsWith(join(home, '/')) ? `~${path.slice(home.length)}` : path, 300);
 	try {
-		if (statSync(path).size > 5 * 1024 * 1024) return null; // cap: snapshot exports are small
-		return JSON.parse(readFileSync(path, 'utf8'));
-	} catch {
-		return null;
+		const { size } = statSync(path);
+		if (size > MAX_SNAPSHOT_BYTES) return fail(`The snapshot at ${shown} is over 5 MB, too large for a Claude Counter export.`);
+	} catch (e) {
+		return fail(e.code === 'ENOENT' ? `No snapshot at ${shown}.` : `The snapshot at ${shown} could not be read (${e.code}).`);
 	}
+	let text;
+	try {
+		text = readFileSync(path, 'utf8');
+	} catch (e) {
+		return fail(`The snapshot at ${shown} could not be read (${e.code}).`);
+	}
+	try {
+		const snapshot = JSON.parse(text);
+		if (snapshot && typeof snapshot === 'object') return { snapshot, problem: null };
+	} catch { /* reported below */ }
+	return fail(`The snapshot at ${shown} is not valid JSON; it may be damaged or half-saved.`);
 }
+
+export function loadSnapshot(path = defaultSnapshotPath()) {
+	return readSnapshot(path).snapshot;
+}
+
 /** Strip terminal control/ANSI sequences from snapshot-derived text. */
 export function sanitizeText(value, max = 60) {
 	return String(value ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, max);
@@ -141,13 +166,15 @@ function contextSummary(context) {
 	};
 }
 
+const EXPORT_HINT = 'In the extension popup, use Details > Share & backup > "Export numbers (JSON)" and save the file as ~/.claude-counter/snapshot.json, or set CC_SNAPSHOT_FILE to its path.';
+
 /** Structured get_usage result for MCP clients. Percentages official. */
-export function usageSummary(snapshot, nowMs = Date.now()) {
+export function usageSummary(snapshot, nowMs = Date.now(), problem = null) {
 	const usage = snapshot?.usage || null;
 	if (!usage) {
 		return {
 			available: false,
-			message: 'No Claude Counter snapshot found. Open the extension popup, use Details > Share & backup > "Export numbers (JSON)", then point CC_SNAPSHOT_FILE at it.'
+			message: `${problem || (snapshot ? 'The snapshot has no usage numbers.' : 'No Claude Counter snapshot found.')} ${EXPORT_HINT}`
 		};
 	}
 	const windows = listWindows(usage, nowMs);
@@ -199,16 +226,28 @@ export const MCP_TOOLS = [
 	}
 ];
 
-/** Handle one JSON-RPC message; returns a response object or null. */
-export function handleMcpMessage(message, snapshot) {
+/** Versions that start with initialize, newest first. The tools here are
+ * the same in all of them; 2025-03-26 also needs batches. */
+export const MCP_VERSIONS = Object.freeze(['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']);
+
+/**
+ * Handle one JSON-RPC message; returns a response object or null.
+ * problem: why there is no snapshot, from readSnapshot().
+ */
+export function handleMcpMessage(message, snapshot, problem = null) {
 	if (!message || typeof message !== 'object') return null;
+	if (Array.isArray(message)) {
+		const replies = message.map((m) => (Array.isArray(m) ? null : handleMcpMessage(m, snapshot, problem))).filter(Boolean);
+		return replies.length ? replies : null;
+	}
 	const { id, method, params } = message;
 	const reply = (result) => (id === undefined ? null : { jsonrpc: '2.0', id, result });
 	const error = (code, text) => (id === undefined ? null : { jsonrpc: '2.0', id, error: { code, message: text } });
 	switch (method) {
 		case 'initialize':
 			return reply({
-				protocolVersion: params?.protocolVersion || '2024-11-05',
+				// The client's version if we speak it, otherwise our newest.
+				protocolVersion: MCP_VERSIONS.includes(params?.protocolVersion) ? params.protocolVersion : MCP_VERSIONS[0],
 				capabilities: { tools: {} },
 				serverInfo: { name: 'claude-counter', version: '0.7.0' }
 			});
@@ -219,7 +258,7 @@ export function handleMcpMessage(message, snapshot) {
 		case 'tools/call': {
 			const name = params?.name;
 			if (name === 'get_usage') {
-				return reply({ content: [{ type: 'text', text: JSON.stringify(usageSummary(snapshot), null, 2) }] });
+				return reply({ content: [{ type: 'text', text: JSON.stringify(usageSummary(snapshot, Date.now(), problem), null, 2) }] });
 			}
 			if (name === 'get_statusline') {
 				return reply({ content: [{ type: 'text', text: statuslineText(snapshot, {

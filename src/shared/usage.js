@@ -22,8 +22,6 @@
 		showExport: true,
 		recordHistory: true,
 		welcomeDismissed: false,
-		showSponsored: false, // no UI: both this and SPONSORED.enabled must be changed in code
-		sponsoredDismissed: false,
 		showAdvisor: true,
 		showHeatmap: true,
 		resetAlerts: false,
@@ -50,25 +48,9 @@
 		language: 'auto' // auto | en | de | fr | es | pt | ja
 	});
 
-	/**
-	 * Sponsored slot configuration. Disabled until a sponsor is signed,
-	 * paid, and tested. Hardcoded on purpose: nothing is fetched remotely,
-	 * no tracking pixel, no user data leaves the browser. Plain text only:
-	 * there is deliberately no link/URL field. When enabling, set
-	 * enabled/text here and disclose it in the store listing,
-	 * README, and changelog before shipping that build.
-	 */
-	const SPONSORED = Object.freeze({
-		enabled: false,
-		text: ''
-	});
-
-	/** The one plain-text sponsored line: no control characters or line
-	 * breaks, bounded length. Always rendered via textContent. */
-	function sponsoredText(sponsored = SPONSORED) {
-		if (typeof sponsored?.text !== 'string') return '';
-		return sponsored.text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ' ').trim().slice(0, 140);
-	}
+	/** Internal flag, off. Nothing reads it: the package has no code,
+	 * strings, styles or settings that could show a sponsored line. */
+	const SPONSORED = Object.freeze({ enabled: false });
 
 	function normalizeSettings(raw) {
 		const out = { ...DEFAULT_SETTINGS, alertThresholds: [...DEFAULT_SETTINGS.alertThresholds] };
@@ -242,19 +224,6 @@
 		const hours = Math.floor(minutes / 60);
 		if (hours < 24) return tf('hoursAgo', locale, { n: hours });
 		return tf('daysAgo', locale, { n: Math.floor(hours / 24) });
-	}
-
-	/**
-	 * Sponsored line shows only when a sponsor is configured, showSponsored
-	 * is on, it was not dismissed, and a limit is used up right now:
-	 * its reset must be known and still ahead, so an old reading never counts.
-	 */
-	function shouldShowSponsored(usage, settings, sponsored = SPONSORED, nowMs = Date.now()) {
-		if (sponsored?.enabled !== true || !sponsoredText(sponsored)) return false;
-		const s = normalizeSettings(settings);
-		if (!s.showSponsored || s.sponsoredDismissed) return false;
-		return [usage?.five_hour, usage?.seven_day, ...(Array.isArray(usage?.buckets) ? usage.buckets : [])]
-			.some((w) => (w?.utilization ?? w?.pct) >= 100 && parseResetMs(w.resets_at) > nowMs);
 	}
 
 	const HISTORY_MAX_POINTS = 2000;
@@ -783,8 +752,6 @@
 		paceVerdict,
 		pastTime, isStale,
 		formatAge,
-		shouldShowSponsored,
-		sponsoredText,
 		HISTORY_MAX_POINTS,
 		HISTORY_MAX_AGE_MS,
 		formatDurationMs,

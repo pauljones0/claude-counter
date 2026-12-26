@@ -268,10 +268,8 @@
 			this.settings = CC.shared ? CC.shared.normalizeSettings(null) : null;
 			this.usageUpdatedAtMs = null;
 			this.staleSpan = null;
-			this.sponsoredLine = null;
 			this.lastUsage = null;
 			this.refused = null; // {at, resetsAtMs} of the last refused message
-			this.onSponsoredDismiss = null;
 			this.onExportConversation = null;
 			this.onCompactChange = null;
 			this.paceSpan = null;
@@ -695,7 +693,6 @@
 			}
 			this._applyCompact();
 			this._renderHeader();
-			this._renderSponsored();
 			this.setPreSend(this.lastPreSend);
 			if (this.usageLine && this.settings && !this.settings.showUsageBars) {
 				this.usageLine.classList.add('cc-hidden');
@@ -703,35 +700,6 @@
 			} else if (this.lastUsage) {
 				this.setUsage(this.lastUsage, this.usageUpdatedAtMs);
 			}
-		}
-
-		_renderSponsored() {
-			if (CC.shared?.SPONSORED?.enabled !== true) return;
-			const show = CC.shared.shouldShowSponsored(this.lastUsage, this.settings);
-			if (!this.sponsoredLine) {
-				if (!show || !this.usageLine) return;
-				this.sponsoredLine = document.createElement('span');
-				this.sponsoredLine.className = 'cc-usageText cc-sponsored cc-hidden';
-				this.rowEnd.insertBefore(this.sponsoredLine, this.rowActions);
-			}
-			this.sponsoredLine.classList.toggle('cc-hidden', !show);
-			if (!show) return;
-			this.sponsoredLine.replaceChildren();
-			const label = document.createElement('span');
-			label.textContent = `${this._t('sponsoredLabel')}: `;
-			this.sponsoredLine.appendChild(label);
-			this.sponsoredLine.appendChild(document.createTextNode(CC.shared.sponsoredText()));
-			const dismiss = document.createElement('button');
-			dismiss.type = 'button';
-			dismiss.className = 'cc-sponsoredDismiss';
-			dismiss.textContent = '\u00d7';
-			dismiss.title = this._t('sponsoredHide');
-			dismiss.setAttribute('aria-label', this._t('sponsoredHide'));
-			dismiss.addEventListener('click', (e) => {
-				e.stopPropagation();
-				if (this.onSponsoredDismiss) this.onSponsoredDismiss();
-			});
-			this.sponsoredLine.appendChild(dismiss);
 		}
 
 		_renderPace() {
@@ -1149,7 +1117,6 @@
 			this._renderPace();
 			this._renderStale();
 			this._arrangeNotes();
-			this._renderSponsored();
 			this._announceLimit(binding);
 			if (this.floating?.isVisible()) {
 				const { text, level } = this._floatingState();

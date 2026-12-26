@@ -259,10 +259,6 @@
 	 * userImport: the user picked a history file in the popup. */
 	function enforcePrivacy(stored, merged, { userImport = false }) {
 		Object.assign(merged, dropOrgNames(merged));
-		// Dismissal is final: no write, import or reset undoes it.
-		if (merged.ccSettings && stored.ccSettings?.sponsoredDismissed) {
-			merged.ccSettings = { ...merged.ccSettings, sponsoredDismissed: true };
-		}
 		const settings = merged.ccSettings || stored.ccSettings;
 		if (settings?.keepAccountProfiles === false && (merged.ccProfiles || merged.ccSettings)) merged.ccProfiles = {};
 		if (settings?.recordHistory === false) {
@@ -284,7 +280,7 @@
 	}
 
 	/** The settings with a control on claude.ai itself. */
-	const PAGE_SETTINGS = Object.freeze(['compactRow', 'sponsoredDismissed']);
+	const PAGE_SETTINGS = Object.freeze(['compactRow']);
 
 	function mergeValues(stored, write, { orgId = null, replace = false, fromPage = false }) {
 		const merged = { ...write };

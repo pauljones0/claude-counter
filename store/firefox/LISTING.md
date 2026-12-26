@@ -66,9 +66,10 @@ promo tiles.
 - The download icon is on by default. On click it asks
   claude.ai for the open chat again and saves it as a Markdown file on the
   device. Nothing is uploaded.
-- No ads or sponsored content are shown. The source has an unused module for a
-  sponsored line, switched off by a constant (`SPONSORED.enabled: false` in
-  `src/shared/usage.js`). No setting or remote value can turn it on.
+- The add-on reads one claude.ai cookie, `lastActiveOrg` (an account ID), to
+  ask claude.ai for the right account's usage. It uses no `cookies`
+  permission: it finds that one in `document.cookie` and ignores the rest.
+- No ads or sponsored content.
 
 ## Pre-submit checklist
 - [ ] Version bump + changelog, build.sh, SHA256SUMS verified

@@ -272,11 +272,6 @@
 			currentSettings = { ...currentSettings, compactRow };
 			saveSetting('compactRow', compactRow);
 		};
-		ui.onSponsoredDismiss = () => {
-			currentSettings = { ...currentSettings, sponsoredDismissed: true };
-			ui.applySettings(currentSettings);
-			saveSetting('sponsoredDismissed', true);
-		};
 	}
 
 	/** Save a setting changed on the page, trying three times. If none

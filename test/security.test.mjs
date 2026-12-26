@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import vm from 'node:vm';
 import { NOW } from './helpers/fixed-clock.mjs';
 import { makeClock, plain, runSource } from './helpers/vm-app.mjs';
@@ -81,16 +81,6 @@ test('background: unknown keys and wrong-typed values are refused', async () => 
 		assert.ok(res === undefined || res?.ok === false);
 	}
 	assert.deepEqual(Object.keys(stored).filter((k) => k !== 'ccSchemaVersion'), []);
-});
-
-test('background: nothing undoes a sponsored dismissal', async () => {
-	const { send, stored } = loadBackground({ ccSettings: { sponsoredDismissed: true } });
-	for (const sender of [TAB, POPUP]) {
-		for (const opts of [{}, { replace: true }, { allowSponsoredReset: true }]) {
-			await send({ ccSettings: { sponsoredDismissed: false } }, sender, opts);
-			assert.equal(stored.ccSettings.sponsoredDismissed, true);
-		}
-	}
 });
 
 test('background: a claude.ai tab changes only the settings it has a control for', async () => {
@@ -471,25 +461,16 @@ test('CSP: every manifest ships the same strict extension-page policy', () => {
 	}
 });
 
-test('sponsored slot: disabled, plain text only, and strict about enabling', () => {
+test('sponsored slot: an off flag and nothing that could render it', () => {
 	const { shared } = makeContext({}).ClaudeCounter;
-	assert.equal(shared.SPONSORED.enabled, false);
-	assert.deepEqual(Object.keys(shared.SPONSORED), ['enabled', 'text']);
+	assert.deepEqual(plain(shared.SPONSORED), { enabled: false });
 	assert.ok(Object.isFrozen(shared.SPONSORED));
-	assert.equal(shared.DEFAULT_SETTINGS.showSponsored, false);
-	const full = { five_hour: { utilization: 100, resets_at: new Date(Date.now() + 3600000).toISOString() } };
-	const on = { showSponsored: true };
-	assert.equal(shared.shouldShowSponsored(full, on, { enabled: true, text: 'Ad' }), true, 'the fixture would show');
-	assert.equal(shared.shouldShowSponsored(full, on, { enabled: 'true', text: 'Ad' }), false);
-	assert.equal(shared.shouldShowSponsored(full, on, { enabled: true, text: ' \n ' }), false);
-	assert.equal(shared.shouldShowSponsored(full, {}, { enabled: true, text: 'Ad' }), false, 'off unless turned on');
-	assert.equal(shared.t('sponsoredLabel', 'en'), 'Sponsored');
-	assert.equal(shared.sponsoredText({ text: 'One\nline\u202e only' }), 'One line only');
-	assert.equal(shared.sponsoredText({ text: 'x'.repeat(500) }).length, 140);
-	assert.doesNotMatch(read('src/content/ui.js'), /SPONSORED\.(url|text)/, 'must render via sponsoredText()');
-	for (const f of ['popup.html', 'popup.js', 'popup.css']) {
-		assert.doesNotMatch(read(`src/popup/${f}`), /sponsored/i, `${f}: one line at most, and not in the popup`);
-	}
+	assert.deepEqual(Object.keys(shared.DEFAULT_SETTINGS).filter((k) => /sponsor/i.test(k)), []);
+	const files = readdirSync(new URL('../src/', import.meta.url), { recursive: true })
+		.filter((f) => /\.(js|css|html)$/.test(f) && !f.includes('vendor'));
+	assert.ok(files.length > 20);
+	const mentions = files.filter((f) => /sponsor/i.test(read(`src/${f}`)));
+	assert.deepEqual(mentions.map((f) => f.replaceAll('\\', '/')), ['shared/usage.js']);
 });
 
 test('privacy policy: both copies match and keep the core promises', () => {

@@ -14,7 +14,7 @@ WHAT YOU GET
 - Download button that saves the open chat as a Markdown file, made on your device when you click
 - Optional alerts (off until you turn them on)
 - Local usage history (up to 90 days), export, and backup
-- English, German, French, Spanish, Portuguese, and Japanese (some longer estimate notes are English only)
+- English, German, French, Spanish, Portuguese, and Japanese
 
 HOW THE NUMBERS WORK
 Usage bars use the percentages the site reports for your account. If it reports no limits, there are no bars to show. Token counts use a packaged general-purpose tokenizer, not Anthropic's, so they are approximate. Messages-left, pace, and busy-hours notes are local estimates. They can be wrong when chats are long, attachments are large, or the model changes.
@@ -25,7 +25,8 @@ PRIVACY
 - Never sends chat or draft text elsewhere; the open chat is saved only if you download it, and draft text is never saved
 - No servers of our own and no tracking
 - No ads or sponsored content
-- Settings and history stay in the browser; history can include chat and account IDs and project names, and you can clear it or turn it off
+- Settings, the latest reading, and history stay in the browser; you can clear the history or turn it off
+- Saved data can include chat and account IDs, project names, and, if your account reports them, credits, spending, and API key names (never the keys)
 - Notifications are optional and requested only if you turn an alert on or import a backup that has alerts on
 - Open source: https://github.com/pauljones0/claude-counter
 

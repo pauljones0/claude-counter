@@ -14,7 +14,7 @@ FUNKTIONEN
 - Download-Schaltfläche, die den offenen Chat als Markdown-Datei speichert, auf deinem Gerät erstellt, wenn du klickst
 - Optionale Hinweise (aus, bis du sie einschaltest)
 - Lokaler Nutzungsverlauf (bis zu 90 Tage), Export und Sicherung
-- Englisch, Deutsch, Französisch, Spanisch, Portugiesisch und Japanisch (einige längere Hinweise zu Schätzungen gibt es nur auf Englisch)
+- Englisch, Deutsch, Französisch, Spanisch, Portugiesisch und Japanisch
 
 SO ENTSTEHEN DIE ZAHLEN
 Die Nutzungsbalken verwenden die Prozentwerte, die die Website für dein Konto meldet. Meldet sie keine Limits, gibt es keine Balken. Tokens zählt ein mitgelieferter allgemeiner Tokenizer, nicht der von Anthropic; die Werte sind daher ungefähr. Verbleibende Nachrichten, Tempo und Hinweise zu Stoßzeiten sind lokale Schätzungen. Sie können falsch sein, wenn Chats lang oder Anhänge groß sind oder das Modell wechselt.
@@ -25,7 +25,8 @@ DATENSCHUTZ
 - Sendet Chat- und Entwurfstext nie anderswohin; der offene Chat wird nur gespeichert, wenn du ihn herunterlädst, Entwurfstext nie
 - Keine eigenen Server und kein Tracking
 - Keine Werbung und keine gesponserten Inhalte
-- Einstellungen und Verlauf bleiben im Browser; der Verlauf kann Chat- und Konto-IDs sowie Projektnamen enthalten, und du kannst ihn löschen oder abschalten
+- Einstellungen, der letzte Messwert und der Verlauf bleiben im Browser; den Verlauf kannst du löschen oder abschalten
+- Gespeicherte Daten können Chat- und Konto-IDs, Projektnamen und, falls dein Konto sie meldet, Guthaben, Ausgaben und Namen von API-Schlüsseln enthalten (nie die Schlüssel selbst)
 - Benachrichtigungen sind optional und werden nur angefragt, wenn du einen Hinweis einschaltest oder eine Sicherung mit aktivierten Hinweisen importierst
 - Open Source: https://github.com/pauljones0/claude-counter
 

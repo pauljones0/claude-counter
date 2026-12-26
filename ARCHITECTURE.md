@@ -19,10 +19,9 @@ Four execution contexts share `storage.local`:
 Merge semantics for every shared key live in one pure module,
 `src/shared/storage.js` (`mergeStorageWrite`): history/profiles
 union-merge, snapshot/context/draft newer-wins (future timestamps
-clamped), forecast log dedupe-by-key, sponsored dismissal sticky,
-and a clear-history tombstone (`ccHistoryClearedAt`) so a stale
-tab's union-merge can never resurrect cleared points or chat contexts. Org switch
-and clear use `replace: true` (wholesale, no union; a clear empties the
+clamped), forecast log dedupe-by-key, and a clear-history tombstone
+(`ccHistoryClearedAt`) so a stale tab's union-merge can never resurrect
+cleared points or chat contexts. Org switch and clear use `replace: true` (wholesale, no union; a clear empties the
 profiles in storage, not the sender's copy of them), and the
 tombstone still applies to them. An org switch still merges
 `ccProfiles`, since one tab's copy may lack points other tabs stored.
@@ -50,8 +49,8 @@ serialized chain. `validateStorageWrite` holds the message contract
 Each stored object has a field allowlist (`FIELDS`), settings, reminder
 and fetch status included: a field it does not name is dropped.
 Every merge, `replace: true` included, ends in `enforcePrivacy`:
-no organization names, no profiles or chat IDs the user turned off,
-and a sticky sponsored dismissal. Writes from a claude.ai tab are marked
+no organization names, and no profiles or chat IDs the user turned
+off. Writes from a claude.ai tab are marked
 `fromPage` (the background sets it from the sender) and change only
 `PAGE_SETTINGS` within `ccSettings`. Once a day at worker start the
 background also drops history and chat contexts older than 90 days, and

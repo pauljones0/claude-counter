@@ -120,23 +120,6 @@ test('staleness and age formatting', () => {
 	assert.equal(shared.formatAge(null, now), 'never');
 });
 
-test('sponsored slot needs config, opt-in, and a reached limit', () => {
-	const on = { showSponsored: true };
-	const sponsor = { enabled: true, text: 'Example' };
-	const at = (pct, resetInMs) => ({ five_hour: { utilization: pct, resets_at: new Date(Date.now() + resetInMs).toISOString() }, seven_day: null });
-	const full = at(100, 3600000);
-	assert.equal(shared.shouldShowSponsored(full, on, sponsor), true);
-	assert.equal(shared.shouldShowSponsored(at(99.9, 3600000), on, sponsor), false);
-	assert.equal(shared.shouldShowSponsored(at(100, -1000), on, sponsor), false, 'limit already reset');
-	assert.equal(shared.shouldShowSponsored(usage(100, 10), on, sponsor), false, 'reset unknown');
-	assert.equal(shared.shouldShowSponsored({ buckets: [{ pct: 100, resets_at: full.five_hour.resets_at }] }, on, sponsor), true);
-	assert.equal(shared.shouldShowSponsored(full, null, sponsor), false);
-	assert.equal(shared.shouldShowSponsored(full, { ...on, sponsoredDismissed: true }, sponsor), false);
-	// Shipped config is disabled: placeholder never renders for users.
-	assert.equal(shared.SPONSORED.enabled, false);
-	assert.equal(shared.shouldShowSponsored(full, on), false);
-});
-
 test('crossedThresholds fires once per crossing', () => {
 	assert.deepEqual(shared.crossedThresholds(usage(70, 10), usage(85, 96)), [
 		{ key: 'five_hour', threshold: 80, pct: 85 },

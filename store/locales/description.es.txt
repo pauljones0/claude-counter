@@ -14,7 +14,7 @@ QUÉ INCLUYE
 - Botón de descarga que guarda el chat abierto como archivo Markdown, creado en tu dispositivo al hacer clic
 - Alertas opcionales (desactivadas hasta que las actives)
 - Historial de uso local (hasta 90 días), exportación y copia de seguridad
-- Inglés, alemán, francés, español, portugués y japonés (algunas notas de estimación más largas solo están en inglés)
+- Inglés, alemán, francés, español, portugués y japonés
 
 DE DÓNDE SALEN LOS NÚMEROS
 Las barras usan los porcentajes que el sitio indica para tu cuenta. Si no indica límites, no hay barras que mostrar. Los tokens se cuentan con un tokenizador de uso general incluido en la extensión, no con el de Anthropic, así que son aproximados. Los mensajes restantes, el ritmo y las notas sobre horas de mucha demanda son estimaciones locales. Pueden fallar si los chats son largos, los adjuntos son grandes o cambia el modelo.
@@ -25,7 +25,8 @@ PRIVACIDAD
 - Nunca envía el texto del chat ni del borrador a otro sitio; el chat abierto solo se guarda si lo descargas, y el texto del borrador nunca se guarda
 - Sin servidores propios y sin rastreo
 - Sin anuncios ni contenido patrocinado
-- Los ajustes y el historial se quedan en el navegador; el historial puede incluir identificadores de chat y de cuenta y nombres de proyectos, y puedes borrarlo o desactivarlo
+- Los ajustes, la última lectura y el historial se quedan en el navegador; puedes borrar o desactivar el historial
+- Los datos guardados pueden incluir identificadores de chat y de cuenta, nombres de proyectos y, si tu cuenta los indica, créditos, gastos y nombres de claves de API (nunca las claves)
 - Las notificaciones son opcionales y solo se piden si activas una alerta o importas una copia de seguridad con alertas activadas
 - Código abierto: https://github.com/pauljones0/claude-counter
 

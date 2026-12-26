@@ -48,9 +48,8 @@ Ordinary bugs belong in
   (`enforcePrivacy` in `src/shared/storage.js`), so a tab with older
   settings cannot undo them. With history off, no new history points are
   saved, except from a file you import in the popup. A claude.ai tab can
-  change only the two settings that have a control on the page
-  (`compactRow` and `sponsoredDismissed`), so it cannot turn history or
-  account records back on.
+  change only the one setting that has a control on the page
+  (`compactRow`), so it cannot turn history or account records back on.
 - After "Clear", writes that carry history, cost estimates, or a chat's ID
   from before it are filtered, so a tab left open cannot bring them back.
 - Private windows: the browser keeps the extension out unless you allow it
@@ -66,12 +65,9 @@ Ordinary bugs belong in
 - Page data reaches the DOM only as text, never as HTML. A test bans
   `innerHTML`, `outerHTML`, `srcdoc`, `DOMParser`, `eval`, and the other
   HTML-parsing and code-running calls listed in `test/guards.test.mjs`.
-- No ads or sponsored content are shown. The source has an unused module
-  for one, switched off by a constant in the code (`SPONSORED.enabled` in
-  `src/shared/usage.js`), with no setting or visible UI. Saved settings can
-  include its two unused keys, `showSponsored` (default `false`) and
-  `sponsoredDismissed`; neither can switch it on. The popup has no code
-  for it at all.
+- No ads or sponsored content are shown, and the package has no code that
+  could show any. `SPONSORED.enabled` in `src/shared/usage.js` is an
+  internal flag, off, that nothing reads.
 
 ## Threat model
 

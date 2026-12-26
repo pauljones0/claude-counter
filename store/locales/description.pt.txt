@@ -14,7 +14,7 @@ O QUE INCLUI
 - Botão de download que salva a conversa aberta como arquivo Markdown, criado no seu dispositivo quando você clica
 - Alertas opcionais (desativados até que você os ative)
 - Histórico de uso local (até 90 dias), exportação e backup
-- Inglês, alemão, francês, espanhol, português e japonês (algumas notas de estimativa mais longas estão só em inglês)
+- Inglês, alemão, francês, espanhol, português e japonês
 
 DE ONDE VÊM OS NÚMEROS
 As barras usam as porcentagens que o site informa para a sua conta. Se ele não informar limites, não há barras para mostrar. Os tokens são contados por um tokenizador de uso geral incluído na extensão, não pelo da Anthropic, por isso são aproximados. Mensagens restantes, ritmo e notas sobre horários de pico são estimativas locais. Elas podem errar quando as conversas são longas, os anexos são grandes ou o modelo muda.
@@ -25,7 +25,8 @@ PRIVACIDADE
 - Nunca envia o texto da conversa ou do rascunho para outro lugar; a conversa aberta só é salva se você a baixar, e o texto do rascunho nunca é salvo
 - Sem servidores próprios e sem rastreamento
 - Sem anúncios nem conteúdo patrocinado
-- As configurações e o histórico ficam no navegador; o histórico pode incluir identificadores de conversa e de conta e nomes de projetos, e você pode apagá-lo ou desativá-lo
+- As configurações, a última leitura e o histórico ficam no navegador; você pode apagar ou desativar o histórico
+- Os dados salvos podem incluir identificadores de conversa e de conta, nomes de projetos e, se a sua conta os informar, créditos, gastos e nomes de chaves de API (nunca as chaves)
 - As notificações são opcionais e só são solicitadas se você ativar um alerta ou importar um backup com alertas ativados
 - Código aberto: https://github.com/pauljones0/claude-counter
 

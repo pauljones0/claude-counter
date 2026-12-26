@@ -59,10 +59,28 @@ test('store descriptions: same facts, disclosures present, no unsupported markup
 });
 
 test('store descriptions: no word repeated past the Chrome spam guidance', () => {
-	const chrome = read('store/chrome/description.txt');
-	for (const word of ['claude', 'usage']) {
-		const uses = chrome.match(new RegExp(`\\b${word}\\b`, 'gi')).length;
-		assert.ok(uses <= 5, `"${word}" appears ${uses} times`);
+	// The product name and what it measures, in each language.
+	const words = { en: ['claude', 'usage'], de: ['claude', 'nutzung', 'limits'], es: ['claude', 'uso', 'límites'],
+		fr: ['claude', 'utilisation', 'limites'], ja: ['claude', '使用量', '上限'], pt: ['claude', 'uso', 'limites'] };
+	assert.deepEqual(Object.keys(words).sort(), readdirSync(new URL('_locales/', root)).sort());
+	for (const [loc, list] of Object.entries(words)) {
+		const text = read(loc === 'en' ? 'store/chrome/description.txt' : `store/locales/description.${loc}.txt`);
+		for (const word of list) {
+			// Japanese words have no spaces around them, so count those anywhere.
+			const re = /[^\p{Script=Latin}]/u.test(word) ? new RegExp(word, 'giu') : new RegExp(`(?<!\\p{L})${word}(?!\\p{L})`, 'giu');
+			const uses = (text.match(re) || []).length;
+			assert.ok(uses >= 1 && uses <= 5, `${loc}: "${word}" appears ${uses} times`);
+		}
+	}
+});
+
+test('store descriptions: saved account data and the cookie are disclosed in every language', () => {
+	const files = ['store/chrome/description.txt', 'store/firefox/description.txt',
+		...readdirSync(new URL('store/locales/', root)).map((f) => `store/locales/${f}`)];
+	for (const file of files) {
+		const bullets = read(file).split('\n').filter((l) => l.startsWith('- '));
+		assert.equal(bullets.filter((l) => l.includes('lastActiveOrg')).length, 1, `${file}: cookie`);
+		assert.equal(bullets.filter((l) => /API/.test(l)).length, 1, `${file}: API key names`);
 	}
 });
 
@@ -95,12 +113,25 @@ test('privacy policy: both copies match and carry the Limited Use statement', ()
 	assert.match(policy, /including the Limited Use requirements/);
 });
 
-test('Edge search terms stay within the store limits', () => {
-	const section = read('store/edge/LISTING.md').split('## Search terms')[1].split('\n## ')[0];
-	const terms = [...section.matchAll(/^- (.+)$/gm)].map((m) => m[1]);
-	assert.ok(terms.length > 0 && terms.length <= 7);
-	assert.ok(terms.every((t) => t.length <= 30));
-	assert.ok(terms.join(' ').split(/\s+/).length <= 21);
+test('Edge listing: every packaged locale has a description and search terms within the limits', () => {
+	const doc = read('store/edge/LISTING.md');
+	const rows = [...doc.matchAll(/^\| `(\w+)` \| `([^`]+)` \| (\w+) \|$/gm)].map((m) => m.slice(1));
+	const extra = read('build.sh').match(/for loc in \(([^)]*)\)/)[1].match(/\w+/g);
+	assert.deepEqual(rows.map(([loc]) => loc).sort(), [...readdirSync(new URL('_locales/', root)), ...extra].sort());
+	const sections = doc.split('\n### ').slice(1).map((s) => s.split('\n## ')[0]);
+	assert.deepEqual(sections.map((s) => s.split('\n')[0]).sort(), [...new Set(rows.map((r) => r[2]))].sort());
+	for (const [loc, file] of rows) {
+		assert.ok(loc === 'en' ? file === 'store/chrome/description.txt' : file.endsWith(`.${loc.split('_')[0]}.txt`), loc);
+		const { length } = read(file);
+		assert.ok(length >= 250 && length <= 10000, `${file}: ${length} characters`);
+	}
+	for (const section of sections) {
+		const terms = [...section.matchAll(/^- (.+)$/gm)].map((m) => m[1]);
+		assert.ok(terms.length > 0 && terms.length <= 7, section);
+		assert.equal(new Set(terms).size, terms.length);
+		assert.ok(terms.every((t) => t.length <= 30), section);
+		assert.ok(terms.join(' ').split(/\s+/).length <= 21, section);
+	}
 });
 
 test('store images have the size their filename promises', () => {
