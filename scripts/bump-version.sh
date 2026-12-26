@@ -104,3 +104,7 @@ print("\n".join(notes))
 PY
 
 echo "Version $VERSION synced. Review the diff, run tests, then commit."
+if [ -z "$NEXT" ]; then
+  echo "Before tagging, update README's published-version note, then run:"
+  echo "  node scripts/check-versions.mjs --release $VERSION"
+fi

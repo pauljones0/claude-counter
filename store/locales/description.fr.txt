@@ -2,7 +2,7 @@ Voyez ce qu’il vous reste de Claude sans quitter la conversation.
 
 Claude Counter est une extension de navigateur indépendante qui affiche vos limites d’utilisation sur claude.ai. Elle n’est pas affiliée à Anthropic.
 
-La fenêtre de l’extension affiche d’abord le nombre approximatif de messages restants, puis des barres discrètes pour la session (5 heures) et la semaine (7 jours), avec le pourcentage restant et l’heure de réinitialisation. Si la limite propre à un modèle est atteinte en premier, elle a sa propre barre. Dans la conversation, les mêmes barres apparaissent sous la zone de message, avec un nombre approximatif de tokens et un minuteur de cache.
+La fenêtre de l’extension affiche d’abord le nombre approximatif de messages restants, puis des barres discrètes pour la session (5 heures) et la semaine (7 jours), avec le pourcentage restant et l’heure de réinitialisation. Si la limite propre à un modèle est atteinte en premier, elle a sa propre barre. Dans la conversation, les mêmes barres apparaissent sous la zone de message, tandis qu’un nombre approximatif de tokens et un minuteur de cache s’affichent en haut.
 
 FONCTIONNALITÉS
 - Estimation des messages restants d’après votre propre utilisation récente

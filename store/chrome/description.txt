@@ -2,7 +2,7 @@ See how much Claude you have left, without leaving the chat.
 
 Claude Counter is an independent browser extension that shows your usage limits on claude.ai. It is not affiliated with Anthropic.
 
-The toolbar popup leads with roughly how many messages you have left, then quiet session (5-hour) and weekly (7-day) bars showing percent left and when each limit resets. If a per-model cap runs out first, it gets its own bar. In the chat, the same bars sit under the message box, with an approximate token count and a cache timer.
+The toolbar popup leads with roughly how many messages you have left, then quiet session (5-hour) and weekly (7-day) bars showing percent left and when each limit resets. If a per-model cap runs out first, it gets its own bar. In the chat, the same bars sit under the message box, and an approximate token count and a cache timer sit at the top.
 
 WHAT YOU GET
 - Rough messages-left estimate from your own recent usage

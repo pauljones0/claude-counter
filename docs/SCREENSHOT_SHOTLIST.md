@@ -16,7 +16,7 @@ The old store images were deleted. These are the faults not to repeat:
 | Old shots 1 and 4 showed the same popup (3 and 5 also repeated) | Five different views, below |
 | Old shot 4 said "Settings stay local" with Settings closed | Shot 5: Settings open |
 | The in-page image was a mock (old shot 2; formerly README too) | Shot 1: real claude.ai |
-| Reset clocks differed between in-page and popup images | Shots 1, 2, and 3: one session, clocks compared |
+| Reset clocks differed between in-page and popup images | Shots 1, 2, and 3: one session, reset times compared |
 | Promo tiles showed only icon and name | Part C: tiles built from shots 1 and 2 |
 
 ## Setup
@@ -102,9 +102,14 @@ each 2x original.
 - **State:** claude.ai in light theme, scratch chat open, session about
   30–70% left. Send a message, then capture within five minutes, while the
   cache timer is still counting.
-- **Must show:** session and weekly bars with reset times under the message
-  box; token count and "cached for" timer at the top of the chat.
-- **Reject if:** anything overlaps the message box, send button, or chat.
+- **Must show:** session and weekly bars under the message box, with one
+  "Resets in" time on the tighter limit; token count, "cached for" timer, and
+  download icon at the top of the chat. The row shows only one reset by
+  design (both only when both limits are used up).
+- **After capturing:** hover the bar that shows the reset and write down the
+  clock time in its tooltip. The row itself shows only the countdown.
+- **Reject if:** anything overlaps the message box, send button, or chat, or
+  a tooltip is open.
 - **Caption:** Session and weekly limits, right under the message box.
 
 ### Shot 2: popup, default view (light)
@@ -114,21 +119,23 @@ each 2x original.
   between. Popup theme Light. Details and Settings closed.
 - **Must show:** messages-left line, both bars with reset times, "Updated"
   line, and the toolbar badge.
-- **Reject if:** a percentage or reset clock time differs from shot 1.
-  ("Resets in 1h 04m" may drop by a minute or two; the clock time may not
-  change.) If they differ, retake both.
+- **Reject if:** a percentage differs from shot 1, or the popup's clock time
+  for the same limit differs from the one you wrote down. ("Resets in
+  1h 04m" may drop by a minute or two; the clock time may not change.) If
+  they differ, retake both.
 - **Caption:** About how many messages you have left, and when limits reset.
 
 ### Shot 3: dark theme, page and popup together
 
 - **File:** `screenshot-3-1280x800.png`
 - **State:** straight after shot 2, no message sent in between. Set claude.ai
-  to dark and the popup theme to Dark (Settings → Show → Popup theme; it does not
-  follow claude.ai), then close Settings. Popup open over the chat without
-  covering the bars.
+  to dark and the popup theme to Dark (Settings → Show → Popup theme; it does
+  not follow claude.ai), then close Settings. Popup open over the chat
+  without covering the bars.
 - **Must show:** the in-page bars and the popup in one frame, both dark.
-- **Reject if:** the two disagree on a percentage or reset time, or either
-  differs from shots 1 and 2. If so, retake all three.
+- **Reject if:** the two disagree on a percentage or on the countdown of the
+  limit the row shows, or either differs from shots 1 and 2 by more than the
+  minutes that passed. If so, retake all three.
 - **Caption:** Light and dark, on the page and in the popup.
 
 ### Shot 4: popup, Details open
@@ -144,21 +151,42 @@ each 2x original.
 ### Shot 5: popup, Settings open
 
 - **File:** `screenshot-5-1280x800.png`
-- **State:** both themes still Light. Settings open, Details closed, scrolled
-  so the Settings heading is near the top. Alerts off (the default).
-- **Must show:** the Show group, with Popup theme and Language, and as much of the
-  Alerts group as fits. Leave Details and forecast and Advanced closed.
-- **Reject if:** Settings is closed, or the view could pass for shot 2.
+- **State:** both themes still Light. Settings open, Details closed. Scroll
+  past the "Example on claude.ai" preview until the **Show** heading is at
+  the top of the popup. Alerts off (the default).
+- **Must show:** the Show group, with Popup theme and Language, and as much of
+  the Alerts group as fits. Leave Details and forecast and Advanced closed.
+- **Reject if:** Settings is closed, the view could pass for shot 2, or any
+  part of the "Example on claude.ai" preview is visible. That preview is a
+  drawing of claude.ai with sample values, not the real page.
 - **Caption:** Choose what to show. Settings stay in your browser.
 
 ## Part B: README image
 
-- **File:** `screenshot.png` (repo root)
-- Crop shot 1 to the lower chat, message box, and bars. Do not resize the
-  text or join separate captures.
-- Then update the README: change the alt text to describe the real numbers
-  and remove the "shown with demo data" line. Until then the README shows
-  the popup with demo data, labelled as such.
+Two crops of the shot 1 original, so the README shows both places the
+extension draws in. Do not resize them, and do not join them into one image.
+
+| File (repo root) | Shows | Size from 2x | Size from 1x | README `width` |
+|---|---|---|---|---|
+| `screenshot.png` | Lower chat, message box, usage bars | 1600x800 | 800x400 | 800 |
+| `screenshot-header.png` | Top of the chat: token count, cache timer, download icon | 1600x160 | 800x80 | 800 |
+
+`X` and `Y` are the crop's top-left corner in the shot 1 file. Pick them so
+nothing is cut off at the edges:
+
+```bash
+magick dist/captures/shot-1@2x.png -crop 1600x800+X+Y +repage -alpha off \
+  PNG24:screenshot.png
+magick dist/captures/shot-1@2x.png -crop 1600x160+X+Y +repage -alpha off \
+  PNG24:screenshot-header.png
+file screenshot.png screenshot-header.png   # must report the sizes above
+```
+
+Then update the README: show both images, write alt text with the real
+numbers, and remove the "shown with demo data" line. Until then the README
+shows the popup with demo data, labelled as such. Afterwards, do not run
+`node scripts/screenshots.mjs --readme`: it overwrites `screenshot.png` with
+the demo popup.
 
 ## Part C: promo tiles
 
@@ -172,7 +200,7 @@ Anthropic logo and no "official" wording.
 | **File** | `promo-small-440x280.png` | `promo-marquee-1400x560.png` |
 | **Left** | Icon, "Claude Counter" (about 40% of the width) | Icon, "Claude Counter", "See how much Claude you have left." (about 35%) |
 | **Right** | Shot 2 crop: messages-left line and session bar only | Shot 1 crop of the message box and bars, with the shot 2 popup in front |
-| **Check** | Percentage is readable at half size | Popup hides neither bar; clocks match |
+| **Check** | Percentage is readable at half size | Popup hides neither bar; percentages and countdown match |
 
 **Only 1x originals?**
 
@@ -190,7 +218,7 @@ through your limit to force one.
 | State | Window | Pass if |
 |---|---|---|
 | New chat, almost full limits | 1280x800 | Row is quiet; message box and send button are clear |
-| Mid-usage, cache timer running | 1280x800 | Percentages and reset times read at a glance; the tightest bar is accented |
+| Mid-usage, cache timer running | 1280x800 | Percentages and the reset time read at a glance; the tightest bar is accented |
 | Under 10% left | 1280x800 | Low bar is red; layout does not move |
 | Limit reached | 1280x800 | Reset time is clear; no sponsored line |
 | Mid-usage, narrow | 768 and 480 wide (DevTools device toolbar) | Row wraps; nothing is cut off or covered |
@@ -200,9 +228,9 @@ through your limit to force one.
 ## Final checks
 
 - [ ] Five store shots, five different views
-- [ ] Shots 1, 2, and 3 agree on percentages and reset clock times
+- [ ] Shots 1, 2, and 3 agree on percentages and reset times
 - [ ] Shots 1, 2, 4, and 5 are light; shot 3 is dark
-- [ ] Shot 5 shows Settings open
+- [ ] Shot 5 shows Settings open, without the "Example on claude.ai" preview
 - [ ] Every promo tile made shows real product UI
 - [ ] No private names, emails, IDs, or chat titles at full zoom
 - [ ] No sponsored line anywhere

@@ -7,8 +7,11 @@ Last updated: 2026-12-25
 - **We never receive your chats or personal data.** Claude Counter does
   not collect them, does not save the text of your chats, and does not
   send any of it to us or to anyone else. We run no servers.
-- **Everything stays in your browser.** Your settings and usage counters
-  are saved only on your own device.
+- **What it saves stays on your device.** That is your settings, usage
+  numbers and history, and labels such as account and chat ID codes, model
+  names, and project names. If your account reports them, it also includes
+  credits, spending, and the names of API keys. The full list is
+  [below](#what-is-saved-and-where).
 - **No tracking.** No analytics, no ads network, no tracking pixels, no
   account to create.
 
@@ -49,8 +52,8 @@ Saved in the browser's local extension storage, on your device only:
 - Recent cost estimates and how accurate they were.
 - A separate usage record for each Claude account you use, labeled with
   its ID code. It holds that account's latest reading, with the same
-  spending details and API key names, its history, and the size and ID code of
-  the last chat counted there. A record is deleted once its account has
+  spending details and API key names, its history, and the size and ID code
+  of the last chat counted there. A record is deleted once its account has
   not been used for 90 days, and turning this off deletes them all.
 
 If you close the small fallback pill on claude.ai, that choice is kept in
@@ -63,16 +66,20 @@ windows unless you allow them there. If you allow Claude Counter, what it
 saves from a private window goes into the same storage as everything else
 and is still there after that window closes.
 
-You can clear or turn off the history in the popup. Clearing removes the
-history of every account, the saved cost estimates, and the saved chat ID
-codes; the latest reading and your settings stay. A chat you still have open
-is counted, and its ID code saved, again. Turning it off stops
-new entries and stops saving chat ID codes; entries already saved stay
-until you clear them or they expire. A history or backup file you choose
-to import is still added, with any chat ID codes in it. Cost estimates and the latest reading
-are still saved, without chat ID codes. Removing the extension removes
-everything it saved in the browser. Files you exported are yours to keep
-or delete.
+### Clearing, turning off, and removing
+
+- **Clear the history** in the popup's Details. This removes the history of
+  every account, the saved cost estimates, and the saved chat ID codes. The
+  latest reading and your settings stay. A chat you still have open is
+  counted, and its ID code saved, again.
+- **Turn the history off** in Settings → Advanced. This stops new entries
+  and stops saving chat ID codes. Entries already saved stay until you clear
+  them or they expire. Cost estimates and the latest reading are still
+  saved, without chat ID codes.
+- **Import a file** and its history is added even while history is off, with
+  any chat ID codes in it.
+- **Remove the extension** and everything it saved in the browser is removed
+  too. Files you exported are yours to keep or delete.
 
 ## What goes over the network
 

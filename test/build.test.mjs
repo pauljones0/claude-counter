@@ -252,6 +252,25 @@ test('check-versions: names every file that disagrees', (t) => {
 	ok(check());
 });
 
+test('check-versions --release: README must name the version being released, or drop the note', (t) => {
+	const dir = sandbox(t);
+	const check = (readme, v = version) => {
+		writeFileSync(join(dir, 'README.md'), readme);
+		return sh(dir, `node scripts/check-versions.mjs --release ${v}`);
+	};
+	const readme = readFileSync(join(root, 'README.md'), 'utf8');
+	const note = (v) => `> **Published versions are older than this page.** The latest GitHub\n> release is ${v} and more.\n`;
+	ok(check(note(version)));
+	ok(check('# No note\n'));
+	assert.match(check(note('0.0.1')).stderr, /latest GitHub release is 0\.0\.1, not/);
+	assert.match(check('> **Published versions are older than this page.**\n').stderr, /unknown/);
+	assert.notEqual(check(note(version), '').status, 0, 'needs a version');
+	// The real note stays in a form the check can read.
+	if (readme.includes('Published versions are older')) {
+		assert.match(readme.replace(/\s*\n(?:> ?)?\s*/g, ' '), /latest GitHub release is \d+\.\d+\.\d+/);
+	}
+});
+
 test('release notes: the version section plus how to verify, or a failure', (t) => {
 	const dir = sandbox(t);
 	const notes = (text, v = '1.2.3') => {

@@ -29,44 +29,73 @@ npm run coverage                # optional, Node 22.8+: coverage, total and per-
 CI runs the same checks plus syntax, shellcheck and manifest validation,
 Mozilla's addons-linter, `npm test` on macOS, and a build on a second
 Ubuntu/Python version whose checksums must match. `build.sh` warns when the
-local zlib would give other checksums than the published ones. The packages are then used in four pinned
-browsers: current Chrome and Firefox, and the oldest version each manifest
-supports (`scripts/fetch-browser.sh`; update those pins by hand). Coverage
-counts all of `src/` except the vendored tokenizer, and `companion/`; load
-sources in tests with `runSource()` so they are measured.
+local zlib would give other checksums than the published ones.
+
+The packages are then used in four pinned browsers: current Chrome and
+Firefox, and the oldest version each manifest supports
+(`scripts/fetch-browser.sh`; update those pins by hand).
+
+Coverage counts all of `src/` except the vendored tokenizer, and
+`companion/`; load sources in tests with `runSource()` so they are measured.
 
 ## Releasing
 
-Pushing a `vX.Y.Z` tag triggers `.github/workflows/release.yml`: it
-runs the whole Test workflow, verifies the tag is on `main` and matches all
-manifests/`package.json`/CHANGELOG, rebuilds the Chrome `.zip` and Firefox
-`.xpi`, checks they are byte-identical to the tested ones, and creates a GitHub Release with both packages, `SHA256SUMS.txt`
-and a provenance attestation (`gh attestation verify <file> --repo
-pauljones0/claude-counter`). Published files are never replaced: a re-run
-that builds different bytes fails. It does not
-publish to the Chrome Web Store or Firefox AMO — store submission is
-manual, using the release artifacts.
+1. Update the "Published versions are older" note near the top of
+   `README.md`: the date, the latest GitHub release (the version you are
+   about to tag), and the Firefox Add-ons version. Remove the note once
+   nothing published is older.
+2. Set the version and date the changelog section:
 
-The notes come from the version's CHANGELOG section; the release fails if
-it is empty, if its heading has no date, or if `[Unreleased]` still has
-entries.
+   ```bash
+   scripts/bump-version.sh X.Y.Z
+   ```
 
-```bash
-scripts/bump-version.sh X.Y.Z
-git commit -am "vX.Y.Z: ..."
-git tag vX.Y.Z
-git push origin main vX.Y.Z
-```
+3. Check the result. This fails if a version field disagrees, or if the
+   README note still names an older GitHub release:
 
-Release a new version number, never `v0.5.0` or `v0.6.0`: those changelog
-sections are old milestones, and tagging one would publish the wrong notes.
-The next release is the section at the top marked `Unreleased`; the script
-fills in its date.
+   ```bash
+   node scripts/check-versions.mjs --release X.Y.Z
+   ```
 
-After a release, run `scripts/bump-version.sh --next X.Y.Z` with the next
-version and commit it. It turns the empty `[Unreleased]` section into
-`[X.Y.Z] - Unreleased`, where new entries go, and builds from source then
-report a different version from the published one.
+4. Commit, tag, and push:
+
+   ```bash
+   git commit -am "vX.Y.Z: ..."
+   git tag vX.Y.Z
+   git push origin main vX.Y.Z
+   ```
+
+5. Open the next version, and commit that too:
+
+   ```bash
+   scripts/bump-version.sh --next X.Y.Z
+   ```
+
+   This turns the empty `[Unreleased]` section into `[X.Y.Z] - Unreleased`,
+   where new entries go. Builds from source then report a different version
+   from the published one.
+6. Submit to the stores by hand, using the files from the GitHub Release and
+   the checklists in `store/*/LISTING.md`. Nothing here publishes to a
+   store. When a store version goes live, update the README note again.
+
+**Which version to use:** the next release is the changelog section at the
+top marked `Unreleased`. Never tag `v0.5.0` or `v0.6.0`: those sections are
+old milestones, and a tag would publish the wrong notes.
+
+**What the tag does:** `.github/workflows/release.yml`
+
+- runs the whole Test workflow;
+- checks that the tag is on `main` and matches every version field;
+- takes the release notes from the version's CHANGELOG section, and fails if
+  it is empty, has no date, or `[Unreleased]` still has entries;
+- rebuilds the Chrome `.zip` and Firefox `.xpi` and checks they are
+  byte-identical to the tested ones;
+- creates a GitHub Release with both packages, `SHA256SUMS.txt`, and a
+  provenance attestation (`gh attestation verify <file> --repo
+  pauljones0/claude-counter`).
+
+Published files are never replaced: a re-run that builds different bytes
+fails.
 
 ## Guidelines
 
@@ -75,12 +104,13 @@ report a different version from the published one.
   PRIVACY.md update in the same PR.
 - Pure logic goes in the matching `src/shared/` module with a test
   (load order: core -> usage -> i18n -> analytics -> advanced -> reliability
-  -> storage -> transfer -> events; `i18n-extension.js` follows i18n outside claude.ai pages;
-  see ARCHITECTURE.md). DOM work stays in
-  `src/content/ui.js`; storage merge semantics belong in
+  -> storage -> transfer -> events; `i18n-extension.js` follows i18n outside
+  claude.ai pages; see ARCHITECTURE.md).
+- DOM work stays in `src/content/ui.js`; storage merge semantics belong in
   `src/shared/storage.js`, never inline at a call site.
 - Docs and store copy describe what the code does today. Label estimates
-  as estimates, and update `store/*/description.txt`, `store/locales/`, and README together.
+  as estimates, and update `store/*/description.txt`, `store/locales/`, and
+  README together.
 - Never mock up claude.ai in an image. Real captures follow
   `docs/SCREENSHOT_SHOTLIST.md`; `node scripts/screenshots.mjs` only
   renders popup and welcome drafts with demo data into `dist/` (add

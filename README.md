@@ -11,13 +11,14 @@ Claude Counter is a small browser extension for [claude.ai](https://claude.ai).
 The popup leads with roughly how many messages you have left, then quiet
 session and weekly bars. If a per-model cap (for example Opus weekly) runs
 out first, it gets its own bar too. On claude.ai it adds the same bars under
-the message box, plus an approximate token count and a cache timer.
+the message box, and an approximate token count and a cache timer at the top
+of the chat.
 
 Independent tool, not affiliated with Anthropic.
 
 <img src="./screenshot.png" width="340" alt="Claude Counter popup with demo data: about 5 messages left, session 27% left, weekly 59% left">
 
-*The popup, shown with demo data.*
+*The popup, shown with demo data. What it adds to claude.ai is not pictured yet.*
 
 [Install](#install) · [Privacy](#privacy-local-only) ·
 [How the estimate works](#how-the-estimate-works-and-its-limits) ·
@@ -124,7 +125,7 @@ account reports them: [PRIVACY.md](./PRIVACY.md).
 - **Settings:** what to show, popup theme (auto/light/dark), language,
   and alerts up front, with Details and forecast and Advanced collapsed below.
 - **Languages:** English, German, French, Spanish, Portuguese, and
-  Japanese.
+  Japanese. Some longer estimate notes are English only.
 - **No ads or sponsored content.**
 - **Companions:** `companion/` has a local MCP server and a statusline
   command that read a snapshot you export from the popup. The
