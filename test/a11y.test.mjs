@@ -211,6 +211,31 @@ test('in-page UI: progressbars, tooltips and refresh are exposed to assistive te
 	assert.equal(ui.liveSpan.textContent, 'Session 27% left, Weekly 59% left');
 });
 
+test('in-page UI: at the limit, the bar value still follows the chosen display', () => {
+	const { ui } = makeUi('en-US');
+	const value = () => [ui.sessionBar.getAttribute('aria-valuenow'), ui.sessionBar.getAttribute('aria-valuetext'), ui.sessionBarFill.style.width];
+	ui.setUsage(usageAt(100, 41), Date.now());
+	assert.deepEqual(value(), ['0', '0% left', '0%']);
+	// The visible words stay "Limit reached"; the value must not.
+	ui.applySettings({ usageDisplay: 'used' });
+	assert.deepEqual(value(), ['100', '100% used', '100%']);
+});
+
+test('in-page UI: every keyboard stop in the row and header has a name', () => {
+	const { ui } = makeUi('en-US');
+	ui.setConversationMetrics({ totalTokens: 50000, contextLimit: 200000, cachedUntil: Date.now() + 60000 });
+	ui.setUsage({ ...usageAt(5, 4), buckets: [{ key: 'seven_day_opus', label: 'Opus', pct: 60, window_hours: 168 }] }, Date.now());
+	const all = [...ui.headerContainer.all(), ...ui.headerDisplay.all(), ...ui.usageLine.all()];
+	const name = (el) => el.getAttribute('aria-label')
+		|| all.find((x) => x.id && x.id === el.getAttribute('aria-labelledby'))?.textContent;
+	const stops = new Set(all.filter((el) => el.tabIndex === 0));
+	assert.ok(stops.size >= 7);
+	for (const el of stops) assert.ok(name(el), el.className || el.tagName);
+	assert.equal(name(ui.bucketGroup), 'Opus weekly');
+	assert.equal(name(ui.lengthGroup), '~50,000 tokens');
+	assert.match(name(ui.cachedDisplay), /^cached for 1m/);
+});
+
 test('in-page UI: the same message twice is still a change to a screen reader', () => {
 	const { ui } = makeUi('en-US');
 	const heard = [1, 2, 3].map(() => { ui._announce('Export failed.'); return ui.liveSpan.textContent; });

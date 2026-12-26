@@ -102,6 +102,9 @@
 	function setClass(el, className) {
 		if (el.className !== className) el.className = className;
 	}
+	function setAttr(el, name, value) {
+		if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+	}
 	function setTitle(el, title) {
 		if (el.title !== title) el.title = title;
 	}
@@ -676,6 +679,11 @@
 			this.lengthTooltip = makeTooltip('');
 			this.lengthGroup.setAttribute('role', 'group');
 			this.cachedDisplay.setAttribute('role', 'group');
+			// A focusable group is not named by its content on its own.
+			this.lengthDisplay.id = 'cc-length-text';
+			this.lengthGroup.setAttribute('aria-labelledby', this.lengthDisplay.id);
+			this.cachedDisplay.id = 'cc-cache-text';
+			this.cachedDisplay.setAttribute('aria-labelledby', this.cachedDisplay.id);
 			setupTooltip(
 				this.lengthGroup,
 				this.lengthTooltip
@@ -1067,7 +1075,7 @@
 				// The clock time is in the tooltip: the row stays one line.
 				const showReset = reset && (atLimit || (isTightest && !refused));
 				const state = atLimit ? `· ${this._t('limitReached')}` : plainPct(rawPct);
-				const changed = setText(span, `${label} ${state}${showReset ? ` · ${CC.shared.withoutClock(reset)}` : ''}`);
+				setText(span, `${label} ${state}${showReset ? ` · ${CC.shared.withoutClock(reset)}` : ''}`);
 				span.classList.toggle('cc-binding', !!isBinding);
 				// Under 10% left the label and the bar's outline turn red
 				// too, so an empty bar still reads as "used up".
@@ -1077,10 +1085,10 @@
 				// Fill IS the headline number (% left by default), never its opposite.
 				const shown = leadLeft ? 100 - rawPct : rawPct;
 				setWidth(fill, shown);
-				if (changed) { // both derive from the visible text
-					bar.setAttribute('aria-valuenow', String(Math.round(Math.max(0, Math.min(100, shown)))));
-					bar.setAttribute('aria-valuetext', plainPct(rawPct));
-				}
+				// Checked apart from the text: "Limit reached" reads the same
+				// whichever way the percentages count.
+				setAttr(bar, 'aria-valuenow', String(Math.round(Math.max(0, Math.min(100, shown)))));
+				setAttr(bar, 'aria-valuetext', plainPct(rawPct));
 				// Same colour rule as the popup: tightest bar accent,
 				// any bar under 10% left red, the rest charcoal.
 				const fillClass = `cc-bar__fill${isTightest ? ' binding' : ''}${low ? ' low' : ''}`;
@@ -1131,7 +1139,7 @@
 			this.bucketGroup?.classList.toggle('cc-hidden', !modelBind);
 			if (modelBind) {
 				const name = this._capName(modelBind);
-				if (this.bucketBar.getAttribute?.('aria-label') !== name) this.bucketBar.setAttribute('aria-label', name);
+				for (const el of [this.bucketGroup, this.bucketBar]) setAttr(el, 'aria-label', name);
 				applyWindow(this.bucketGroup, this.bucketUsageSpan, this.bucketBar, this.bucketBarFill, this.bucketTooltip,
 					name, { utilization: modelBind.pct, resets_at: modelBind.resets_at }, !this._isLoneCap(usage), true);
 			}

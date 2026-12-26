@@ -415,6 +415,7 @@ function openRow({ pathname } = {}) {
 	class Node extends El {
 		constructor(tag) { super(tag); this.tabIndex = -1; }
 		hasAttribute(k) { return k in this.attributes; }
+		getAttribute(k) { return this.attributes[k] ?? null; }
 	}
 	const body = new Node('body');
 	const context = vm.createContext({
@@ -582,6 +583,22 @@ test('settings undo and refused fields: focus, announcements and error links', a
 		assert.match(html.match(new RegExp(`<input id="${field}"[^>]*>`))[0], new RegExp(`aria-describedby="${status}"`));
 		assert.ok(html.includes(`<p id="${status}"`));
 	}
+});
+
+test('popup: messages already on screen follow a language change', async () => {
+	const { $ } = await openPopup({ permissions: { request: async () => false } });
+	$('alert-thresholds').value = 'abc';
+	await $('alert-thresholds').fire('change');
+	await $('reset-alert').fire('click'); // refused: leaves the note
+	assert.match($('thresholds-status').textContent, /^Not saved/);
+	assert.match($('notify-status').textContent, /^Notifications are not allowed/);
+	$('language').value = 'de';
+	await $('language').fire('change');
+	assert.match($('thresholds-status').textContent, /^Nicht gespeichert/);
+	assert.equal($('thresholds-status').hidden, false);
+	assert.equal($('alert-thresholds').value, 'abc');
+	assert.match($('notify-status').textContent, /^Benachrichtigungen sind nicht erlaubt/);
+	assert.match(read('src/popup/popup.html'), /<button id="reset-alert"[^>]*aria-describedby="reset-alert-note"/);
 });
 
 test('settings undo that cannot be saved stays available', async () => {

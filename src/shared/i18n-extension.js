@@ -11,8 +11,6 @@
 	if (!shared?.addStrings) throw new Error('ClaudeCounter i18n-extension.js loaded before: i18n.js');
 	shared.addStrings({
 		en: {
-			paceOnTrack: "On track",
-			paceSpare: "On track · {spare} to spare",
 			settingsPreview: "Example on claude.ai. Follows your settings.",
 			previewNothing: "Nothing from Claude Counter is shown on claude.ai.",
 			settings: "Settings",
@@ -296,8 +294,6 @@
 			chatVsFresh: "In your open chat. About {n} in a new one.",
 		},
 		de: {
-			paceOnTrack: "Im Plan",
-			paceSpare: "Im Plan · {spare} Puffer",
 			settingsPreview: "Beispiel auf claude.ai. Folgt deinen Einstellungen.",
 			previewNothing: "Von Claude Counter wird nichts auf claude.ai angezeigt.",
 			settings: "Einstellungen",
@@ -581,9 +577,7 @@
 			chatVsFresh: "In deinem offenen Chat. Etwa {n} in einem neuen.",
 		},
 		fr: {
-			paceOnTrack: "Bon rythme",
-			paceSpare: "Bon rythme · {spare} de marge",
-			settingsPreview: "Exemple sur claude.ai. Suit vos réglages.",
+			settingsPreview: "Exemple sur claude.ai. Suit vos paramètres.",
 			previewNothing: "Rien de Claude Counter n’est affiché sur claude.ai.",
 			settings: "Paramètres",
 			history: "Historique",
@@ -726,7 +720,7 @@
 			copyFailed: "Échec de la copie. Réessayez.",
 			summaryCopied: "Résumé copié.",
 			diagnosticsCopied: "Diagnostic copié (expurgé).",
-			backupExported: "Sauvegarde exportée (réglages, historique, comptes).",
+			backupExported: "Sauvegarde exportée (paramètres, historique, comptes).",
 			creditsLine: "Crédits : {details}",
 			creditsBalance: "solde {amount}",
 			creditsSpent: "dépensé {amount}",
@@ -866,8 +860,6 @@
 			chatVsFresh: "Dans votre chat ouvert. Environ {n} dans un nouveau.",
 		},
 		es: {
-			paceOnTrack: "Buen ritmo",
-			paceSpare: "Buen ritmo · {spare} de margen",
 			settingsPreview: "Ejemplo en claude.ai. Sigue tus ajustes.",
 			previewNothing: "No se muestra nada de Claude Counter en claude.ai.",
 			settings: "Ajustes",
@@ -976,7 +968,7 @@
 			backupImported: "Copia importada: historial combinado, ajustes reemplazados.",
 			backupBad: "Ese archivo no es una copia de Claude Counter.",
 			importTooLarge: "Ese archivo es demasiado grande.",
-			notifyDenied: "Notificaciones no permitidas: las alertas siguen desactivadas.",
+			notifyDenied: "Notificaciones no permitidas: los avisos siguen desactivados.",
 			welcomeHeadline: "Mira cuánto Claude te queda.",
 			welcomePin: "Fíjalo",
 			welcomePinBody: "Pieza de puzle → fija Claude Counter. La insignia 27 significa 27 % restante; W27 es la semana, otra letra, el límite de un modelo.",
@@ -1151,8 +1143,6 @@
 			chatVsFresh: "En tu chat abierto. Unos {n} en uno nuevo.",
 		},
 		pt: {
-			paceOnTrack: "Bom ritmo",
-			paceSpare: "Bom ritmo · {spare} de folga",
 			settingsPreview: "Exemplo no claude.ai. Segue as suas configurações.",
 			previewNothing: "Nada do Claude Counter é mostrado no claude.ai.",
 			settings: "Configurações",
@@ -1436,8 +1426,6 @@
 			chatVsFresh: "No seu chat aberto. Cerca de {n} em um novo.",
 		},
 		ja: {
-			paceOnTrack: "順調",
-			paceSpare: "順調 · {spare} の余裕",
 			settingsPreview: "claude.ai での表示例。設定に合わせて変わります。",
 			previewNothing: "claude.ai には Claude Counter の表示がありません。",
 			settings: "設定",
