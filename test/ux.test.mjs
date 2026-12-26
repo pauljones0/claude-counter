@@ -372,6 +372,34 @@ test('floating pill: shows, retries on click and timer, and stays closed once cl
 	assert.equal(pill.isVisible(), false, 'closed until the page reloads');
 });
 
+test('floating pill: marks low and limit states, and yields to a side panel', () => {
+	let under;
+	const block = (left, right, panel = false) => ({ closest: () => (panel ? {} : null), getBoundingClientRect: () => ({ left, right }) });
+	class Node extends El {
+		attachShadow() { this.root = new El(); return this.root; }
+		getBoundingClientRect() { return { left: 1388, right: 1588, top: 860, bottom: 888, width: 200 }; }
+	}
+	let made = null;
+	const context = vm.createContext({
+		innerWidth: 1600, setInterval: () => 1, clearInterval() {},
+		document: { body: { appendChild: (el) => { made = el; } }, contains: () => true, createElement: (tag) => new Node(tag),
+			elementsFromPoint: () => [made, under] }
+	});
+	runSource('src/content/ui-floating.js', context);
+	const pill = context.ClaudeCounter.floating.createFloatingPill();
+	const visibility = (el) => { under = el; pill.show('Session 5% left', '', '', 'low'); return made.style.visibility; };
+	assert.equal(visibility(block(288, 1600)), ''); // the page's own backdrop
+	assert.equal(made.attributes['data-level'], 'low');
+	assert.equal(visibility(block(900, 1600)), 'hidden'); // a right-hand panel
+	assert.equal(visibility(block(0, 1600, true)), 'hidden'); // something interactive
+	assert.equal(visibility(block(460, 1400)), 'hidden'); // message text
+	assert.equal(visibility(block(0, 1585)), ''); // free again, beside a scrollbar
+	pill.update('Session · Limit reached', 'limit');
+	assert.equal(made.attributes['data-level'], 'limit');
+	pill.update('Session 90% left');
+	assert.equal(made.attributes['data-level'], '');
+});
+
 test('early bridge: injects the packaged page script once', () => {
 	const added = [];
 	const context = vm.createContext({
@@ -434,7 +462,7 @@ function openRow({ pathname } = {}) {
 	CC.floating = { createFloatingPill: () => ({ show: (t) => pill.push(t), hide: () => pill.push(null), setDark() {}, isVisible: () => false }) };
 	const ui = new CC.ui.CounterUI();
 	ui.initialize();
-	return { ui, pill, timers, advance: (ms) => { at += ms; }, keydown: (e) => { for (const fn of [...keyListeners]) fn(e); } };
+	return { ui, pill, timers, page: context, advance: (ms) => { at += ms; }, keydown: (e) => { for (const fn of [...keyListeners]) fn(e); } };
 }
 const isShown = (el) => !el.classList.contains('cc-hidden') && !el.classList.contains('cc-outranked');
 
@@ -445,7 +473,8 @@ test('in-page: a refused message says Limit reached with one reset, until a newe
 	advance(1000);
 	ui.setRefused({ at: now + 1000, resetsAtMs: now + 7200000 });
 	assert.ok(isShown(ui.staleSpan));
-	assert.match(ui.staleSpan.textContent, /^Limit reached · Resets in (?:1h 59m|2h 00m)/);
+	assert.match(ui.staleSpan.textContent, /^Limit reached · Resets in (?:1h 59m|2h 00m)$/);
+	assert.match(ui.staleSpan.title, /\(.*\d.*\)$/); // the clock time is one hover away
 	assert.equal(ui.sessionUsageSpan.textContent, 'Session 60% left');
 	assert.match(ui.liveSpan.textContent, /^Limit reached/);
 	ui.setUsage(ui.lastUsage, now + 2000);
@@ -789,6 +818,43 @@ test('in-page: a collapsed row is never blank once every window has reset', () =
 	assert.ok(!ui.weeklyGroup.classList.contains('cc-tightest'));
 	assert.match(ui.sessionUsageSpan.textContent, /Reset due/);
 	assert.ok(isShown(ui.sessionGroup));
+});
+
+test('in-page: a collapsed row keeps red notes, and refresh while the numbers need one', () => {
+	const css = read('src/styles.css');
+	assert.match(css, /\.cc-usageRow--compact \.cc-pace:not\(\.cc-pace--risk\)/);
+	assert.match(css, /\.cc-usageRow--compact:not\(\.cc-usageRow--refreshDue\) \.cc-refresh/);
+	const { ui, advance } = openRow();
+	const due = () => ui.usageLine.classList.contains('cc-usageRow--refreshDue');
+	ui.applySettings({ compactRow: true });
+	ui.setUsage(usageSnap(40, 20).usage, now);
+	assert.ok(!due());
+	advance(3 * 86400000); // every window over
+	ui.setUsage(ui.lastUsage, now + 3 * 86400000); // fresh, so only the reset asks
+	assert.ok(due());
+	const failed = openRow().ui;
+	failed.setUsage(usageSnap(40, 20).usage, now);
+	failed._setRefreshFailed(true);
+	assert.ok(failed.usageLine.classList.contains('cc-usageRow--refreshDue'));
+});
+
+test('in-page tooltips: without room below they clear the whole message box', () => {
+	const { ui, page } = openRow();
+	const { sessionGroup: group, sessionTooltip: tip } = ui;
+	const rect = (top, height) => ({ left: 100, top, bottom: top + height, width: 100, height });
+	group.getBoundingClientRect = () => rect(740, 20);
+	tip.getBoundingClientRect = () => rect(0, 60);
+	group.matches = () => true;
+	const composer = { getBoundingClientRect: () => rect(600, 170) };
+	group.closest = () => ({ closest: () => composer });
+	const topAt = (innerHeight) => {
+		Object.assign(page, { innerHeight, innerWidth: 1200 });
+		group.listeners.blur[0]();
+		group.listeners.focus[0]();
+		return tip.style.top;
+	};
+	assert.equal(topAt(900), '768px'); // room below the row
+	assert.equal(topAt(800), '532px'); // above the draft, not on it
 });
 
 test('in-page tooltips: not for clicks, drags or a return to the tab; typing closes them', () => {

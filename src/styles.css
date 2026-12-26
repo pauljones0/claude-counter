@@ -7,12 +7,13 @@
  * text colour.
  */
 
-/* Accent marks the tightest bar; risk (a cooler red, plus an outline and
+/* Same values as the popup's --track, --accent-text and --status-risk;
+   dom.test.mjs fails if they drift. Accent marks the tightest bar; risk (a cooler red, plus an outline and
    red label, so never hue alone) only under 10% left. */
 .cc-header, .cc-usageRow, .cc-tooltip {
 	--cc-ink: #201f1c;
-	--cc-track: #e0dacb;
-	--cc-accent: #c15f3c;
+	--cc-track: #c9bfa6;
+	--cc-accent: #a34a2c;
 	--cc-risk: #a3122f;
 	--cc-watch: #8a5a00;
 	--cc-tip-bg: #ffffff;
@@ -20,7 +21,7 @@
 }
 .cc-header[data-cc-theme="dark"], .cc-usageRow[data-cc-theme="dark"], .cc-tooltip[data-cc-theme="dark"] {
 	--cc-ink: #f3f0e8;
-	--cc-track: #4d4a40;
+	--cc-track: #575448;
 	--cc-accent: #e69579;
 	--cc-risk: #ff8092;
 	--cc-watch: #e0a458;
@@ -46,9 +47,9 @@
 	font-variant-numeric: tabular-nums;
 }
 .cc-lengthGroup { display: inline-flex; align-items: center; gap: 8px; }
-/* Narrow: the count and the timer stay, their extras go. */
+/* Narrow: the count and the timer stay, the bar goes. */
 @media (max-width: 640px) {
-	.cc-miniWrap, .cc-cachePenalty { display: none; }
+	.cc-miniWrap { display: none; }
 }
 
 /* Usage row: limits, at most one note, two quiet buttons */
@@ -85,11 +86,12 @@
 .cc-binding { font-weight: 600; }
 .cc-lowText { color: var(--cc-risk); font-weight: 600; }
 
-/* Collapsed: the tightest limit as text, plus anything urgent. */
+/* Collapsed: the tightest limit as text, plus anything urgent, and
+   the refresh button while the numbers need one. */
 .cc-usageRow--compact .cc-bar,
-.cc-usageRow--compact .cc-refresh,
+.cc-usageRow--compact:not(.cc-usageRow--refreshDue) .cc-refresh,
 .cc-usageRow--compact .cc-buckets,
-.cc-usageRow--compact .cc-pace,
+.cc-usageRow--compact .cc-pace:not(.cc-pace--risk),
 .cc-usageRow--compact .cc-presend:not(.cc-pace--risk),
 .cc-usageRow--compact .cc-usageGroup:not(.cc-tightest) { display: none; }
 

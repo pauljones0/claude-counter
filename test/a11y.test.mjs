@@ -382,7 +382,7 @@ test('in-page row: old numbers are a caution, a refused message is red', () => {
 	const { ui } = makeUi('en-US');
 	const red = () => ui.staleSpan.classList.contains('cc-pace--risk');
 	ui.setUsage(usageAt(55, 41), Date.now() - 5 * 3600000);
-	assert.match(ui.staleSpan.textContent, /^old numbers/);
+	assert.match(ui.staleSpan.textContent, /^Old numbers/);
 	assert.equal(red(), false);
 	ui.setRefused({ at: Date.now(), resetsAtMs: Date.now() + 3600000 });
 	assert.match(ui.staleSpan.textContent, /^Limit reached/);

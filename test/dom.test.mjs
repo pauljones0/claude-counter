@@ -578,6 +578,9 @@ test('visual craft: in-page bars keep a width, chart colours match legends, them
 	// an emptied bar keeps a red outline.
 	const all = (css, name) => [...css.matchAll(new RegExp(`--${name}: (#\\w{6})`, 'g'))].map((m) => m[1]);
 	assert.deepEqual([...new Set(all(popup, 'status-risk'))], all(content, 'cc-risk'));
+	// One palette: the page row and the popup share track and accent too.
+	assert.deepEqual([...new Set(all(popup, 'track'))], all(content, 'cc-track'));
+	assert.deepEqual([...new Set(all(popup, 'accent-text'))], all(content, 'cc-accent'));
 	assert.match(content, /\.cc-bar--low \{ box-shadow: inset [^}]*--cc-risk/);
 	assert.match(popup, /\.bar:has\(> \.fill\.low\) \{ box-shadow: inset [^}]*--status-risk/);
 	// Sparkline strokes use the same tokens as their legend words.

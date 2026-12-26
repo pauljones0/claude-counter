@@ -31,6 +31,8 @@
 
 	/** A model cap earns a third bar only once half of it is gone. */
 	const CAP_BAR_MIN_PCT = 50;
+	/** The message box as a whole, draft and Send included. */
+	const COMPOSER = '[data-testid="chat-input-grid-container"], form, fieldset';
 	/** Hovering past the row must not pop anything open. */
 	const TOOLTIP_DELAY_MS = 350;
 	/** How long a "could not ..." message stays before the row is quiet again. */
@@ -89,6 +91,14 @@
 		return nearby || composer;
 	}
 
+	/** Top edge a tooltip has to clear when it opens upwards: the message
+	 * box for the usage row, else just the trigger. */
+	function clearTop(element, rect) {
+		const row = element.closest?.('.cc-usageRow');
+		const box = row && (row.closest(COMPOSER) || row.previousElementSibling);
+		return box ? Math.min(rect.top, box.getBoundingClientRect().top) : rect.top;
+	}
+
 	/** Write text/title only when changed: equal writes still dirty the DOM. */
 	function setText(el, text) {
 		if (el.textContent === text) return false;
@@ -130,6 +140,7 @@
 		tooltip.id = tooltip.id || `cc-tooltip-${++tooltipSeq}`;
 		element.setAttribute('aria-describedby', tooltip.id);
 
+		let lifted = false; // opened above the message box, further away
 		let onKey;
 		const hide = () => {
 			tooltip.style.opacity = '0';
@@ -147,16 +158,17 @@
 			// Read both before writing, so showing it forces one layout at most.
 			const rect = element.getBoundingClientRect();
 			const tipRect = tooltip.getBoundingClientRect();
+			// Below first. Without room there, above the whole message box:
+			// right above the row are Send and the draft.
+			let top = rect.bottom + 8;
+			lifted = top + tipRect.height > window.innerHeight - 8;
+			if (lifted) top = Math.max(8, clearTop(element, rect) - tipRect.height - 8);
 			tooltip.style.visibility = 'visible';
 			tooltip.style.opacity = '1';
 
 			let left = rect.left + rect.width / 2;
 			if (left + tipRect.width / 2 > window.innerWidth) left = window.innerWidth - tipRect.width / 2 - 10;
 			if (left - tipRect.width / 2 < 0) left = tipRect.width / 2 + 10;
-
-			// Below first: above the usage row are Send and the draft.
-			let top = rect.bottom + 8;
-			if (top + tipRect.height > window.innerHeight - 8) top = Math.max(8, rect.top - tipRect.height - 8);
 
 			tooltip.style.left = `${left}px`;
 			tooltip.style.top = `${top}px`;
@@ -172,7 +184,7 @@
 			if (e.pointerType !== 'mouse') return;
 			clearTimeout(showTimer);
 			clearTimeout(hideTimer);
-			hideTimer = setTimeout(hide, 200);
+			hideTimer = setTimeout(hide, lifted ? 600 : 200);
 		};
 
 		let clicked = false; // the last press was a mouse button
@@ -307,6 +319,12 @@
 		 * with both used up the one that resets last. */
 		_tightestWindow(usage) {
 			return CC.shared?.bindingUsage({ five_hour: usage?.five_hour, seven_day: usage?.seven_day })?.key || null;
+		}
+
+		/** Every reported limit is past its reset: only "Reset due" is left. */
+		_allEnded(usage = this.lastUsage) {
+			return !!(usage?.five_hour?.ended || usage?.seven_day?.ended)
+				&& !this._tightestWindow(usage) && !this._rowCap(usage);
 		}
 
 		/** Some accounts report model caps and no session/weekly window. */
@@ -451,7 +469,7 @@
 			if (!CC.floating) return;
 			// Bars turned off, nothing to say, or a page without a message
 			// box (settings, chat list): no pill either.
-			const text = this._floatingText();
+			const { text, level } = this._floatingState();
 			if (!text || this.settings?.showUsageBars === false || !this._expectsComposer()) {
 				this.floating?.hide();
 				return;
@@ -462,20 +480,21 @@
 					hideLabel: () => this._t('pillHide')
 				});
 			}
-			this.floating.show(text, CC.shared?.t ? `Claude Counter: ${CC.shared.t('pillRetry', this._locale())}` : this._t('floatingTip'), this._locale());
+			this.floating.show(text, CC.shared?.t ? `Claude Counter: ${CC.shared.t('pillRetry', this._locale())}` : this._t('floatingTip'), this._locale(), level);
 			if (globalThis.document) this.floating.setDark(this._isDark());
 		}
 
 		/** The tightest limit only: the pill floats over the page. */
-		_floatingText() {
+		_floatingState() {
 			const refused = this._refusedText();
-			if (refused) return refused;
+			if (refused) return { text: refused, level: 'limit' };
 			const cap = this._rowCap(); // tighter than both windows, or null
 			const key = this._tightestWindow(this.lastUsage);
-			if (!cap && !key) return '';
+			if (!cap && !key) return { text: '', level: '' };
 			const name = cap ? cap.label : this._t(key === 'five_hour' ? 'inpageSession' : 'inpageWeekly');
 			const pct = cap ? cap.pct : this.lastUsage[key].utilization;
-			return pct >= 100 ? `${name} · ${this._t('limitReached')}` : `${name} ${this._pct(pct)}`;
+			return pct >= 100 ? { text: `${name} · ${this._t('limitReached')}`, level: 'limit' }
+				: { text: `${name} ${this._pct(pct)}`, level: 100 - pct < 10 ? 'low' : '' };
 		}
 
 		_initUsageLine() {
@@ -485,52 +504,26 @@
 			this.usageLine.setAttribute('data-cc', 'usage');
 			this.usageLine.setAttribute('role', 'group');
 
-			this.sessionUsageSpan = document.createElement('span');
-			this.sessionUsageSpan.className = 'cc-usageText';
-
-			this.sessionBar = document.createElement('div');
-			this.sessionBar.className = 'cc-bar cc-bar--usage';
-			initProgressbar(this.sessionBar);
-			this.sessionBarFill = document.createElement('div');
-			this.sessionBarFill.className = 'cc-bar__fill';
-			this.sessionBar.appendChild(this.sessionBarFill);
-
-			this.weeklyUsageSpan = document.createElement('span');
-			this.weeklyUsageSpan.className = 'cc-usageText';
-
-			this.weeklyBar = document.createElement('div');
-			this.weeklyBar.className = 'cc-bar cc-bar--usage';
-			initProgressbar(this.weeklyBar);
-			this.weeklyBarFill = document.createElement('div');
-			this.weeklyBarFill.className = 'cc-bar__fill';
-			this.weeklyBar.appendChild(this.weeklyBarFill);
-
-			this.sessionGroup = document.createElement('div');
-			this.sessionGroup.setAttribute('role', 'group');
-			this.sessionGroup.className = 'cc-usageGroup';
-			this.sessionGroup.appendChild(this.sessionUsageSpan);
-			this.sessionGroup.appendChild(this.sessionBar);
-
-			this.weeklyGroup = document.createElement('div');
-			this.weeklyGroup.setAttribute('role', 'group');
-			this.weeklyGroup.className = 'cc-usageGroup cc-usageGroup--weekly';
-			this.weeklyGroup.appendChild(this.weeklyUsageSpan);
-			this.weeklyGroup.appendChild(this.weeklyBar);
-
-			// A model cap that runs out first: same shape as the windows.
-			this.bucketGroup = document.createElement('div');
-			this.bucketGroup.setAttribute('role', 'group');
-			this.bucketGroup.className = 'cc-usageGroup cc-hidden';
-			this.bucketUsageSpan = document.createElement('span');
-			this.bucketUsageSpan.className = 'cc-usageText';
-			this.bucketBar = document.createElement('div');
-			this.bucketBar.className = 'cc-bar cc-bar--usage';
-			initProgressbar(this.bucketBar);
-			this.bucketBarFill = document.createElement('div');
-			this.bucketBarFill.className = 'cc-bar__fill';
-			this.bucketBar.appendChild(this.bucketBarFill);
-			this.bucketGroup.appendChild(this.bucketUsageSpan);
-			this.bucketGroup.appendChild(this.bucketBar);
+			// The bucket is a model cap that runs out first: same shape.
+			for (const name of ['session', 'weekly', 'bucket']) {
+				const span = document.createElement('span');
+				span.className = 'cc-usageText';
+				const bar = document.createElement('div');
+				bar.className = 'cc-bar cc-bar--usage';
+				initProgressbar(bar);
+				const fill = document.createElement('div');
+				fill.className = 'cc-bar__fill';
+				bar.appendChild(fill);
+				const group = document.createElement('div');
+				group.setAttribute('role', 'group');
+				group.className = 'cc-usageGroup';
+				group.appendChild(span);
+				group.appendChild(bar);
+				this.usageLine.appendChild(group);
+				Object.assign(this, { [`${name}UsageSpan`]: span, [`${name}Bar`]: bar,
+					[`${name}BarFill`]: fill, [`${name}Group`]: group });
+			}
+			this.bucketGroup.classList.add('cc-hidden');
 
 			this.bucketSpan = document.createElement('span');
 			this.bucketSpan.className = 'cc-usageText cc-buckets cc-hidden';
@@ -566,9 +559,6 @@
 			this.rowActions.appendChild(this.refreshButton);
 			this.rowActions.appendChild(this.compactButton);
 
-			this.usageLine.appendChild(this.sessionGroup);
-			this.usageLine.appendChild(this.weeklyGroup);
-			this.usageLine.appendChild(this.bucketGroup);
 			// The note and the buttons wrap as one, so neither is stranded.
 			this.rowEnd = document.createElement('div');
 			this.rowEnd.className = 'cc-rowEnd';
@@ -641,14 +631,15 @@
 		}
 
 		/** "Limit reached · Resets in ...", or '' once a newer reading or
-		 * the reset has overtaken it, or a window already says it. */
-		_refusedText() {
+		 * the reset has overtaken it, or a window already says it. The
+		 * clock time is left to the note's title. */
+		_refusedText({ clock = false } = {}) {
 			const r = this.refused;
 			if (!r || !CC.shared || r.at < (this.usageUpdatedAtMs || 0)
 				|| (r.resetsAtMs && r.resetsAtMs <= Date.now())
 				|| CC.shared.bindingUsage(this.lastUsage)?.pct >= 100) return '';
-			return [this._t('limitReached'), r.resetsAtMs
-				? CC.shared.resetLabel(r.resetsAtMs, Date.now(), this._locale()) : ''].filter(Boolean).join(' · ');
+			const reset = r.resetsAtMs ? CC.shared.resetLabel(r.resetsAtMs, Date.now(), this._locale()) : '';
+			return [this._t('limitReached'), clock ? reset : CC.shared.withoutClock(reset)].filter(Boolean).join(' · ');
 		}
 
 		_usageSummary() {
@@ -825,7 +816,12 @@
 		_renderStale() {
 			if (!this.staleSpan || !CC.shared) return;
 			// Red only for a refused message; old numbers are a caution.
-			this.staleSpan.classList.toggle('cc-pace--risk', !this.reloadNeeded && !!this._refusedText());
+			const refused = !this.reloadNeeded && this._refusedText();
+			this.staleSpan.classList.toggle('cc-pace--risk', !!refused);
+			setTitle(this.staleSpan, refused ? this._refusedText({ clock: true }) : '');
+			// A collapsed row brings its refresh button back when asked for.
+			const stale = !!this.lastUsage && CC.shared.isStale(this.usageUpdatedAtMs);
+			this.usageLine.classList.toggle('cc-usageRow--refreshDue', stale || !!this.refreshFailed || this._allEnded());
 			// toggle(), not remove(): remove() rewrites the attribute even
 			// when the class is not there, and this runs on every tick.
 			if (this.reloadNeeded) {
@@ -833,13 +829,12 @@
 				setText(this.staleSpan, this._t('reloadTab'));
 				return;
 			}
-			const urgent = this._refusedText() || (this.refreshFailed ? this._refreshFailedText() : '');
+			const urgent = refused || (this.refreshFailed ? this._refreshFailedText() : '');
 			if (urgent) {
 				this.staleSpan.classList.toggle('cc-hidden', false);
 				setText(this.staleSpan, urgent);
 				return;
 			}
-			const stale = this.lastUsage && CC.shared.isStale(this.usageUpdatedAtMs);
 			this.staleSpan.classList.toggle('cc-hidden', !stale);
 			if (stale) {
 				setText(this.staleSpan, this._t('oldNumbers', { age: CC.shared.formatAge(this.usageUpdatedAtMs, Date.now(), this._locale()) }));
@@ -944,7 +939,7 @@
 			if (typeof totalTokens !== 'number') {
 				this.hasConversation = false;
 				this.lengthDisplay.textContent = '';
-				this._setCacheText('');
+				setText(this.cachedDisplay, '');
 				this.lastCachedUntilMs = null;
 				this._renderHeader();
 				return;
@@ -994,25 +989,14 @@
 		_paintCache(now) {
 			const minutes = Math.ceil((this.lastCachedUntilMs - now) / 60000);
 			const text = `${this._t('cachedFor')} ${CC.shared.formatDurationMs(minutes * 60000, this._locale())}`;
-			this._setCacheText(text);
+			setText(this.cachedDisplay, text);
 			this._cacheTip(`${text} (${CC.shared.formatClock(new Date(this.lastCachedUntilMs), this._locale())})`);
 		}
 
-		/** The tooltip adds when the cache ends, written like a reset time. */
+		/** The tooltip adds when the cache ends, written like a reset time,
+		 * and what a cold re-read would cost. */
 		_cacheTip(until = '') {
-			setText(this.cacheTooltip, [until, this._t('cacheTip')].filter(Boolean).join('\n'));
-		}
-
-		/** The cost is its own element so narrow windows can drop it. */
-		_setCacheText(text) {
-			if (!this._cacheText) {
-				this._cacheText = document.createElement('span');
-				this._cachePenalty = document.createElement('span');
-				this._cachePenalty.className = 'cc-cachePenalty';
-				this.cachedDisplay.replaceChildren(this._cacheText, this._cachePenalty);
-			}
-			setText(this._cacheText, text);
-			setText(this._cachePenalty, text && this.cachePenaltyText ? ` ${this.cachePenaltyText}` : '');
+			setText(this.cacheTooltip, [until, this.cachePenaltyText, this._t('cacheTip')].filter(Boolean).join('\n'));
 		}
 
 		/**
@@ -1022,7 +1006,7 @@
 		_showCacheExpired(hadCache = true) {
 			this.lastCachedUntilMs = null;
 			this._cacheTip();
-			this._setCacheText(hadCache && this.cachePenaltyText ? this._t('cacheExpired') : '');
+			setText(this.cachedDisplay, hadCache && this.cachePenaltyText ? this._t('cacheExpired') : '');
 		}
 
 		_renderHeader() {
@@ -1167,7 +1151,10 @@
 			this._arrangeNotes();
 			this._renderSponsored();
 			this._announceLimit(binding);
-			if (this.floating?.isVisible()) this.floating.update(this._floatingText());
+			if (this.floating?.isVisible()) {
+				const { text, level } = this._floatingState();
+				this.floating.update(text, level);
+			}
 		}
 
 		/** Speak once when the tightest limit, model caps included,
