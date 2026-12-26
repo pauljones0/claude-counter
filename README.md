@@ -117,7 +117,7 @@ account reports them: [PRIVACY.md](./PRIVACY.md).
 - **Settings:** what to show, popup theme (auto/light/dark), language,
   and alerts, with forecast and advanced options collapsed below.
 - **Languages:** English, German, French, Spanish, Portuguese, and
-  Japanese. Some longer estimate notes are English only.
+  Japanese.
 - **No ads or sponsored content.**
 - **Companions:** `companion/` has a local MCP server and a statusline
   command that read a snapshot you export from the popup. The

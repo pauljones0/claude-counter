@@ -1165,7 +1165,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		}
 	}
 	$('copy-summary').addEventListener('click', () => {
-		copyText(shared.summaryText({ snapshot, settings }, Date.now(), locale), tr('summaryCopied'));
+		copyText(shared.summaryText({ snapshot, settings, link: $('summary-link').checked }, Date.now(), locale), tr('summaryCopied'));
 	});
 	$('copy-diagnostics').addEventListener('click', () => {
 		if (!shared.diagnosticsText) return;

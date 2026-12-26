@@ -192,12 +192,6 @@
 	cursor: default;
 }
 
-.cc-sponsored { display: inline-flex; align-items: center; gap: 4px; }
-.cc-sponsoredDismiss {
-	border: 0; background: transparent; color: inherit;
-	cursor: pointer; font: inherit; padding: 0 2px; min-width: 24px; min-height: 24px;
-}
-
 /* No layout space: turned off, or a more urgent note has the spot. */
 .cc-hidden, .cc-outranked { display: none !important; }
 
@@ -208,7 +202,7 @@
 }
 
 /* currentColor follows claude.ai's own text colour in both themes. */
-.cc-tooltipTrigger:focus-visible, .cc-iconButton:focus-visible, .cc-sponsoredDismiss:focus-visible {
+.cc-tooltipTrigger:focus-visible, .cc-iconButton:focus-visible {
 	outline: 2px solid currentColor;
 	outline-offset: 1px;
 	border-radius: 6px;

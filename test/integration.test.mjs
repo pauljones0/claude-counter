@@ -257,10 +257,10 @@ test('bridge RPC validation: forged kinds and traversal ids get no fetch', async
 	assert.equal(replay.ok, false);
 });
 
-test('storage merge: sponsored dismissal sticks, future tombstone clamped, junk forecast tolerated', () => {
-	const stored = { ccSettings: { sponsoredDismissed: true }, ccForecastLog: 'junk' };
-	const write = { ccSettings: { sponsoredDismissed: false }, ccForecastLog: [{ t: Date.now(), window: 'session' }] };
-	assert.equal(s.mergeStorageWrite(stored, write).ccSettings.sponsoredDismissed, true);
+test('storage merge: future tombstone clamped, junk forecast tolerated', () => {
+	const stored = { ccForecastLog: 'junk' };
+	const write = { ccForecastLog: [{ t: Date.now(), window: 'session' }] };
+	assert.equal(s.mergeStorageWrite(stored, write).ccForecastLog.length, 1);
 	const future = s.mergeStorageWrite({}, { ccHistoryClearedAt: Date.now() + 10 * 365 * 86400000 });
 	assert.ok(future.ccHistoryClearedAt <= Date.now() + 300000);
 	assert.equal(s.migrateStored({ ccSchemaVersion: 99 }).ccSchemaVersion, undefined);

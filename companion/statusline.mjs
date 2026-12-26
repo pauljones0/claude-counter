@@ -13,7 +13,7 @@
  */
 import { readFileSync } from 'node:fs';
 import {
-	claudeCodeStatusline, defaultSnapshotPath, fromClaudeCode, loadSnapshot, statuslineText
+	claudeCodeStatusline, defaultSnapshotPath, fromClaudeCode, loadSnapshot, readSnapshot, statuslineText
 } from './lib.mjs';
 
 const args = process.argv.slice(2);
@@ -30,7 +30,10 @@ function readStdinJson() {
 	}
 }
 
-const input = source === '-' ? readStdinJson() : loadSnapshot(source || defaultSnapshotPath());
+const { snapshot: input, problem } = source === '-'
+	? { snapshot: readStdinJson(), problem: null } : readSnapshot(source || defaultSnapshotPath());
+// The reason goes to stderr, so a status bar still gets its one line.
+if (problem) process.stderr.write(`${problem}\n`);
 const live = source === '-' ? fromClaudeCode(input) : null;
 const line = live
 	? claudeCodeStatusline(live, live.usage ? null : loadSnapshot(), { tightest, left })

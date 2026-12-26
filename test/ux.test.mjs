@@ -885,3 +885,16 @@ test('in-page tooltips: not for clicks, drags or a return to the tab; typing clo
 	timers.pop()();
 	assert.ok(visible());
 });
+
+test('Copy summary: localized, and linked only while the box is ticked', async () => {
+	const { $, shared } = await openPopup({ stored: { ccSnapshot: usageSnap(30, 40), ccSettings: { language: 'de' } } });
+	const calls = [];
+	const original = shared.summaryText;
+	shared.summaryText = (...args) => { calls.push(original(...args)); return calls.at(-1); };
+	await $('copy-summary').fire('click');
+	$('summary-link').checked = true;
+	await $('copy-summary').fire('click');
+	assert.match(calls[0], /Zusammenfassung/);
+	assert.doesNotMatch(calls[0], /https?:/);
+	assert.equal(calls[1], `${calls[0]}\nhttps://github.com/pauljones0/claude-counter`);
+});

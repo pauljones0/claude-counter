@@ -37,7 +37,7 @@ and usage bars on claude.ai.
   click to collapse the usage row to the tightest limit.
 - Each bar's tooltip on claude.ai warns when that limit may run out before its
   reset, even if another limit is tighter.
-- Copy summary, redacted diagnostics for bug reports, CSV and JSON export,
+- Copy summary (with a link to this project only if you tick the box), redacted diagnostics for bug reports, CSV and JSON export,
   and one-file backup and restore.
 - German, French, Spanish, Portuguese, and Japanese.
 - Optional companion scripts: a local MCP server and a statusline, which can

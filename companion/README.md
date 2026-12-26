@@ -5,11 +5,19 @@ the usage JSON Claude Code pipes to its statusline command.
 No network, no credentials, no Claude account access.
 
 They are not part of the browser package. You need Node.js 20 or newer
-and a copy of this repository; there is nothing to `npm install`:
+and three small files, kept in one folder. There is nothing to
+`npm install`, and no need to clone the repository:
 
 ```bash
-git clone https://github.com/pauljones0/claude-counter.git
+mkdir -p ~/.claude-counter && cd ~/.claude-counter
+for f in lib.mjs statusline.mjs mcp-server.mjs; do
+  curl -fsSLO "https://raw.githubusercontent.com/pauljones0/claude-counter/main/companion/$f"
+done
 ```
+
+Run it again to update. The commands below are written for a clone of the
+repository; with the three files, use `~/.claude-counter/statusline.mjs`
+in place of `companion/statusline.mjs`, and the same for `mcp-server.mjs`.
 
 They work with exports from the Chrome, Edge, and Firefox extension
 alike.
@@ -108,6 +116,14 @@ Prints e.g. `Claude session 73% · weekly 41% · Opus 95%`; `--resets` adds
 the time to each reset. A window that has reset since the export shows as
 `session reset`. `--tightest` prints only the limit that runs out first,
 e.g. `Claude Opus 95%`.
+
+## If it shows no usage
+
+`statusline.mjs` prints `Claude usage unknown` and gives the reason on
+stderr; `get_usage` gives it in `message`: no file at the path, a file
+that cannot be read, is damaged, or is over 5 MB, or one without usage
+numbers. Exporting again to `~/.claude-counter/snapshot.json` fixes most
+of these.
 
 ## Not included
 

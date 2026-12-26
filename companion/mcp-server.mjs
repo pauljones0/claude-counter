@@ -5,7 +5,7 @@
  * Usage: CC_SNAPSHOT_FILE=/path/snapshot.json node companion/mcp-server.mjs
  */
 import { createInterface } from 'node:readline';
-import { defaultSnapshotPath, loadSnapshot, handleMcpMessage } from './lib.mjs';
+import { defaultSnapshotPath, readSnapshot, handleMcpMessage } from './lib.mjs';
 
 const snapshotPath = process.argv[2] || defaultSnapshotPath();
 const rl = createInterface({ input: process.stdin });
@@ -19,6 +19,7 @@ rl.on('line', (line) => {
 		return;
 	}
 	// Reload per request so a fresh popup export is picked up live.
-	const response = handleMcpMessage(message, loadSnapshot(snapshotPath));
+	const { snapshot, problem } = readSnapshot(snapshotPath);
+	const response = handleMcpMessage(message, snapshot, problem);
 	if (response) process.stdout.write(JSON.stringify(response) + '\n');
 });

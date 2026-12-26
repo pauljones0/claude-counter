@@ -16,7 +16,7 @@ Firefox pack, and `package.json`.
 - Description: paste `description.txt` (plain text, no Markdown). Other
   languages: `store/locales/description.*.txt`; use `pt` for both pt_BR and
   pt_PT.
-- Category: Productivity / Tools
+- Category: Tools
 - Language: English. The package also localizes the name and summary in
   German, French, Spanish, Portuguese (pt_BR, pt_PT), and Japanese.
 - Homepage: https://github.com/pauljones0/claude-counter
@@ -100,10 +100,6 @@ local blob URL. It needs no `downloads` permission, and the file is not
 uploaded anywhere.
 `src/vendor/o200k_base.js` is an unmodified, minified copy of a published
 npm file; its version, URL, and checksum are in `THIRD_PARTY_NOTICES.md`.
-No ads or sponsored content are shown. The source has an unused module for a
-sponsored line, switched off by a constant (`SPONSORED.enabled: false` in
-`src/shared/usage.js`). No setting or remote value can turn it on.
-
 ## Pre-submit checklist
 
 - [ ] Version bumped, changelog updated, `build.sh` run, SHA256SUMS checked

@@ -61,10 +61,6 @@ test('docs: AMO descriptions are generated from the shared texts, ready to paste
 	assert.throws(() => amoDescription('One.\n\nTwo.\n', 'x'));
 });
 
-test('docs: README and descriptions say some notes are English only', () => {
-	for (const file of ['README.md', ...LISTINGS]) assert.match(flat(file), /some longer estimate notes are English only/i, file);
-});
-
 test('docs: the summary fits Chrome and package.json repeats it', () => {
 	const { message } = JSON.parse(read('_locales/en/messages.json')).extensionDescription;
 	assert.ok(message.length <= 132);
