@@ -451,6 +451,7 @@ function makeUi() {
 		appendChild(k) { this.kids.push(k); return k; }
 		replaceChildren(...k) { this.text = ''; this.kids = k; }
 		setAttribute(k, v) { this.attrs[k] = v; }
+		getAttribute(k) { return this.attrs[k] ?? null; }
 		hasAttribute(k) { return k in this.attrs; }
 		addEventListener() {}
 	}

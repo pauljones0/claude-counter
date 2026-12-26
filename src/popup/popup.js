@@ -609,9 +609,12 @@ let settings = shared.normalizeSettings(demo?.settings);
 	function showNumber(id, value) {
 		if (document.activeElement !== $(id) && !unsaved.has(id)) $(id).value = value;
 	}
+	const fieldErrorKeys = {}; // status line -> the reason it shows
 	/** Mark fields refused, with the reason in the line that their
-	 * aria-describedby names, or accepted again (no message). */
-	function setFieldError(ids, statusId, message = '') {
+	 * aria-describedby names, or accepted again (no reason). */
+	function setFieldError(ids, statusId, key = '') {
+		const message = key && tr(key);
+		fieldErrorKeys[statusId] = key;
 		for (const id of ids) {
 			if (message) unsaved.add(id); else unsaved.delete(id);
 			$(id).setAttribute('aria-invalid', String(!!message));
@@ -624,6 +627,14 @@ let settings = shared.normalizeSettings(demo?.settings);
 		'multiplier-status': ['peak-multiplier'], 'work-hours-status': ['work-start', 'work-end'],
 		'price-status': ['plan-price']
 	};
+
+	/** After a language change: reasons still in force are said in the new
+	 * language; results of finished actions are dropped. */
+	function relabelStatuses() {
+		for (const [id, key] of Object.entries(fieldErrorKeys)) setStatus(id, key && tr(key));
+		if (!$('notify-status').hidden) setStatus('notify-status', tr('notifyDenied'));
+		for (const id of ['history-status', 'details-status']) setStatus(id, '');
+	}
 
 	/** Why the last fetch brought nothing, or '' when it worked. */
 	function fetchProblem() {
@@ -731,7 +742,9 @@ let settings = shared.normalizeSettings(demo?.settings);
 		const usage = shared.liveUsage(snapshot?.usage || null);
 		// Locale first: everything below renders text with it.
 		locale = shared.resolveLocale ? shared.resolveLocale(globalThis.navigator?.language, settings.language) : locale;
+		const relabel = locale !== appliedLocale;
 		applyLocale();
+		if (relabel) relabelStatuses();
 		// The legend dash is typography, not part of the string.
 		for (const [line, key] of [['session', 'sessionShort'], ['weekly', 'weeklyShort']]) {
 			for (const el of document.querySelectorAll(`.legend-${line}`)) el.textContent = `${line === 'weekly' ? '--' : '—'} ${tr(key)}`;
@@ -1031,7 +1044,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 	/** Save an import, then show what was actually stored: the merge
 	 * drops points from before the last clear, and says so. The caller
 	 * announces the result, after any focus move of its own. */
-	async function finishImport(statusId, doneKey, write, imported, extra = '') {
+	async function finishImport(statusId, doneKey, write, imported, extraKey = '') {
 		let merged;
 		try {
 			merged = (await storeWrite(write, { userImport: true })) || write;
@@ -1045,7 +1058,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		render();
 		const skipped = (imported || []).some((pt) => pt.t <= (merged.ccHistoryClearedAt || 0));
 		setStatus(statusId, [shared.t(doneKey, locale),
-			skipped ? shared.t('importSkipped', locale) : '', extra].filter(Boolean).join(' '));
+			skipped ? shared.t('importSkipped', locale) : '', extraKey && tr(extraKey)].filter(Boolean).join(' '));
 		return true;
 	}
 	$('language').addEventListener('change', async () => { settings = { ...settings, language: $('language').value }; await saveSettings($('language')); render(); });
@@ -1058,7 +1071,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		const typed = String(field.value).trim();
 		// Letters in a number field read as '', which is not "cleared".
 		const ok = !field.validity?.badInput && (!typed || Number(typed) > 0);
-		setFieldError(['plan-price'], 'price-status', ok ? '' : tr('priceInvalid'));
+		setFieldError(['plan-price'], 'price-status', ok ? '' : 'priceInvalid');
 		if (!ok) return; // left as typed, to be corrected
 		settings = shared.normalizeSettings({ ...settings, planPrice: typed ? Number(typed) : null });
 		await saveSettings(field); render();
@@ -1072,7 +1085,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		const typed = $('alert-thresholds').value.split(',').map((x) => x.trim().replace(/%$/, '')).filter(Boolean).map(Number);
 		// Anything unusable: the thresholds in force stay, and it says so.
 		const ok = typed.length > 0 && typed.every((n) => n > 0 && n <= 100);
-		setFieldError(['alert-thresholds'], 'thresholds-status', ok ? '' : tr('thresholdsInvalid'));
+		setFieldError(['alert-thresholds'], 'thresholds-status', ok ? '' : 'thresholdsInvalid');
 		if (!ok) return; // left as typed, to be corrected
 		settings = shared.normalizeSettings({ ...settings, alertThresholds: typed });
 		await saveSettings($('alert-thresholds'));
@@ -1094,7 +1107,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 		const save = async () => {
 			const values = ids.map((id) => parseFloat($(id).value));
 			const ok = values.every(Number.isFinite) && valid(...values);
-			setFieldError(ids, statusId, ok ? '' : tr(errorKey));
+			setFieldError(ids, statusId, ok ? '' : errorKey);
 			if (!ok) return;
 			settings = shared.normalizeSettings({ ...settings, ...patch(...values) });
 			await saveSettings($(ids[0])); render();
@@ -1211,7 +1224,7 @@ let settings = shared.normalizeSettings(demo?.settings);
 			// optional permission, asked for only when not already held.
 			if (!parsed.notifyHeld && NOTIFY_KEYS.some((k) => parsed.settings[k]) && !(await requestNotifications())) {
 				write.ccSettings = { ...parsed.settings, ...Object.fromEntries(NOTIFY_KEYS.map((k) => [k, false])) };
-				alertsNote = shared.t('notifyDenied', locale);
+				alertsNote = 'notifyDenied';
 			}
 		}
 		if (parsed.history) write.ccHistory = shared.mergeHistory(history, parsed.history);
