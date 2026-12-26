@@ -26,14 +26,17 @@ npm run smoke:firefox           # optional: the same in headless Firefox (needs 
 npm run coverage                # optional, Node 22.8+: coverage, total and per-file minimums
 ```
 
-CI runs the same checks plus syntax, shellcheck and manifest validation,
-Mozilla's addons-linter, `npm test` on macOS, and a build on a second
-Ubuntu/Python version whose checksums must match. `build.sh` warns when the
+CI runs the same checks plus syntax, shellcheck and manifest validation
+(`node scripts/check-manifests.mjs`), Mozilla's addons-linter, `npm test` on
+macOS, and a build on a second Ubuntu/Python version whose checksums must
+match. The macOS build must hold the same files, but may be compressed
+differently (`scripts/compare-packages.mjs`). `build.sh` warns when the
 local zlib would give other checksums than the published ones.
 
 The packages are then used in four pinned browsers: current Chrome and
 Firefox, and the oldest version each manifest supports
-(`scripts/fetch-browser.sh`; update those pins by hand).
+(`scripts/fetch-browser.sh`; update those pins by hand). On claude.ai they
+get a stand-in page and API answers from `scripts/smoke-site.mjs`.
 
 Coverage counts all of `src/` except the vendored tokenizer, and
 `companion/`; load sources in tests with `runSource()` so they are measured.

@@ -23,6 +23,25 @@ test('normalizeSettings fills defaults and ignores junk', () => {
 	assert.equal(shared.normalizeSettings({ alerts: 'yes' }).alerts, false);
 });
 
+test('i18n: missing keys, locales and values have a fallback', () => {
+	const { t, tf, tokensLabel, resolveLocale } = shared;
+	assert.equal(t('session', 'xx'), t('session', 'en'));
+	assert.equal(t('session'), t('session', 'en'));
+	assert.equal(t('noSuchKey', 'de'), 'noSuchKey');
+	assert.equal(tf('minutesAgo', 'en', { n: 5 }), '5m ago');
+	assert.equal(tf('minutesAgo', 'en', { n: null }), 'm ago');
+	assert.equal(tf('minutesAgo', 'en', null), '{n}m ago');
+	assert.equal(tf('justNow'), 'just now');
+	assert.equal(tokensLabel(null), '');
+	assert.equal(tokensLabel({ tier: 'measured', estimate: 1234 }, 'de'), '1.234 Tokens');
+	assert.equal(tokensLabel({ tier: 'calibrated', low: 1000, high: 2000 }, 'de'), '≈1.000–2.000 Tokens');
+	assert.equal(tokensLabel({ tier: 'rough', estimate: 7 }), '≈7 tokens (rough)');
+	assert.equal(resolveLocale('pt_BR'), 'pt');
+	assert.equal(resolveLocale('fr', 'auto'), 'fr');
+	assert.equal(resolveLocale('fr', 'xx'), 'fr');
+	assert.equal(resolveLocale(null), 'en');
+});
+
 test('bindingUsage picks the window closest to its cap', () => {
 	assert.deepEqual(shared.bindingUsage(usage(40, 90)), { key: 'seven_day', pct: 90, label: 'weekly' });
 	assert.deepEqual(shared.bindingUsage(usage(90, 40)), { key: 'five_hour', pct: 90, label: 'session' });
